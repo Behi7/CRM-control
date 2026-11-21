@@ -1,0 +1,574 @@
+<!DOCTYPE html>
+<html lang="uz" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AmoCRM: BI-Analitika va Sifat Nazorati (KK)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            brand: {
+              dark: '#0B0F17',
+              card: '#131B2A',
+              border: '#1E293B',
+              blue: '#3B82F6',
+              emerald: '#10B981',
+              amber: '#F59E0B',
+              rose: '#EF4444',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #0B0F17;
+      color: #F1F5F9;
+      overflow: hidden;
+    }
+    .slide {
+      display: none;
+      opacity: 0;
+      transition: opacity 0.25s ease-in-out;
+      height: calc(100vh - 80px);
+    }
+    .slide.active {
+      display: flex;
+      opacity: 1;
+    }
+    @media print {
+      body {
+        overflow: visible;
+        background: #FFFFFF !important;
+        color: #0F172A !important;
+      }
+      .slide {
+        display: flex !important;
+        opacity: 1 !important;
+        height: 100vh !important;
+        page-break-after: always;
+        break-after: page;
+      }
+      .no-print {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-[#0B0F17] text-slate-100 flex flex-col justify-between h-screen selection:bg-blue-600 selection:text-white">
+
+  <!-- Top Bar -->
+  <header class="h-14 px-8 border-b border-slate-800 flex items-center justify-between no-print shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="w-2.5 h-2.5 rounded-full bg-blue-500"></div>
+      <span class="text-xs font-semibold tracking-wider uppercase text-slate-400">AmoCRM Intelligence</span>
+      <span class="text-slate-600">/</span>
+      <span class="text-xs text-slate-300 font-medium">BI-Analitika & Sifat Nazorati (KK)</span>
+    </div>
+    <div class="flex items-center gap-4 text-xs text-slate-400">
+      <span class="hidden sm:inline">Klaviatura: <kbd class="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">←</kbd> <kbd class="px-1.5 py-0.5 bg-slate-800 border border-slate-700 rounded text-slate-300">→</kbd></span>
+      <button onclick="window.print()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg transition-colors flex items-center gap-1.5 cursor-pointer">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"></path></svg>
+        PDF / Chop etish
+      </button>
+    </div>
+  </header>
+
+  <!-- Main Slides Container -->
+  <main class="flex-1 relative overflow-hidden flex items-center justify-center p-6 sm:p-12">
+
+    <!-- SLIDE 1: Title & Overview -->
+    <section class="slide active flex-col justify-center max-w-5xl w-full mx-auto" data-slide="1">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-blue-500/10 border border-blue-500/20 text-blue-400 text-xs font-semibold mb-6 w-fit">
+        B2B Boshqaruv Tizimi
+      </div>
+      <h1 class="text-3xl sm:text-5xl font-bold tracking-tight text-white mb-4 leading-tight">
+        AmoCRM uchun <span class="text-blue-500">BI-Analitika</span> va <br><span class="text-emerald-400">Sifat Nazorati (KK)</span>
+      </h1>
+      <p class="text-base sm:text-lg text-slate-400 max-w-2xl mb-10 leading-relaxed font-normal">
+        Sotuvlar bo'limi va voronkadagi har bir jarayonni aniq raqamlar orqali boshqarish. Taxminlar va subyektiv hisobotlar o'rniga — shaffof faktlar.
+      </p>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 w-full">
+        <div class="p-5 rounded-2xl bg-[#131B2A] border border-slate-800 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center gap-2.5 mb-3 text-blue-400 font-semibold text-sm">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"></path></svg>
+              1-Modul: BI-Analitika
+            </div>
+            <p class="text-xs text-slate-400 leading-normal mb-3">
+              Voronka bosqichlaridagi o'rtacha vaqt, menejerlar konversiyasi, rad etish sabablari va xavf zonasidagi bitimlar auditi.
+            </p>
+          </div>
+          <div class="text-[11px] text-slate-500 font-mono">Qayerda pul va vaqt yo'qotilayotganini ko'rsatadi</div>
+        </div>
+
+        <div class="p-5 rounded-2xl bg-[#131B2A] border border-slate-800 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center gap-2.5 mb-3 text-emerald-400 font-semibold text-sm">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 100-6 3 3 0 000 6z"></path></svg>
+              2-Modul: Sifat Nazorati (KK)
+            </div>
+            <p class="text-xs text-slate-400 leading-normal mb-3">
+              Qo'ng'iroqlarni 100% neyrotarmoq orqali tahlil qilish, kompaniya reglamenti bo'yicha 0–100 ball qo'yish va aniq xatolar ro'yxati.
+            </p>
+          </div>
+          <div class="text-[11px] text-slate-500 font-mono">Menejerlar qanday gaplashayotganini tekshiradi</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 2: BI Analytics - Stage Time -->
+    <section class="slide flex-col justify-center max-w-5xl w-full mx-auto" data-slide="2">
+      <div class="text-xs font-semibold tracking-wider uppercase text-blue-400 mb-2">BI-Analitika Moduli</div>
+      <h2 class="text-2xl sm:text-4xl font-bold text-white mb-3">Bitimlar qayerda tiqilib qolmoqda?</h2>
+      <p class="text-xs sm:text-sm text-slate-400 max-w-2xl mb-6">
+        Standart AmoCRM faqat bitimlar sonini ko'rsatadi. BI-modul esa bitim har bir bosqichda qancha vaqt ushlanib qolayotganini aniqlaydi.
+      </p>
+
+      <div class="grid grid-cols-1 lg:grid-cols-3 gap-4 mb-4">
+        <div class="p-4 rounded-xl bg-[#131B2A] border border-slate-800">
+          <div class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-1">Kohorta tahlili</div>
+          <div class="text-sm font-semibold text-white mb-2">Bosqichlarda o'tgan vaqt</div>
+          <p class="text-xs text-slate-400">Bitimlarni 6 ta vaqt oralig'i bo'yicha ajratish: &lt;1 kun, 1-3 kun, 3-7 kun, 7-14 kun, 14-30 kun va 30 kundan ortiq.</p>
+        </div>
+        <div class="p-4 rounded-xl bg-[#131B2A] border border-slate-800">
+          <div class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-1">Bottlenecks</div>
+          <div class="text-sm font-semibold text-white mb-2">Sekinlashish nuqtalari</div>
+          <p class="text-xs text-slate-400">Qaysi bosqichda mijozlar eng ko'p kutib qolayotgani va jarayon nega cho'zilayotganini ko'rish.</p>
+        </div>
+        <div class="p-4 rounded-xl bg-[#131B2A] border border-slate-800">
+          <div class="text-[11px] uppercase tracking-wider text-slate-500 font-semibold mb-1">Tezlik</div>
+          <div class="text-sm font-semibold text-white mb-2">Muvaffaqiyatli bitimlar davri</div>
+          <p class="text-xs text-slate-400">Yutilgan bitimlarning o'rtacha sikli bilan yutqazilgan bitimlar davomiyligini solishtirish.</p>
+        </div>
+      </div>
+
+      <!-- Real Visual UI Block -->
+      <div class="p-4 rounded-xl bg-slate-900/80 border border-slate-800">
+        <div class="text-xs font-semibold text-slate-300 mb-3 flex items-center justify-between">
+          <span>Bosqichlar vaqti statistikasi (Stages Stats)</span>
+          <span class="text-[11px] text-slate-500 font-mono">Real tizim interfeysi</span>
+        </div>
+        <div class="space-y-2 text-xs">
+          <div class="flex items-center justify-between p-2 rounded-lg bg-slate-800/40 border border-slate-800">
+            <span class="text-slate-200 font-medium">Birlamchi aloqa</span>
+            <div class="flex items-center gap-4 text-slate-400">
+              <span>O'rtacha vaqt: <strong class="text-emerald-400 font-mono">1.2 kun</strong></span>
+              <span class="text-slate-600">|</span>
+              <span>Faol: <strong class="text-white font-mono">14 ta</strong></span>
+            </div>
+          </div>
+          <div class="flex items-center justify-between p-2 rounded-lg bg-slate-800/40 border border-slate-800">
+            <span class="text-slate-200 font-medium">Taklif yuborildi (KP)</span>
+            <div class="flex items-center gap-4 text-slate-400">
+              <span>O'rtacha vaqt: <strong class="text-amber-400 font-mono">6.8 kun</strong></span>
+              <span class="text-slate-600">|</span>
+              <span>Faol: <strong class="text-white font-mono">28 ta</strong></span>
+            </div>
+          </div>
+          <div class="flex items-center justify-between p-2 rounded-lg bg-slate-800/40 border border-slate-800">
+            <span class="text-slate-200 font-medium">Qaror qabul qilinmoqda</span>
+            <div class="flex items-center gap-4 text-slate-400">
+              <span>O'rtacha vaqt: <strong class="text-rose-400 font-mono">18.4 kun</strong> (Xavfli zona)</span>
+              <span class="text-slate-600">|</span>
+              <span>Faol: <strong class="text-white font-mono">42 ta</strong></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: BI Analytics - Managers & Losses -->
+    <section class="slide flex-col justify-center max-w-5xl w-full mx-auto" data-slide="3">
+      <div class="text-xs font-semibold tracking-wider uppercase text-blue-400 mb-2">BI-Analitika Moduli</div>
+      <h2 class="text-2xl sm:text-4xl font-bold text-white mb-3">Menejerlar va Rad etish sabablari</h2>
+      <p class="text-xs sm:text-sm text-slate-400 max-w-2xl mb-6">
+        Xodimlar ishini subyektiv "yaxshi ishlayapti" degan gaplar bilan emas, raqamlar bilan baholash va mijozlar nima sababdan ketayotganini bilish.
+      </p>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <!-- Managers Tab -->
+        <div class="p-5 rounded-2xl bg-[#131B2A] border border-slate-800 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center gap-2 text-white font-semibold text-sm mb-2">
+              <svg class="w-4 h-4 text-blue-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
+              Menejerlar kesimidagi tahlil
+            </div>
+            <p class="text-xs text-slate-400 mb-4 leading-normal">
+              Har bir menejerning umumiy konversiyasi, yopgan summasi, olgan lidlar soni va bosqichlar bo'yicha tezligi.
+            </p>
+            <div class="space-y-2 text-xs">
+              <div class="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800">
+                <span class="text-slate-200">Jasur (Top-menejer)</span>
+                <span class="font-mono text-emerald-400 font-semibold">24.5% konversiya / 420 mln so'm</span>
+              </div>
+              <div class="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800">
+                <span class="text-slate-200">Bobur (O'rtacha)</span>
+                <span class="font-mono text-amber-400 font-semibold">12.1% konversiya / 180 mln so'm</span>
+              </div>
+              <div class="flex items-center justify-between p-2 rounded bg-slate-900 border border-slate-800">
+                <span class="text-slate-200">Sardor (Past ko'rsatkich)</span>
+                <span class="font-mono text-rose-400 font-semibold">5.8% konversiya / 65 mln so'm</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Losses Tab -->
+        <div class="p-5 rounded-2xl bg-[#131B2A] border border-slate-800 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center gap-2 text-white font-semibold text-sm mb-2">
+              <svg class="w-4 h-4 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+              Rad etish sabablari (Losses)
+            </div>
+            <p class="text-xs text-slate-400 mb-4 leading-normal">
+              Qaysi bosqichda ko'proq bitimlar bekor qilinmoqda va menejerlar ko'rsatgan rad sabablari statistikasi.
+            </p>
+            <div class="space-y-2 text-xs">
+              <div class="p-2 rounded bg-slate-900 border border-slate-800">
+                <div class="flex justify-between mb-1">
+                  <span class="text-slate-300">"Narx to'g'ri kelmadi"</span>
+                  <span class="text-slate-400 font-mono">42 ta bitim (38%)</span>
+                </div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div class="bg-rose-500 h-full" style="width: 38%"></div>
+                </div>
+              </div>
+              <div class="p-2 rounded bg-slate-900 border border-slate-800">
+                <div class="flex justify-between mb-1">
+                  <span class="text-slate-300">"Aloqaga chiqmadi / Javob bermadi"</span>
+                  <span class="text-slate-400 font-mono">31 ta bitim (28%)</span>
+                </div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div class="bg-amber-500 h-full" style="width: 28%"></div>
+                </div>
+              </div>
+              <div class="p-2 rounded bg-slate-900 border border-slate-800">
+                <div class="flex justify-between mb-1">
+                  <span class="text-slate-300">"Boshqa kompaniyani tanladi"</span>
+                  <span class="text-slate-400 font-mono">22 ta bitim (20%)</span>
+                </div>
+                <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                  <div class="bg-blue-500 h-full" style="width: 20%"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: BI Analytics - Risk Audit -->
+    <section class="slide flex-col justify-center max-w-5xl w-full mx-auto" data-slide="4">
+      <div class="text-xs font-semibold tracking-wider uppercase text-blue-400 mb-2">BI-Analitika Moduli</div>
+      <h2 class="text-2xl sm:text-4xl font-bold text-white mb-3">Xavf zonasidagi bitimlar auditi</h2>
+      <p class="text-xs sm:text-sm text-slate-400 max-w-2xl mb-6">
+        Menejerlar unutilgan yoki o'z holiga tashlab qo'yilgan bitimlarni yashira olmaydi. Tizim ularni alohida ajratib ko'rsatadi.
+      </p>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5">
+        <div class="p-4 rounded-xl bg-[#131B2A] border border-slate-800">
+          <div class="text-rose-400 text-lg font-bold font-mono mb-1">Harakatsiz bitimlar</div>
+          <p class="text-xs text-slate-400">10 kundan ortiq hech qanday vazifa yoki qo'ng'iroq bo'lmagan, lekin "ochiq" turgan bitimlar.</p>
+        </div>
+        <div class="p-4 rounded-xl bg-[#131B2A] border border-slate-800">
+          <div class="text-amber-400 text-lg font-bold font-mono mb-1">Qoldirilgan vazifalar</div>
+          <p class="text-xs text-slate-400">Muddati o'tib ketgan va menejer tomonidan bir necha bor ko'chirilgan bitimlar ro'yxati.</p>
+        </div>
+        <div class="p-4 rounded-xl bg-[#131B2A] border border-slate-800">
+          <div class="text-blue-400 text-lg font-bold font-mono mb-1">Katta cheklar nazorati</div>
+          <p class="text-xs text-slate-400">Yirik summali bitimlar xavf zonasiga tushganida ularni alohida diqqat markazida ushlab turish.</p>
+        </div>
+      </div>
+
+      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800">
+        <div class="text-xs font-semibold text-slate-300 mb-2">Tizimdagi "Xavf auditi" (Risk Audit) jadvalidan namuna:</div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead>
+              <tr class="text-slate-500 border-b border-slate-800">
+                <th class="pb-2 font-medium">Bitim nomi</th>
+                <th class="pb-2 font-medium">Summa</th>
+                <th class="pb-2 font-medium">Mas'ul</th>
+                <th class="pb-2 font-medium">Oxirgi aloqa</th>
+                <th class="pb-2 font-medium">Holat</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800 text-slate-300 font-mono">
+              <tr>
+                <td class="py-2.5 font-sans font-medium text-white">OOO "AgroExport"</td>
+                <td class="py-2.5">140 000 000 so'm</td>
+                <td class="py-2.5 font-sans">Bobur</td>
+                <td class="py-2.5 text-rose-400">14 kun oldin</td>
+                <td class="py-2.5"><span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[11px]">Harakatsiz</span></td>
+              </tr>
+              <tr>
+                <td class="py-2.5 font-sans font-medium text-white">Techno Stroy MChJ</td>
+                <td class="py-2.5">85 000 000 so'm</td>
+                <td class="py-2.5 font-sans">Sardor</td>
+                <td class="py-2.5 text-amber-400">9 kun oldin</td>
+                <td class="py-2.5"><span class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 text-[11px]">Vazifa kechikkan</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: Quality Control - 100% Call Audit -->
+    <section class="slide flex-col justify-center max-w-5xl w-full mx-auto" data-slide="5">
+      <div class="text-xs font-semibold tracking-wider uppercase text-emerald-400 mb-2">Sifat Nazorati Moduli (KK)</div>
+      <h2 class="text-2xl sm:text-4xl font-bold text-white mb-3">Qo'ng'iroqlarni 100% AI orqali tekshirish</h2>
+      <p class="text-xs sm:text-sm text-slate-400 max-w-2xl mb-6">
+        Inson omilini kamaytirish: ROP barcha qo'ng'iroqlarni tinglashga jismonan ulgurmaydi (1-2% tinglaydi). Tizim esa har bir suhbatni eshitib, tahlil qiladi.
+      </p>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-5">
+        <div class="p-5 rounded-2xl bg-[#131B2A] border border-slate-800">
+          <div class="text-slate-400 text-xs uppercase font-semibold mb-2">Insoniy tekshiruv (Qo'lda)</div>
+          <div class="text-xl font-bold text-slate-300 mb-2">1 – 2% qo'ng'iroqlar</div>
+          <ul class="text-xs text-slate-400 space-y-2">
+            <li class="flex items-center gap-2">• Faqat tanlab olingan suhbatlar eshitiladi</li>
+            <li class="flex items-center gap-2">• Subyektiv baho (nazoratchining kayfiyatiga bog'liq)</li>
+            <li class="flex items-center gap-2">• Xatolar haftalar o'tib, bitim yo'qotilgach aniqlanadi</li>
+          </ul>
+        </div>
+
+        <div class="p-5 rounded-2xl bg-[#131B2A] border border-emerald-500/30 bg-emerald-950/10">
+          <div class="text-emerald-400 text-xs uppercase font-semibold mb-2">AI Sifat Nazorati</div>
+          <div class="text-xl font-bold text-white mb-2">100% to'liq qamrov</div>
+          <ul class="text-xs text-slate-300 space-y-2">
+            <li class="flex items-center gap-2 text-emerald-400 font-medium">✓ Har bir audioyozuv avtomatik tahlil qilinadi</li>
+            <li class="flex items-center gap-2 text-emerald-400 font-medium">✓ Aniq qoidalar va chek-list bo'yicha matematik baho</li>
+            <li class="flex items-center gap-2 text-emerald-400 font-medium">✓ Audio ichida aynan qaysi qoida buzilgani ko'rsatiladi</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="p-4 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between text-xs text-slate-400">
+        <span>Qanday ishlaydi:</span>
+        <span class="text-slate-200">Telefoniya (audio)</span>
+        <span>→</span>
+        <span class="text-slate-200">Matnga o'girish (Gemini)</span>
+        <span>→</span>
+        <span class="text-slate-200">Reglament chek-listi</span>
+        <span>→</span>
+        <span class="text-emerald-400 font-semibold font-mono">0–100 Ball va Xatolar</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: Quality Control - Scores & Error List -->
+    <section class="slide flex-col justify-center max-w-5xl w-full mx-auto" data-slide="6">
+      <div class="text-xs font-semibold tracking-wider uppercase text-emerald-400 mb-2">Sifat Nazorati Moduli (KK)</div>
+      <h2 class="text-2xl sm:text-4xl font-bold text-white mb-3">0–100 ball va Aniq xatolar ro'yxati</h2>
+      <p class="text-xs sm:text-sm text-slate-400 max-w-2xl mb-6">
+        Har bir qo'ng'iroq bo'yicha batafsil kartochka: audio pleyer, chek-list bandlari va neyrotarmoq tomonidan aniqlangan xatolar.
+      </p>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <!-- Call Card Detail Simulation -->
+        <div class="p-5 rounded-2xl bg-[#131B2A] border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+            <div>
+              <div class="text-xs font-semibold text-white">+998 (90) 123-45-67</div>
+              <div class="text-[11px] text-slate-400">Menejer: Jasur | Davomiyligi: 03:45</div>
+            </div>
+            <div class="px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-400 border border-rose-500/20 font-bold font-mono text-sm">
+              45 / 100
+            </div>
+          </div>
+
+          <div class="text-xs font-semibold text-slate-300">Aniqlangan xatolar ro'yxati (Errors List):</div>
+          <div class="space-y-1.5 text-xs">
+            <div class="p-2 rounded bg-rose-950/20 border border-rose-900/40 text-rose-300 flex items-start gap-2">
+              <span class="text-rose-400">✗</span>
+              <span>Mijozning ehtiyoji aniqlanmadi (savollar berilmadi)</span>
+            </div>
+            <div class="p-2 rounded bg-rose-950/20 border border-rose-900/40 text-rose-300 flex items-start gap-2">
+              <span class="text-rose-400">✗</span>
+              <span>Narx asossiz to'g'ridan-to'g'ri aytildi</span>
+            </div>
+            <div class="p-2 rounded bg-rose-950/20 border border-rose-900/40 text-rose-300 flex items-start gap-2">
+              <span class="text-rose-400">✗</span>
+              <span>Keyingi qadam sanasi va vaqti belgilanmadi</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Manager Cards Summary -->
+        <div class="p-5 rounded-2xl bg-[#131B2A] border border-slate-800 space-y-3">
+          <div class="text-xs font-semibold text-slate-300 border-b border-slate-800 pb-3">
+            Menejerlar kesimidagi umumiy ball (QcManagerCards):
+          </div>
+          <div class="space-y-2 text-xs">
+            <div class="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
+              <div>
+                <div class="font-semibold text-white">Jasur</div>
+                <div class="text-[11px] text-slate-500 font-mono">142 ta qo'ng'iroq / 482 daqiqa</div>
+              </div>
+              <span class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono font-bold">82 ball</span>
+            </div>
+
+            <div class="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
+              <div>
+                <div class="font-semibold text-white">Bobur</div>
+                <div class="text-[11px] text-slate-500 font-mono">98 ta qo'ng'iroq / 295 daqiqa</div>
+              </div>
+              <span class="px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20 font-mono font-bold">64 ball</span>
+            </div>
+
+            <div class="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
+              <div>
+                <div class="font-semibold text-white">Sardor</div>
+                <div class="text-[11px] text-slate-500 font-mono">75 ta qo'ng'iroq / 180 daqiqa</div>
+              </div>
+              <span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 font-mono font-bold">48 ball</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SLIDE 7: Summary & Integration -->
+    <section class="slide flex-col justify-center max-w-5xl w-full mx-auto" data-slide="7">
+      <div class="text-xs font-semibold tracking-wider uppercase text-blue-400 mb-2">Xulosa va Integratsiya</div>
+      <h2 class="text-2xl sm:text-4xl font-bold text-white mb-3">Sotuvlar bo'limida tizimli nazorat</h2>
+      <p class="text-xs sm:text-sm text-slate-400 max-w-2xl mb-8">
+        Mavjud AmoCRM tizimingiz bilan to'liq integratsiya. Qo'shimcha murakkab dasturlarni o'rganish shart emas.
+      </p>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-8">
+        <div class="p-4 rounded-xl bg-[#131B2A] border border-slate-800">
+          <div class="text-white font-semibold text-sm mb-1">1. Tezkor ulanish</div>
+          <p class="text-xs text-slate-400">AmoCRM hisobingizga API orqali ulanadi va mavjud bitimlar hamda qo'ng'iroqlarni sinxronlaydi.</p>
+        </div>
+        <div class="p-4 rounded-xl bg-[#131B2A] border border-slate-800">
+          <div class="text-white font-semibold text-sm mb-1">2. Moslashuvchan qoidalar</div>
+          <p class="text-xs text-slate-400">Sifat nazorati qoidalarini (skriptlar, talablar) o'z biznesingiz standartlariga moslab sozlaysiz.</p>
+        </div>
+        <div class="p-4 rounded-xl bg-[#131B2A] border border-slate-800">
+          <div class="text-white font-semibold text-sm mb-1">3. Aniq rahbar boshqaruvi</div>
+          <p class="text-xs text-slate-400">Qaysi xodim qanday ishlayotgani va bitimlar qayerda to'xtab qolayotgani bir oynada ko'rinadi.</p>
+        </div>
+      </div>
+
+      <div class="p-6 rounded-2xl bg-gradient-to-r from-blue-950/40 to-slate-900 border border-blue-500/30 flex flex-col sm:flex-row items-center justify-between gap-4">
+        <div>
+          <div class="text-base font-bold text-white mb-1">AmoCRM tizimingizda sinab ko'rishni xohlaysizmi?</div>
+          <div class="text-xs text-slate-400">BI-Analitika va Sifat Nazorati modullarini amalda ko'rish uchun bog'laning.</div>
+        </div>
+        <div class="px-5 py-2.5 rounded-xl bg-blue-600 text-white font-semibold text-xs tracking-wide shrink-0">
+          AmoCRM-ga ulash va Demo
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Bottom Navigation Bar -->
+  <footer class="h-16 px-8 border-t border-slate-800 flex items-center justify-between no-print shrink-0 bg-[#0B0F17]">
+    <div class="flex items-center gap-2">
+      <button id="prevBtn" onclick="changeSlide(-1)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+      </button>
+      <button id="nextBtn" onclick="changeSlide(1)" class="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+      </button>
+    </div>
+
+    <!-- Dots -->
+    <div class="flex items-center gap-1.5" id="dotsContainer"></div>
+
+    <!-- Slide Counter -->
+    <div class="text-xs font-mono text-slate-400">
+      <span id="currentSlideNum" class="text-white font-bold">01</span> / <span id="totalSlidesNum">07</span>
+    </div>
+  </footer>
+
+  <script>
+    let currentSlide = 1;
+    const slides = document.querySelectorAll('.slide');
+    const totalSlides = slides.length;
+    const currentSlideNumEl = document.getElementById('currentSlideNum');
+    const totalSlidesNumEl = document.getElementById('totalSlidesNum');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const dotsContainer = document.getElementById('dotsContainer');
+
+    totalSlidesNumEl.textContent = totalSlides < 10 ? '0' + totalSlides : totalSlides;
+
+    // Build dots
+    slides.forEach((_, idx) => {
+      const dot = document.createElement('button');
+      dot.className = `w-2 h-2 rounded-full transition-all cursor-pointer ${idx === 0 ? 'bg-blue-500 w-6' : 'bg-slate-700 hover:bg-slate-500'}`;
+      dot.onclick = () => goToSlide(idx + 1);
+      dotsContainer.appendChild(dot);
+    });
+
+    function updateSlideUI() {
+      slides.forEach((slide, idx) => {
+        if (idx + 1 === currentSlide) {
+          slide.classList.add('active');
+        } else {
+          slide.classList.remove('active');
+        }
+      });
+
+      currentSlideNumEl.textContent = currentSlide < 10 ? '0' + currentSlide : currentSlide;
+
+      // Update dots
+      const dots = dotsContainer.children;
+      for (let i = 0; i < dots.length; i++) {
+        if (i + 1 === currentSlide) {
+          dots[i].className = 'w-6 h-2 rounded-full bg-blue-500 transition-all';
+        } else {
+          dots[i].className = 'w-2 h-2 rounded-full bg-slate-700 hover:bg-slate-500 transition-all cursor-pointer';
+        }
+      }
+
+      prevBtn.disabled = currentSlide === 1;
+      nextBtn.disabled = currentSlide === totalSlides;
+    }
+
+    function changeSlide(direction) {
+      const target = currentSlide + direction;
+      if (target >= 1 && target <= totalSlides) {
+        currentSlide = target;
+        updateSlideUI();
+      }
+    }
+
+    function goToSlide(slideNum) {
+      if (slideNum >= 1 && slideNum <= totalSlides) {
+        currentSlide = slideNum;
+        updateSlideUI();
+      }
+    }
+
+    // Keyboard navigation
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowRight' || e.key === 'Space') {
+        changeSlide(1);
+      } else if (e.key === 'ArrowLeft') {
+        changeSlide(-1);
+      }
+    });
+
+    updateSlideUI();
+  </script>
+</body>
+</html>
