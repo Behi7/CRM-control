@@ -113,53 +113,43 @@ export default function ExportQcModal({
           {/* Format Selection */}
           <div className="space-y-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
-              {lang === 'uz' ? 'Eksport formati' : 'Формат файла'}
+              {lang === 'uz' ? 'Fayl turi' : 'Формат файла'}
             </span>
             <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setFormat('pdf')}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5 ${
+                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-2.5 ${
                   format === 'pdf'
-                    ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30 ring-2 ring-blue-500/20'
-                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30 ring-2 ring-blue-500/20 text-blue-700 dark:text-blue-300'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <FileText
-                  size={18}
-                  className={format === 'pdf' ? 'text-blue-600 dark:text-blue-400 shrink-0 mt-0.5' : 'text-slate-400 shrink-0 mt-0.5'}
+                  size={20}
+                  className={format === 'pdf' ? 'text-blue-600 dark:text-blue-400 shrink-0' : 'text-slate-400 shrink-0'}
                 />
-                <div>
-                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">PDF (.pdf)</div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    {lang === 'uz'
-                      ? 'Har bir menejer uchun alohida A4 sahifa va umumiy jadval'
-                      : 'Сводка + страница A4 с радаром на каждого менеджера'}
-                  </div>
-                </div>
+                <span className="text-sm font-bold">
+                  {lang === 'uz' ? 'PDF hujjat' : 'PDF-документ'}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setFormat('png')}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer flex items-start gap-2.5 ${
+                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-2.5 ${
                   format === 'png'
-                    ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30 ring-2 ring-indigo-500/20'
-                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                    ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30 ring-2 ring-indigo-500/20 text-indigo-700 dark:text-indigo-300'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <ImageIcon
-                  size={18}
-                  className={format === 'png' ? 'text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5' : 'text-slate-400 shrink-0 mt-0.5'}
+                  size={20}
+                  className={format === 'png' ? 'text-indigo-600 dark:text-indigo-400 shrink-0' : 'text-slate-400 shrink-0'}
                 />
-                <div>
-                  <div className="text-xs font-bold text-slate-900 dark:text-slate-100">PNG (.png)</div>
-                  <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    {lang === 'uz'
-                      ? 'FIFA-radarli rasm (Telegram/taqdimot uchun qulay)'
-                      : 'Картинка с FIFA-радаром для мессенджеров и отчётов'}
-                  </div>
-                </div>
+                <span className="text-sm font-bold">
+                  {lang === 'uz' ? 'Rasm (PNG)' : 'Изображение (PNG)'}
+                </span>
               </button>
             </div>
           </div>
@@ -217,7 +207,7 @@ export default function ExportQcModal({
                     </div>
                     <div className="flex items-center gap-2 shrink-0 text-[11px]">
                       <span className="text-slate-400">
-                        {m.analyzedCalls} {lang === 'uz' ? 'AI' : 'ИИ'}
+                        {m.analyzedCalls} {lang === 'uz' ? 'tahlil' : 'ИИ'}
                       </span>
                       <span className="px-2 py-0.5 rounded-md font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
                         {m.avgScore > 0 ? m.avgScore : '—'}
@@ -264,13 +254,19 @@ export default function ExportQcModal({
             onClick={handleExport}
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-xs transition-colors cursor-pointer"
           >
-            {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
+            {isExporting ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : format === 'pdf' ? (
+              <FileText size={14} />
+            ) : (
+              <ImageIcon size={14} />
+            )}
             <span>
               {isExporting
                 ? (lang === 'uz' ? 'Yaratilmoqda...' : 'Генерация...')
                 : (lang === 'uz'
-                    ? `Yuklab olish (${format.toUpperCase()})`
-                    : `Скачать ${format.toUpperCase()} (${selectedManagers.length})`)}
+                    ? `Yuklab olish (${selectedManagers.length})`
+                    : `Скачать (${selectedManagers.length})`)}
             </span>
           </button>
         </div>

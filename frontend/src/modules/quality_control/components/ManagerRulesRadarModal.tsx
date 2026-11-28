@@ -182,7 +182,7 @@ export default function ManagerRulesRadarModal({
                   {manager.managerName}
                 </h3>
                 <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${palette.badge}`}>
-                  OVR {manager.avgScore > 0 ? manager.avgScore : '—'} / 100
+                  {lang === 'uz' ? 'Ball' : 'Балл'} {manager.avgScore > 0 ? manager.avgScore : '—'} / 100
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">

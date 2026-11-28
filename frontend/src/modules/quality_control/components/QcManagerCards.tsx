@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Headphones, Clock, AlertTriangle, CheckCircle2, User, Hexagon, Download } from 'lucide-react';
+import { Headphones, Clock, AlertTriangle, CheckCircle2, User, Hexagon, Download, FileText, Image as ImageIcon } from 'lucide-react';
 import { QcManagerStat } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ManagerRulesRadarModal from './ManagerRulesRadarModal';
@@ -94,10 +94,13 @@ export default function QcManagerCards({
                 selectedIdx >= 0 ? [selectedIdx] : managers.map((_, i) => i)
               )
             }
+            title={lang === 'uz' ? 'Hisobotni eksport qilish' : 'Экспорт отчёта'}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 dark:text-blue-300 dark:border-blue-800/60 transition-colors cursor-pointer"
           >
             <Download size={14} />
-            {lang === 'uz' ? 'Eksport (PNG / PDF)' : 'Экспорт'}
+            <span>{lang === 'uz' ? 'Eksport' : 'Экспорт'}</span>
+            <ImageIcon size={12} className="opacity-70" />
+            <FileText size={12} className="opacity-70" />
           </button>
         </div>
       </div>
@@ -166,7 +169,7 @@ export default function QcManagerCards({
                   <div className="font-bold text-slate-800 dark:text-slate-200 text-xs mt-0.5">
                     {m.totalCalls}{' '}
                     <span className="text-[10px] font-normal text-slate-400">
-                      ({m.analyzedCalls} {lang === 'uz' ? 'AI' : 'ИИ'})
+                      ({m.analyzedCalls} {lang === 'uz' ? 'tahlil' : 'ИИ'})
                     </span>
                   </div>
                 </div>
@@ -217,11 +220,10 @@ export default function QcManagerCards({
                       e.stopPropagation();
                       setRadarManagerIndex(idx);
                     }}
-                    title={lang === 'uz' ? 'Qoidalar bo‘yicha ko‘pburchakni ochish' : 'Открыть многоугольник выполнения правил'}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/60 dark:border-indigo-800/50 transition-colors cursor-pointer"
+                    title={lang === 'uz' ? 'Qoidalar ko‘pburchagi' : 'Радар правил'}
+                    className="inline-flex items-center justify-center p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/60 dark:border-indigo-800/50 transition-colors cursor-pointer"
                   >
-                    <Hexagon size={12} />
-                    <span>{lang === 'uz' ? 'Qoidalar' : 'Радар'}</span>
+                    <Hexagon size={14} />
                   </button>
                   <button
                     type="button"
@@ -229,11 +231,12 @@ export default function QcManagerCards({
                       e.stopPropagation();
                       setExportInitialIndices([idx]);
                     }}
-                    title={lang === 'uz' ? 'Menejer hisobotini eksport qilish (PNG / PDF)' : 'Экспорт отчёта менеджера (PNG / PDF)'}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-blue-600 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200/60 dark:border-blue-800/50 transition-colors cursor-pointer"
+                    title={lang === 'uz' ? 'Hisobotni eksport qilish' : 'Экспорт отчёта'}
+                    className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-blue-600 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200/60 dark:border-blue-800/50 transition-colors cursor-pointer"
                   >
-                    <Download size={12} />
-                    <span>{lang === 'uz' ? 'Eksport' : 'Экспорт'}</span>
+                    <Download size={13} />
+                    <ImageIcon size={12} className="opacity-75" />
+                    <FileText size={12} className="opacity-75" />
                   </button>
                 </div>
                 <span className={`truncate ${isSelected ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''}`}>
