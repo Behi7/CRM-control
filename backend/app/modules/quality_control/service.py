@@ -144,60 +144,92 @@ def _parse_audio_duration_cpu(data: bytes, mime_type: str = "") -> float:
         if byte_rate > 0 and data_size > 0:
             return float(data_size) / float(byte_rate)
 
-    # 2. MP3 (Пропуск ID3v2 + быстрый Xing/Info header или сканирование фреймов)
+    # 2. MP3 (MPEG-1, MPEG-2, MPEG-2.5 Layer III + Xing/Info header)
     offset = 0
     if data.startswith(b"ID3") and total_len > 10:
         tag_size = ((data[6] & 0x7F) << 21) | ((data[7] & 0x7F) << 14) | ((data[8] & 0x7F) << 7) | (data[9] & 0x7F)
         offset = min(10 + tag_size, total_len)
 
-    bitrate_map_v1_l3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0]
-    sample_rate_map_v1 = [44100, 48000, 32000, 0]
+    bitrate_v1_l3 = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)
+    bitrate_v2_l3 = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)
+    sample_rates = {
+        3: (44100, 48000, 32000, 0),  # MPEG-1
+        2: (22050, 24000, 16000, 0),  # MPEG-2
+        0: (11025, 12000, 8000, 0),   # MPEG-2.5
+    }
+
+    def _parse_mp3_header(pos: int):
+        if pos + 4 > total_len:
+            return None
+        b1, b2, b3, b4 = data[pos], data[pos + 1], data[pos + 2], data[pos + 3]
+        if b1 != 0xFF or (b2 & 0xE0) != 0xE0:
+            return None
+        version_bits = (b2 >> 3) & 0x03
+        layer_bits = (b2 >> 1) & 0x03
+        bitrate_idx = (b3 >> 4) & 0x0F
+        sr_idx = (b3 >> 2) & 0x03
+        padding = (b3 >> 1) & 0x01
+        channel_mode = (b4 >> 6) & 0x03
+
+        if version_bits not in sample_rates or layer_bits != 1:
+            return None
+        if bitrate_idx in (0, 15) or sr_idx == 3:
+            return None
+
+        sr = sample_rates[version_bits][sr_idx]
+        if sr <= 0:
+            return None
+
+        if version_bits == 3:
+            br = bitrate_v1_l3[bitrate_idx] * 1000
+            spf = 1152
+            frame_len = (144 * br // sr) + padding
+            side_info = 17 if channel_mode == 3 else 32
+        else:
+            br = bitrate_v2_l3[bitrate_idx] * 1000
+            spf = 576
+            frame_len = (72 * br // sr) + padding
+            side_info = 9 if channel_mode == 3 else 17
+
+        if frame_len <= 0:
+            return None
+        return sr, spf, frame_len, side_info
 
     frames = 0
-    total_samples = 0
-    sample_rate = 0
+    total_duration = 0.0
 
-    while offset + 4 < total_len and frames < 15000:
-        b1, b2, b3 = data[offset], data[offset+1], data[offset+2]
-        if b1 == 0xFF and (b2 & 0xE0) == 0xE0:
-            version_bits = (b2 >> 3) & 0x03
-            layer_bits = (b2 >> 1) & 0x03
-            bitrate_idx = (b3 >> 4) & 0x0F
-            sr_idx = (b3 >> 2) & 0x03
-            padding = (b3 >> 1) & 0x01
-
-            if version_bits == 3 and layer_bits == 1 and bitrate_idx not in (0, 15) and sr_idx != 3:
-                br = bitrate_map_v1_l3[bitrate_idx] * 1000
-                sr = sample_rate_map_v1[sr_idx]
-                spf = 1152
-                frame_len = (144 * br // sr) + padding
-
-                # Проверка заголовка Xing / Info в первом фрейме для мгновенного замера
-                if frames == 0 and offset + 36 <= total_len:
-                    side_info_offset = 32  # для stereo MPEG-1 Layer 3
-                    xing_offset = offset + 4 + side_info_offset
-                    if xing_offset + 12 <= total_len:
-                        marker = data[xing_offset:xing_offset+4]
-                        if marker in (b"Xing", b"Info"):
-                            flags = int.from_bytes(data[xing_offset+4:xing_offset+8], "big")
-                            if flags & 0x01:  # frames flag
-                                xing_frames = int.from_bytes(data[xing_offset+8:xing_offset+12], "big")
-                                if xing_frames > 0 and sr > 0:
-                                    return (xing_frames * spf) / sr
-
-                if frame_len > 0 and offset + frame_len <= total_len:
-                    total_samples += spf
-                    sample_rate = sr
-                    frames += 1
-                    offset += frame_len
+    while offset + 4 <= total_len and frames < 200000:
+        parsed = _parse_mp3_header(offset)
+        if parsed is not None:
+            sr, spf, frame_len, side_info = parsed
+            # Для первого фрейма подтверждаем наличие следующего валидного заголовка (защита от ложного sync)
+            if frames == 0 and offset + frame_len + 4 <= total_len:
+                if _parse_mp3_header(offset + frame_len) is None:
+                    offset += 1
                     continue
+
+            if frames == 0 and offset + 4 + side_info + 12 <= total_len:
+                xing_offset = offset + 4 + side_info
+                marker = data[xing_offset:xing_offset + 4]
+                if marker in (b"Xing", b"Info"):
+                    flags = int.from_bytes(data[xing_offset + 4:xing_offset + 8], "big")
+                    if flags & 0x01:
+                        xing_frames = int.from_bytes(data[xing_offset + 8:xing_offset + 12], "big")
+                        if xing_frames > 0:
+                            return (xing_frames * spf) / sr
+
+            if offset + frame_len <= total_len:
+                total_duration += spf / sr
+                frames += 1
+                offset += frame_len
+                continue
         offset += 1
 
-    if sample_rate > 0 and frames > 0:
-        return total_samples / sample_rate
+    if frames > 0 and total_duration > 0:
+        return total_duration
 
     # Fallback по размеру файла (типичный битрейт телефонии 32 kbps)
-    return max(1.0, float(len(data) * 8) / 32000.0)
+    return max(1.0, float(total_len * 8) / 32000.0)
 
 
 async def get_audio_duration_seconds(data: bytes, mime_type: str = "") -> float:
