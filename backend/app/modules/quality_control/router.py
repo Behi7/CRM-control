@@ -722,19 +722,46 @@ async def get_qc_stats(
     )
     mgr_res = await db.execute(mgr_stmt)
 
-    # 5. Per-manager compliance by each rule (for Radar / Spider chart)
-    rules_meta_stmt = (
-        select(QcRule.id, QcRule.title)
-        .where(QcRule.account_id == account_id)
-        .order_by(QcRule.sort_order.asc(), QcRule.id.asc())
-    )
-    rules_meta_rows = (await db.execute(rules_meta_stmt)).all()
+    # 5. Per-manager compliance by each active rule (for Radar / Spider chart)
+    rules_meta_rows = []
+    if eff_pipeline_id:
+        p_rules_stmt = (
+            select(QcRule.id, QcRule.title)
+            .where(
+                QcRule.account_id == account_id,
+                QcRule.pipeline_id == eff_pipeline_id,
+                QcRule.is_active == True,
+            )
+            .order_by(QcRule.sort_order.asc(), QcRule.id.asc())
+        )
+        rules_meta_rows = (await db.execute(p_rules_stmt)).all()
+        if not rules_meta_rows:
+            g_rules_stmt = (
+                select(QcRule.id, QcRule.title)
+                .where(
+                    QcRule.account_id == account_id,
+                    QcRule.pipeline_id.is_(None),
+                    QcRule.is_active == True,
+                )
+                .order_by(QcRule.sort_order.asc(), QcRule.id.asc())
+            )
+            rules_meta_rows = (await db.execute(g_rules_stmt)).all()
+    else:
+        all_rules_stmt = (
+            select(QcRule.id, QcRule.title)
+            .where(QcRule.account_id == account_id, QcRule.is_active == True)
+            .order_by(QcRule.sort_order.asc(), QcRule.id.asc())
+        )
+        rules_meta_rows = (await db.execute(all_rules_stmt)).all()
+
     rule_order_map: Dict[int, int] = {}
     rule_title_map: Dict[int, str] = {}
     for idx, (r_id, r_title) in enumerate(rules_meta_rows):
         rule_order_map[r_id] = idx
         if r_title:
             rule_title_map[r_id] = r_title
+    active_rule_ids = set(rule_order_map.keys())
+    has_db_rules = len(active_rule_ids) > 0
 
     rb_stmt = (
         select(QcCallEvaluation.amo_user_id, QcCallEvaluation.rules_breakdown)
@@ -765,10 +792,12 @@ async def get_qc_stats(
             elif isinstance(raw_id, str) and raw_id.isdigit() and int(raw_id) > 0:
                 parsed_id = int(raw_id)
 
-            if parsed_id is not None:
+            if has_db_rules:
+                if parsed_id is None or parsed_id not in active_rule_ids:
+                    continue
                 rule_key = f"id:{parsed_id}"
                 canonical_title = rule_title_map.get(parsed_id) or raw_title or f"Правило #{parsed_id}"
-                sort_idx = rule_order_map.get(parsed_id, 100_000 + parsed_id)
+                sort_idx = rule_order_map[parsed_id]
             else:
                 if not raw_title:
                     continue
