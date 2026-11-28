@@ -30,6 +30,11 @@ export default function SearchPage() {
     setPage(1);
   }, [submitted]);
 
+  useEffect(() => {
+    setPage(1);
+    setSelectedManagers([]);
+  }, [effectiveAccountId]);
+
   const managers = useQuery({
     queryKey: ['managers', effectiveAccountId],
     queryFn: () => userApi.managers(effectiveAccountId!),

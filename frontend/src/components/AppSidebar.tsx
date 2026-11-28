@@ -71,7 +71,10 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
   const accounts = accountsQuery.data || [];
 
   const routeAccountId = params.accountId ? parseInt(params.accountId, 10) : null;
-  const storedAccountId = Number(localStorage.getItem('active_account_id')) || null;
+  const [storedAccountId, setStoredAccountId] = useState<number | null>(() => {
+    const val = Number(localStorage.getItem('active_account_id'));
+    return val > 0 ? val : null;
+  });
   const fallbackAccountId =
     role === 'viewer'
       ? decodedAccountId
@@ -82,12 +85,14 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
   useEffect(() => {
     if (routeAccountId && !isNaN(routeAccountId)) {
       localStorage.setItem('active_account_id', String(routeAccountId));
+      setStoredAccountId(routeAccountId);
     }
   }, [routeAccountId]);
 
-  const buildSharedQuery = () => {
+  const buildSharedQuery = (includeTab = false) => {
     const next = new URLSearchParams();
-    ['preset', 'dateFrom', 'dateTo'].forEach((k) => {
+    const keys = includeTab ? ['preset', 'dateFrom', 'dateTo', 'tab'] : ['preset', 'dateFrom', 'dateTo'];
+    keys.forEach((k) => {
       const v = searchParams.get(k);
       if (v) next.set(k, v);
     });
@@ -97,13 +102,35 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
 
   const handleAccountChange = (newAccId: number) => {
     localStorage.setItem('active_account_id', String(newAccId));
+    setStoredAccountId(newAccId);
     const p = location.pathname;
-    const qs = buildSharedQuery();
-    if (p.includes('/search')) {
-      navigate(`/admin/search/${newAccId}${qs}`);
-    } else {
-      navigate(`/admin/bi/${newAccId}${qs}`);
+
+    // Keep the admin on the current account-scoped module instead of always redirecting to /admin/bi
+    const accountModulePrefixes = [
+      '/admin/bi',
+      '/admin/analytics',
+      '/admin/stats',
+      '/admin/search',
+      '/admin/qc',
+      '/admin/quality',
+      '/admin/predictions',
+      '/admin/crm-nodes',
+      '/admin/anomaly-deals',
+    ];
+    const matchedPrefix = accountModulePrefixes.find(
+      (prefix) => p === prefix || p.startsWith(`${prefix}/`),
+    );
+
+    if (matchedPrefix) {
+      navigate(`${matchedPrefix}/${newAccId}${buildSharedQuery(true)}`);
+      return;
     }
+
+    if (p.startsWith('/admin/clients') || p.startsWith('/admin/notifications')) {
+      return;
+    }
+
+    navigate(`/admin/bi/${newAccId}${buildSharedQuery()}`);
   };
 
   const isPathActive = (prefix: string) => location.pathname.startsWith(prefix);

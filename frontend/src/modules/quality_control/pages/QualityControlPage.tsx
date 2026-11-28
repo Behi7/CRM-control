@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -60,6 +60,16 @@ export default function QualityControlPage() {
   const [page, setPage] = useState(1);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
   const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
+  const prevAccountRef = useRef<number>(accountId);
+
+  useEffect(() => {
+    if (prevAccountRef.current !== accountId) {
+      prevAccountRef.current = accountId;
+      setPage(1);
+      setSelectedCallId(null);
+      setSelectedManagerId(null);
+    }
+  }, [accountId]);
 
   const isExtraDirty =
     draftScoreFilter !== appliedScoreFilter ||

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useSearchParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -81,6 +81,17 @@ export default function AnomalyDealsPage() {
   const [page, setPage] = useState(1);
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(null);
   const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
+  const prevAccountRef = useRef<number>(accountId);
+
+  // Сброс локального состояния при переключении аккаунта без размонтирования страницы
+  useEffect(() => {
+    if (prevAccountRef.current !== accountId) {
+      prevAccountRef.current = accountId;
+      setPage(1);
+      setSelectedLeadId(null);
+      setSelectedManagerId(null);
+    }
+  }, [accountId]);
 
   // Дебаунс поискового запроса
   useEffect(() => {
