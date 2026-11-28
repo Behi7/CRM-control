@@ -1,14 +1,17 @@
 import React, { useState } from 'react';
-import { Headphones, Clock, AlertTriangle, CheckCircle2, User, Hexagon } from 'lucide-react';
+import { Headphones, Clock, AlertTriangle, CheckCircle2, User, Hexagon, Download } from 'lucide-react';
 import { QcManagerStat } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ManagerRulesRadarModal from './ManagerRulesRadarModal';
+import ExportQcModal from './ExportQcModal';
 
 interface QcManagerCardsProps {
   managers?: QcManagerStat[];
   selectedManagerId?: number | null;
   onSelectManager: (id: number | null) => void;
   isLoading?: boolean;
+  accountName?: string;
+  periodLabel?: string;
 }
 
 function formatDuration(seconds: number): string {
@@ -33,9 +36,12 @@ export default function QcManagerCards({
   selectedManagerId,
   onSelectManager,
   isLoading = false,
+  accountName,
+  periodLabel,
 }: QcManagerCardsProps) {
   const { lang } = useLanguage();
   const [radarManagerIndex, setRadarManagerIndex] = useState<number | null>(null);
+  const [exportInitialIndices, setExportInitialIndices] = useState<number[] | null>(null);
 
   if (isLoading) {
     return (
@@ -67,19 +73,33 @@ export default function QcManagerCards({
 
   return (
     <div className="mb-6">
-      {/* Section Header with quick Radar button */}
-      <div className="flex items-center justify-between gap-2 mb-3">
+      {/* Section Header with quick Radar & Export buttons */}
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
           {lang === 'uz' ? 'Menejerlar reytingi' : 'Показатели менеджеров'}
         </span>
-        <button
-          type="button"
-          onClick={() => setRadarManagerIndex(selectedIdx >= 0 ? selectedIdx : 0)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 dark:border-indigo-800/60 transition-colors cursor-pointer"
-        >
-          <Hexagon size={14} />
-          {lang === 'uz' ? 'Qoidalar ko‘pburchagi' : 'Радар правил'}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setRadarManagerIndex(selectedIdx >= 0 ? selectedIdx : 0)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 dark:border-indigo-800/60 transition-colors cursor-pointer"
+          >
+            <Hexagon size={14} />
+            {lang === 'uz' ? 'Qoidalar ko‘pburchagi' : 'Радар правил'}
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              setExportInitialIndices(
+                selectedIdx >= 0 ? [selectedIdx] : managers.map((_, i) => i)
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 dark:text-blue-300 dark:border-blue-800/60 transition-colors cursor-pointer"
+          >
+            <Download size={14} />
+            {lang === 'uz' ? 'Eksport (PNG / PDF)' : 'Экспорт'}
+          </button>
+        </div>
       </div>
 
       {/* Grid of Manager Cards */}
@@ -189,23 +209,37 @@ export default function QcManagerCards({
               </div>
 
               {/* Footer actions */}
-              <div className="text-[10px] text-slate-400 flex items-center justify-between gap-2 pt-0.5">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setRadarManagerIndex(idx);
-                  }}
-                  title={lang === 'uz' ? 'Qoidalar bo‘yicha ko‘pburchakni ochish' : 'Открыть многоугольник выполнения правил'}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/60 dark:border-indigo-800/50 transition-colors cursor-pointer"
-                >
-                  <Hexagon size={12} />
-                  <span>{lang === 'uz' ? 'Qoidalar' : 'Радар правил'}</span>
-                </button>
-                <span className={isSelected ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''}>
+              <div className="text-[10px] text-slate-400 flex items-center justify-between gap-1.5 pt-0.5">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setRadarManagerIndex(idx);
+                    }}
+                    title={lang === 'uz' ? 'Qoidalar bo‘yicha ko‘pburchakni ochish' : 'Открыть многоугольник выполнения правил'}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/60 dark:border-indigo-800/50 transition-colors cursor-pointer"
+                  >
+                    <Hexagon size={12} />
+                    <span>{lang === 'uz' ? 'Qoidalar' : 'Радар'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExportInitialIndices([idx]);
+                    }}
+                    title={lang === 'uz' ? 'Menejer hisobotini eksport qilish (PNG / PDF)' : 'Экспорт отчёта менеджера (PNG / PDF)'}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold text-blue-600 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200/60 dark:border-blue-800/50 transition-colors cursor-pointer"
+                  >
+                    <Download size={12} />
+                    <span>{lang === 'uz' ? 'Eksport' : 'Экспорт'}</span>
+                  </button>
+                </div>
+                <span className={`truncate ${isSelected ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''}`}>
                   {isSelected
-                    ? (lang === 'uz' ? '✓ Tanlangan (bekor qilish)' : '✓ Выбран (сбросить)')
-                    : (lang === 'uz' ? 'Qo‘ng‘iroqlar →' : 'Смотреть звонки →')}
+                    ? (lang === 'uz' ? '✓ Tanlangan' : '✓ Выбран')
+                    : (lang === 'uz' ? 'Qo‘ng‘iroqlar →' : 'Звонки →')}
                 </span>
               </div>
             </div>
@@ -218,6 +252,20 @@ export default function QcManagerCards({
           managers={managers}
           initialManagerIndex={radarManagerIndex}
           onClose={() => setRadarManagerIndex(null)}
+          onExportManager={(idx) => {
+            setRadarManagerIndex(null);
+            setExportInitialIndices([idx]);
+          }}
+        />
+      )}
+
+      {exportInitialIndices !== null && (
+        <ExportQcModal
+          managers={managers}
+          initialSelectedIndices={exportInitialIndices}
+          accountName={accountName}
+          periodLabel={periodLabel}
+          onClose={() => setExportInitialIndices(null)}
         />
       )}
     </div>

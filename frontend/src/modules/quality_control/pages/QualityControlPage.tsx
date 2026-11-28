@@ -272,6 +272,12 @@ export default function QualityControlPage() {
           setPage(1);
         }}
         isLoading={statsQuery.isLoading}
+        accountName={currentAcc?.subdomain}
+        periodLabel={
+          applied.dateFrom || applied.dateTo
+            ? `${applied.dateFrom || '...'} — ${applied.dateTo || '...'}`
+            : undefined
+        }
       />
 
       {/* 3. Calls Feed */}

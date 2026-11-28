@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Hexagon, Users, CheckCircle2, AlertCircle } from 'lucide-react';
+import { X, Hexagon, Users, CheckCircle2, AlertCircle, Download } from 'lucide-react';
 import { QcManagerStat, QcRuleCompliance } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 
@@ -7,6 +7,7 @@ interface ManagerRulesRadarModalProps {
   managers: QcManagerStat[];
   initialManagerIndex: number;
   onClose: () => void;
+  onExportManager?: (managerIndex: number) => void;
 }
 
 function wrapRuleLabel(title: string, maxChars = 20): string[] {
@@ -85,6 +86,7 @@ export default function ManagerRulesRadarModal({
   managers,
   initialManagerIndex,
   onClose,
+  onExportManager,
 }: ManagerRulesRadarModalProps) {
   const { lang } = useLanguage();
   const safeInitial = initialManagerIndex >= 0 && initialManagerIndex < managers.length ? initialManagerIndex : 0;
@@ -192,6 +194,16 @@ export default function ManagerRulesRadarModal({
           </div>
 
           <div className="flex items-center gap-2">
+            {onExportManager && (
+              <button
+                type="button"
+                onClick={() => onExportManager(activeIndex)}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-blue-200 dark:border-blue-800/60 bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 dark:text-blue-300 transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={13} />
+                {lang === 'uz' ? 'Eksport' : 'Экспорт'}
+              </button>
+            )}
             {managers.length > 1 && count >= 3 && (
               <button
                 type="button"
