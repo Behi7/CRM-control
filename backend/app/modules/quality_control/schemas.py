@@ -75,6 +75,13 @@ class CallEvaluationDetailDto(CallEvaluationItemDto):
     transcript: Optional[str] = None
     recommendation: Optional[str] = None
 
+class QcRuleComplianceDto(BaseModel):
+    ruleId: Optional[int] = None
+    ruleTitle: str
+    passedCount: int
+    totalCount: int
+    compliancePercent: float
+
 class QcManagerStatDto(BaseModel):
     managerId: Optional[int] = None
     managerName: str
@@ -86,6 +93,7 @@ class QcManagerStatDto(BaseModel):
     lowScoreCalls: int
     highScoreCalls: int
     compliancePercent: float
+    rulesCompliance: List[QcRuleComplianceDto] = []
 
 class QcStatsDto(BaseModel):
     totalCalls: int

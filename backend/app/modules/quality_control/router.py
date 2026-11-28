@@ -721,12 +721,101 @@ async def get_qc_stats(
         .order_by(func.count(QcCallEvaluation.id).desc())
     )
     mgr_res = await db.execute(mgr_stmt)
+
+    # 5. Per-manager compliance by each rule (for Radar / Spider chart)
+    rules_meta_stmt = (
+        select(QcRule.id, QcRule.title)
+        .where(QcRule.account_id == account_id)
+        .order_by(QcRule.sort_order.asc(), QcRule.id.asc())
+    )
+    rules_meta_rows = (await db.execute(rules_meta_stmt)).all()
+    rule_order_map: Dict[int, int] = {}
+    rule_title_map: Dict[int, str] = {}
+    for idx, (r_id, r_title) in enumerate(rules_meta_rows):
+        rule_order_map[r_id] = idx
+        if r_title:
+            rule_title_map[r_id] = r_title
+
+    rb_stmt = (
+        select(QcCallEvaluation.amo_user_id, QcCallEvaluation.rules_breakdown)
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .where(
+            *base_conditions,
+            QcCallEvaluation.status == "completed",
+            QcCallEvaluation.rules_breakdown.isnot(None),
+        )
+    )
+    rb_rows = (await db.execute(rb_stmt)).all()
+
+    # mgr_rules_agg[amo_user_id][rule_key] = {...}
+    mgr_rules_agg: Dict[Optional[int], Dict[str, Dict[str, Any]]] = {}
+    for amo_uid, breakdown in rb_rows:
+        if not isinstance(breakdown, list):
+            continue
+        mgr_bucket = mgr_rules_agg.setdefault(amo_uid, {})
+        for item in breakdown:
+            if not isinstance(item, dict):
+                continue
+            raw_title = str(item.get("rule_title") or "").strip()
+            raw_id = item.get("rule_id")
+            parsed_id: Optional[int] = None
+            if isinstance(raw_id, int) and raw_id > 0:
+                parsed_id = raw_id
+            elif isinstance(raw_id, str) and raw_id.isdigit() and int(raw_id) > 0:
+                parsed_id = int(raw_id)
+
+            if parsed_id is not None:
+                rule_key = f"id:{parsed_id}"
+                canonical_title = rule_title_map.get(parsed_id) or raw_title or f"Правило #{parsed_id}"
+                sort_idx = rule_order_map.get(parsed_id, 100_000 + parsed_id)
+            else:
+                if not raw_title:
+                    continue
+                rule_key = f"title:{raw_title.lower()}"
+                canonical_title = raw_title
+                sort_idx = 200_000 + len(mgr_bucket)
+
+            entry = mgr_bucket.get(rule_key)
+            if entry is None:
+                entry = {
+                    "ruleId": parsed_id,
+                    "ruleTitle": canonical_title,
+                    "passed": 0,
+                    "total": 0,
+                    "sortIdx": sort_idx,
+                }
+                mgr_bucket[rule_key] = entry
+
+            raw_passed = item.get("passed")
+            is_passed = raw_passed is True or str(raw_passed).strip().lower() in ("true", "1", "yes")
+            entry["total"] += 1
+            if is_passed:
+                entry["passed"] += 1
+
     managers_stats = []
     for row in mgr_res.all():
         m_total = row.total_calls or 0
         m_analyzed = row.analyzed_calls or 0
         m_high = row.high_score_calls or 0
         comp_pct = round((m_high / m_analyzed * 100), 1) if m_analyzed > 0 else 0.0
+
+        mgr_bucket = mgr_rules_agg.get(row.amo_user_id, {})
+        sorted_rules = sorted(
+            mgr_bucket.values(),
+            key=lambda x: (x["sortIdx"], x["ruleTitle"].lower())
+        )
+        rules_compliance = [
+            {
+                "ruleId": r["ruleId"],
+                "ruleTitle": r["ruleTitle"],
+                "passedCount": r["passed"],
+                "totalCount": r["total"],
+                "compliancePercent": round((r["passed"] / r["total"]) * 100, 1) if r["total"] > 0 else 0.0,
+            }
+            for r in sorted_rules
+        ]
+
         managers_stats.append({
             "managerId": row.amo_user_id,
             "managerName": row.manager_name or "Не назначен",
@@ -738,6 +827,7 @@ async def get_qc_stats(
             "lowScoreCalls": row.low_score_calls or 0,
             "highScoreCalls": m_high,
             "compliancePercent": comp_pct,
+            "rulesCompliance": rules_compliance,
         })
 
     return QcStatsDto(

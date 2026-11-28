@@ -60,6 +60,14 @@ export interface CallEvaluationDetail extends CallEvaluationItem {
   recommendation?: string | null;
 }
 
+export interface QcRuleCompliance {
+  ruleId?: number | null;
+  ruleTitle: string;
+  passedCount: number;
+  totalCount: number;
+  compliancePercent: number;
+}
+
 export interface QcManagerStat {
   managerId?: number | null;
   managerName: string;
@@ -71,6 +79,7 @@ export interface QcManagerStat {
   lowScoreCalls: number;
   highScoreCalls: number;
   compliancePercent: number;
+  rulesCompliance?: QcRuleCompliance[];
 }
 
 export interface QcStats {
