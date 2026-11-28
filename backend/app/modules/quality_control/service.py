@@ -269,6 +269,13 @@ Return response STRICTLY in JSON format following this schema:
 }}
 """
 
+    generation_config: Dict[str, Any] = {
+        "temperature": 0.1,
+        "responseMimeType": "application/json",
+    }
+    if clean_model.startswith(("gemini-3.8-", "gemini-4-")):
+        generation_config["thinkingConfig"] = {"thinkingLevel": "low"}
+
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
     headers = {
         "x-goog-api-key": api_key,
@@ -292,10 +299,7 @@ Return response STRICTLY in JSON format following this schema:
                 ]
             }
         ],
-        "generationConfig": {
-            "temperature": 0.1,
-            "responseMimeType": "application/json",
-        }
+        "generationConfig": generation_config,
     }
 
     for attempt in range(1, max_retries + 1):
