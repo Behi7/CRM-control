@@ -237,6 +237,41 @@ async def get_audio_duration_seconds(data: bytes, mime_type: str = "") -> float:
     return await asyncio.to_thread(_parse_audio_duration_cpu, data, mime_type)
 
 
+def _parse_gemini_json_response(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Извлекает и парсит JSON из не-thought текстовых блоков ответа Gemini."""
+    candidates = data.get("candidates") or []
+    if not candidates:
+        logger.warning(f"Gemini returned no candidates: promptFeedback={data.get('promptFeedback')}")
+        return None
+
+    candidate = candidates[0]
+    finish_reason = candidate.get("finishReason")
+    parts = candidate.get("content", {}).get("parts") or []
+    text_chunks = [
+        p["text"]
+        for p in parts
+        if not p.get("thought") and isinstance(p.get("text"), str) and p["text"].strip()
+    ]
+    raw_text = "\n".join(text_chunks).strip()
+    if not raw_text:
+        logger.warning(
+            f"Gemini returned empty non-thought text (finishReason={finish_reason}, parts={len(parts)})"
+        )
+        if finish_reason in ("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST"):
+            return None
+        raise ValueError(f"Empty Gemini text response (finishReason={finish_reason})")
+
+    cleaned = raw_text.removeprefix("```json").removeprefix("```").removesuffix("```").strip()
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        start, end = cleaned.find("{"), cleaned.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(cleaned[start:end + 1])
+        logger.warning(f"Gemini invalid JSON (finishReason={finish_reason}): {cleaned[:200]}")
+        raise
+
+
 async def evaluate_call_with_gemini(
     audio_bytes: bytes,
     mime_type: str,
@@ -352,16 +387,7 @@ Return response STRICTLY in JSON format following this schema:
                     return None
 
                 data = resp.json()
-                candidates = data.get("candidates", [])
-                if not candidates:
-                    return None
-
-                raw_text = candidates[0].get("content", {}).get("parts", [{}])[0].get("text", "")
-                if not raw_text:
-                    return None
-
-                cleaned_json = raw_text.strip().removeprefix("```json").removeprefix("```").removesuffix("```").strip()
-                return json.loads(cleaned_json)
+                return _parse_gemini_json_response(data)
 
         except Exception as e:
             logger.error(f"Gemini attempt {attempt} error: {e}", exc_info=True)
