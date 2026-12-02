@@ -378,7 +378,7 @@ function drawManagerCardOnCanvas(
     ctx.fillStyle = '#475569';
     ctx.font = `700 11px ${FONT_FAMILY}`;
     ctx.fillText(
-      lang === 'uz' ? 'BITIMLAR, VAZIFALAR VA CRM-INTIZOM' : 'СДЕЛКИ, ЗАДАЧИ И CRM-ДИСЦИПЛИНА',
+      lang === 'uz' ? 'BITIMLAR, VAZIFALAR VA INTIZOM' : 'СДЕЛКИ, ЗАДАЧИ И ДИСЦИПЛИНА',
       padX,
       curY + 8
     );
@@ -399,7 +399,7 @@ function drawManagerCardOnCanvas(
         color: '#0f172a',
       },
       {
-        label: lang === 'uz' ? 'YUTILGAN / WIN RATE' : 'УСПЕХ / WIN RATE',
+        label: lang === 'uz' ? 'YUTILGAN / KONVERSIYA' : 'УСПЕХ / КОНВЕРСИЯ',
         value: `${crm.wonLeads} (${crm.winRate}%)`,
         sub:
           lang === 'uz'
@@ -408,7 +408,7 @@ function drawManagerCardOnCanvas(
         color: '#059669',
       },
       {
-        label: lang === 'uz' ? 'TUSHUM (WON)' : 'ВЫРУЧКА (WON)',
+        label: lang === 'uz' ? 'TUSHUM (YUT.)' : 'ВЫРУЧКА (УСП.)',
         value: fmtMoneyShort(crm.revenue),
         sub:
           lang === 'uz'
@@ -890,8 +890,8 @@ function renderSummaryPageCanvas(opts: {
         { title: lang === 'uz' ? 'Suhbat' : 'Звонки', x: padX + 315, align: 'right' as const },
         { title: lang === 'uz' ? 'Ball' : 'Балл', x: padX + 415, align: 'right' as const },
         { title: lang === 'uz' ? 'Regl.' : 'Регл.', x: padX + 510, align: 'right' as const },
-        { title: lang === 'uz' ? 'Bitim (Y/F)' : 'Сделки (У/А)', x: padX + 645, align: 'right' as const },
-        { title: 'Win Rate', x: padX + 745, align: 'right' as const },
+        { title: lang === 'uz' ? 'Bitim (Y/F)' : 'Сделки (У/А)', x: padX + 635, align: 'right' as const },
+        { title: lang === 'uz' ? 'Konversiya' : 'Конверсия', x: padX + 755, align: 'right' as const },
         { title: lang === 'uz' ? 'Tushum' : 'Выручка', x: padX + 895, align: 'right' as const },
         { title: lang === 'uz' ? 'Vazifasiz' : 'Без задач', x: padX + tableW - 14, align: 'right' as const },
       ]

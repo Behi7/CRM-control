@@ -245,8 +245,8 @@ export default function ExportQcModal({
               <Briefcase size={14} className="text-slate-400" />
               <span>
                 {lang === 'uz'
-                  ? 'Bitimlar, vazifalar va CRM-intizom ko‘rsatkichlarini qo‘shish'
-                  : 'Включать сводку по сделкам, задачам и CRM-дисциплине'}
+                  ? 'Bitimlar, vazifalar va intizom ko‘rsatkichlarini qo‘shish'
+                  : 'Включать сводку по сделкам, задачам и дисциплине'}
               </span>
             </label>
 

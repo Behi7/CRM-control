@@ -27,8 +27,8 @@ export default function QcManagerExpandedInfo({ manager }: QcManagerExpandedInfo
     return (
       <div className="pt-3 mt-1 border-t border-slate-200/80 dark:border-slate-800 text-xs text-slate-400 text-center py-4">
         {lang === 'uz'
-          ? 'Tanlangan filtrlar bo‘yicha menejerning CRM bitimlari haqida ma’lumot topilmadi'
-          : 'Нет данных по сделкам и CRM-дисциплине менеджера по выбранным фильтрам'}
+          ? 'Tanlangan filtrlar bo‘yicha menejerning bitimlari haqida ma’lumot topilmadi'
+          : 'Нет данных по сделкам и дисциплине менеджера по выбранным фильтрам'}
       </div>
     );
   }
@@ -56,7 +56,7 @@ export default function QcManagerExpandedInfo({ manager }: QcManagerExpandedInfo
             {lang === 'uz' ? 'Bitimlar va voronka' : 'Сделки и воронка'}
           </span>
           <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/60">
-            Win Rate {crm.winRate}%
+            {lang === 'uz' ? 'Konversiya' : 'Конверсия'} {crm.winRate}%
           </span>
         </div>
 
@@ -246,7 +246,7 @@ export default function QcManagerExpandedInfo({ manager }: QcManagerExpandedInfo
         <div className="flex items-center justify-between gap-2">
           <span className="font-bold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
             <FileCheck2 size={14} className="text-indigo-600 dark:text-indigo-400" />
-            {lang === 'uz' ? 'CRM sifati va xatarlar' : 'Ведение CRM и риски'}
+            {lang === 'uz' ? 'Yuritish sifati va xatarlar' : 'Качество ведения и риски'}
           </span>
         </div>
 

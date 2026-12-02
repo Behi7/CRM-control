@@ -229,15 +229,14 @@ export default function QcManagerCards({
                       e.stopPropagation();
                       setExpandedKey(isExpanded ? null : cardKey);
                     }}
-                    title={lang === 'uz' ? 'Menejer haqida batafsil' : 'Подробная информация о менеджере'}
-                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border transition-colors cursor-pointer font-semibold ${
+                    title={lang === 'uz' ? 'Menejer haqida batafsil' : 'Подробная статистика менеджера'}
+                    className={`inline-flex items-center justify-center p-1.5 rounded-lg border transition-colors cursor-pointer ${
                       isExpanded
                         ? 'text-white bg-slate-800 dark:bg-slate-100 dark:text-slate-900 border-slate-800 dark:border-slate-100'
-                        : 'text-slate-700 dark:text-slate-200 bg-slate-100/90 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200/80 dark:border-slate-700'
+                        : 'text-slate-600 dark:text-slate-300 bg-slate-100/80 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200/70 dark:border-slate-700'
                     }`}
                   >
-                    {isExpanded ? <ChevronUp size={13} /> : <Info size={13} />}
-                    <span>{lang === 'uz' ? 'Info' : 'Инфо'}</span>
+                    {isExpanded ? <ChevronUp size={14} /> : <Info size={14} />}
                   </button>
                   <button
                     type="button"
