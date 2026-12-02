@@ -252,7 +252,7 @@ export default function AiSettingsModal({
   const [enabled, setEnabled] = useState(false);
 
   // AI Chat settings
-  const [chatEnabled, setChatEnabled] = useState(true);
+  const [chatEnabled, setChatEnabled] = useState(false);
   const [chatModel, setChatModel] = useState('');
   const [chatSystemPrompt, setChatSystemPrompt] = useState('');
 
@@ -266,7 +266,7 @@ export default function AiSettingsModal({
   const [disabledPipelineIds, setDisabledPipelineIds] = useState<number[]>([]);
 
   // Anomaly Deals settings
-  const [anomalyEnabled, setAnomalyEnabled] = useState(true);
+  const [anomalyEnabled, setAnomalyEnabled] = useState(false);
   const [anomalyModel, setAnomalyModel] = useState('');
   const [lossReasonFieldId, setLossReasonFieldId] = useState<string>('');
   const [ignoredReasons, setIgnoredReasons] = useState<string[]>([]);
@@ -274,17 +274,17 @@ export default function AiSettingsModal({
   const [anomalySystemPrompt, setAnomalySystemPrompt] = useState<string>('');
 
   // Predictions settings
-  const [predictionsEnabled, setPredictionsEnabled] = useState(true);
+  const [predictionsEnabled, setPredictionsEnabled] = useState(false);
 
   // CRM Nodes settings
-  const [crmNodesEnabled, setCrmNodesEnabled] = useState(true);
+  const [crmNodesEnabled, setCrmNodesEnabled] = useState(false);
 
   // 3-Level Visibility settings for Client Account (1: Hidden, 2: Gray Teaser, 3: Active)
-  const [chatVisibility, setChatVisibility] = useState<1 | 2 | 3>(3);
-  const [qcVisibility, setQcVisibility] = useState<1 | 2 | 3>(3);
-  const [anomalyVisibility, setAnomalyVisibility] = useState<1 | 2 | 3>(3);
-  const [predictionsVisibility, setPredictionsVisibility] = useState<1 | 2 | 3>(3);
-  const [crmNodesVisibility, setCrmNodesVisibility] = useState<1 | 2 | 3>(3);
+  const [chatVisibility, setChatVisibility] = useState<1 | 2 | 3>(1);
+  const [qcVisibility, setQcVisibility] = useState<1 | 2 | 3>(1);
+  const [anomalyVisibility, setAnomalyVisibility] = useState<1 | 2 | 3>(1);
+  const [predictionsVisibility, setPredictionsVisibility] = useState<1 | 2 | 3>(1);
+  const [crmNodesVisibility, setCrmNodesVisibility] = useState<1 | 2 | 3>(1);
 
   // Status & tests
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -310,7 +310,7 @@ export default function AiSettingsModal({
       setEnabled(settingsQuery.data.aiEnabled ?? false);
 
       // Chat settings
-      setChatEnabled(settingsQuery.data.chatEnabled ?? true);
+      setChatEnabled(settingsQuery.data.chatEnabled ?? false);
       setChatModel(settingsQuery.data.chatAiModel || '');
       setChatSystemPrompt(settingsQuery.data.chatSystemPrompt || '');
 
@@ -323,7 +323,7 @@ export default function AiSettingsModal({
       setDisabledPipelineIds(settingsQuery.data.qcDisabledPipelineIds || []);
 
       // Anomaly settings
-      setAnomalyEnabled(settingsQuery.data.anomalyEnabled ?? true);
+      setAnomalyEnabled(settingsQuery.data.anomalyEnabled ?? false);
       setAnomalyModel(settingsQuery.data.anomalyAiModel || '');
       const savedFieldId = settingsQuery.data.anomalyLossReasonFieldId || '';
       setLossReasonFieldId(savedFieldId);
@@ -346,8 +346,8 @@ export default function AiSettingsModal({
       }
 
       // Predictions & CRM Nodes settings
-      setPredictionsEnabled(settingsQuery.data.predictionsEnabled ?? true);
-      setCrmNodesEnabled(settingsQuery.data.crmNodesEnabled ?? true);
+      setPredictionsEnabled(settingsQuery.data.predictionsEnabled ?? false);
+      setCrmNodesEnabled(settingsQuery.data.crmNodesEnabled ?? false);
 
       // Visibility levels (1: Hidden, 2: Gray Teaser, 3: Active)
       setChatVisibility((settingsQuery.data.chatVisibility as 1 | 2 | 3) || (settingsQuery.data.chatEnabled ? 3 : 1));

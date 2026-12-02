@@ -18,6 +18,24 @@ from app.modules.admin.schemas import (
 
 router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(require_admin)])
 
+def _default_disabled_module_settings() -> dict:
+    """Начальное состояние дополнительного модуля при создании аккаунта: выключен и скрыт."""
+    return {"is_enabled": False, "visibility_level": 1}
+
+
+def _reset_account_modules(account: Account) -> None:
+    """Сбрасывает все опциональные модули аккаунта в выключенное и скрытое состояние."""
+    account.ai_enabled = False
+    account.chat_settings = _default_disabled_module_settings()
+    account.anomaly_settings = _default_disabled_module_settings()
+    account.predictions_settings = _default_disabled_module_settings()
+    account.crm_nodes_settings = _default_disabled_module_settings()
+    flag_modified(account, "chat_settings")
+    flag_modified(account, "anomaly_settings")
+    flag_modified(account, "predictions_settings")
+    flag_modified(account, "crm_nodes_settings")
+
+
 def serialize_account(acc: Account) -> dict:
     anomaly_cfg = dict(acc.anomaly_settings or {})
     chat_cfg = dict(acc.chat_settings or {})
@@ -181,6 +199,7 @@ async def create_account(dto: CreateAccountDto, db: AsyncSession = Depends(get_d
         existing_acc.timezone = tz
         existing_acc.backfill_status = "pending"
         existing_acc.backfill_error = None
+        _reset_account_modules(existing_acc)
         account = existing_acc
     else:
         account = Account(
@@ -191,9 +210,22 @@ async def create_account(dto: CreateAccountDto, db: AsyncSession = Depends(get_d
             token_expires_at=token_expires_at,
             timezone=tz,
             backfill_status="pending",
+            ai_enabled=False,
+            chat_settings=_default_disabled_module_settings(),
+            anomaly_settings=_default_disabled_module_settings(),
+            predictions_settings=_default_disabled_module_settings(),
+            crm_nodes_settings=_default_disabled_module_settings(),
         )
         db.add(account)
         await db.flush()
+
+    qc_stmt = select(QcSettings).where(QcSettings.account_id == account.id)
+    qc = (await db.execute(qc_stmt)).scalar_one_or_none()
+    if qc:
+        qc.is_enabled = False
+        qc.visibility_level = 1
+    else:
+        db.add(QcSettings(account_id=account.id, is_enabled=False, visibility_level=1))
 
     new_user = User(
         email=clean_email,
@@ -565,8 +597,8 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "aiModel": acc.ai_model or "gemini-2.5-flash",
         "hasToken": bool(acc.ai_encrypted_token),
         "aiCompanyContext": acc.ai_company_context or "",
-        "chatEnabled": acc.chat_settings.get("is_enabled", True) if acc.chat_settings else True,
-        "chatVisibility": acc.chat_settings.get("visibility_level", 3 if acc.chat_settings.get("is_enabled", True) else 1) if acc.chat_settings else 1,
+        "chatEnabled": acc.chat_settings.get("is_enabled", False) if acc.chat_settings else False,
+        "chatVisibility": acc.chat_settings.get("visibility_level", 3 if acc.chat_settings.get("is_enabled", False) else 1) if acc.chat_settings else 1,
         "chatAiModel": acc.chat_settings.get("ai_model") or "" if acc.chat_settings else "",
         "chatSystemPrompt": acc.chat_settings.get("system_prompt") if acc.chat_settings else None,
         "qcEnabled": qc.is_enabled,
@@ -576,16 +608,16 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "qcMaxDurationSec": qc.max_duration_sec,
         "qcSystemPrompt": qc.system_prompt,
         "qcDisabledPipelineIds": qc.disabled_pipeline_ids or [],
-        "anomalyEnabled": acc.anomaly_settings.get("is_enabled", True) if acc.anomaly_settings else True,
-        "anomalyVisibility": acc.anomaly_settings.get("visibility_level", 3 if acc.anomaly_settings.get("is_enabled", True) else 1) if acc.anomaly_settings else 1,
+        "anomalyEnabled": acc.anomaly_settings.get("is_enabled", False) if acc.anomaly_settings else False,
+        "anomalyVisibility": acc.anomaly_settings.get("visibility_level", 3 if acc.anomaly_settings.get("is_enabled", False) else 1) if acc.anomaly_settings else 1,
         "anomalyAiModel": acc.anomaly_settings.get("ai_model") or "" if acc.anomaly_settings else "",
         "anomalyLossReasonFieldId": acc.anomaly_settings.get("loss_reason_field_id") if acc.anomaly_settings else None,
         "anomalyIgnoredReasons": acc.anomaly_settings.get("ignored_reasons", []) if acc.anomaly_settings else [],
         "anomalySystemPrompt": acc.anomaly_settings.get("system_prompt") if acc.anomaly_settings else None,
-        "predictionsEnabled": acc.predictions_settings.get("is_enabled", True) if acc.predictions_settings else True,
-        "predictionsVisibility": acc.predictions_settings.get("visibility_level", 3 if acc.predictions_settings.get("is_enabled", True) else 1) if acc.predictions_settings else 1,
-        "crmNodesEnabled": acc.crm_nodes_settings.get("is_enabled", True) if acc.crm_nodes_settings else True,
-        "crmNodesVisibility": acc.crm_nodes_settings.get("visibility_level", 3 if acc.crm_nodes_settings.get("is_enabled", True) else 1) if acc.crm_nodes_settings else 1,
+        "predictionsEnabled": acc.predictions_settings.get("is_enabled", False) if acc.predictions_settings else False,
+        "predictionsVisibility": acc.predictions_settings.get("visibility_level", 3 if acc.predictions_settings.get("is_enabled", False) else 1) if acc.predictions_settings else 1,
+        "crmNodesEnabled": acc.crm_nodes_settings.get("is_enabled", False) if acc.crm_nodes_settings else False,
+        "crmNodesVisibility": acc.crm_nodes_settings.get("visibility_level", 3 if acc.crm_nodes_settings.get("is_enabled", False) else 1) if acc.crm_nodes_settings else 1,
     }
 
 @router.get("/notifications")
