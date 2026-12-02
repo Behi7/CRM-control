@@ -675,8 +675,16 @@ def get_detailed_analytics(
                             FROM jsonb_array_elements(
                                 CASE WHEN jsonb_typeof(l.custom_fields) = 'array' THEN l.custom_fields ELSE '[]'::jsonb END
                             ) AS cf_loss
-                            WHERE LOWER(TRIM(cf_loss->>'name')) IN (
-                                'rad etish sababi', 'причина отказа', 'причина закрытия', 'sabab', 'rad sababi'
+                            WHERE (
+                                LOWER(TRIM(cf_loss->>'name')) IN (
+                                    'rad etish sababi', 'rad etish sabablari', 'yopish sababi',
+                                    'причина отказа', 'причины отказа', 'причина закрытия',
+                                    'sabab', 'rad sababi'
+                                )
+                                OR LOWER(TRIM(cf_loss->>'name')) LIKE '%rad%sabab%'
+                                OR LOWER(TRIM(cf_loss->>'name')) LIKE '%yopish%sabab%'
+                                OR LOWER(TRIM(cf_loss->>'name')) LIKE '%причин%отказ%'
+                                OR LOWER(TRIM(cf_loss->>'name')) LIKE '%причин%закрыт%'
                             )
                               AND COALESCE(TRIM(cf_loss->'values'->>0), '') <> ''
                             LIMIT 1
