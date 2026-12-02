@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
-import { Headphones, Clock, AlertTriangle, CheckCircle2, User, Hexagon, Download, FileText, Image as ImageIcon } from 'lucide-react';
+import { Headphones, Clock, AlertTriangle, CheckCircle2, User, Hexagon, Download, FileText, Image as ImageIcon, Info, ChevronUp } from 'lucide-react';
 import { QcManagerStat } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ManagerRulesRadarModal from './ManagerRulesRadarModal';
 import ExportQcModal from './ExportQcModal';
+import QcManagerExpandedInfo from './QcManagerExpandedInfo';
 
 interface QcManagerCardsProps {
   managers?: QcManagerStat[];
@@ -42,6 +43,7 @@ export default function QcManagerCards({
   const { lang } = useLanguage();
   const [radarManagerIndex, setRadarManagerIndex] = useState<number | null>(null);
   const [exportInitialIndices, setExportInitialIndices] = useState<number[] | null>(null);
+  const [expandedKey, setExpandedKey] = useState<string | null>(null);
 
   if (isLoading) {
     return (
@@ -109,6 +111,8 @@ export default function QcManagerCards({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
         {managers.map((m, idx) => {
           const isSelected = selectedManagerId === m.managerId;
+          const cardKey = `${m.managerId ?? 'none'}-${m.managerName}-${idx}`;
+          const isExpanded = expandedKey === cardKey;
           const score = m.avgScore;
           const scoreColor =
             score >= 75
@@ -121,9 +125,11 @@ export default function QcManagerCards({
 
           return (
             <div
-              key={m.managerId ?? m.managerName}
+              key={cardKey}
               onClick={() => onSelectManager(isSelected ? null : (m.managerId ?? null))}
               className={`p-4 rounded-2xl border transition-all cursor-pointer bg-white dark:bg-slate-900 flex flex-col justify-between gap-3 shadow-xs hover:shadow-md ${
+                isExpanded ? 'sm:col-span-2 lg:col-span-3 xl:col-span-4' : ''
+              } ${
                 isSelected
                   ? 'border-blue-500 ring-2 ring-blue-500/30 bg-blue-50/20 dark:bg-blue-950/20'
                   : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
@@ -159,7 +165,7 @@ export default function QcManagerCards({
               </div>
 
               {/* Metrics Grid */}
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
+              <div className={`grid gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px] ${isExpanded ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}>
                 {/* 1. Разговоры */}
                 <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2 rounded-xl">
                   <span className="text-slate-400 block text-[10px] flex items-center gap-1">
@@ -211,9 +217,28 @@ export default function QcManagerCards({
                 </div>
               </div>
 
+              {/* Expanded CRM & Manager 360 Info */}
+              {isExpanded && <QcManagerExpandedInfo manager={m} />}
+
               {/* Footer actions */}
               <div className="text-[10px] text-slate-400 flex items-center justify-between gap-1.5 pt-0.5">
                 <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedKey(isExpanded ? null : cardKey);
+                    }}
+                    title={lang === 'uz' ? 'Menejer haqida batafsil' : 'Подробная информация о менеджере'}
+                    className={`inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg border transition-colors cursor-pointer font-semibold ${
+                      isExpanded
+                        ? 'text-white bg-slate-800 dark:bg-slate-100 dark:text-slate-900 border-slate-800 dark:border-slate-100'
+                        : 'text-slate-700 dark:text-slate-200 bg-slate-100/90 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border-slate-200/80 dark:border-slate-700'
+                    }`}
+                  >
+                    {isExpanded ? <ChevronUp size={13} /> : <Info size={13} />}
+                    <span>{lang === 'uz' ? 'Info' : 'Инфо'}</span>
+                  </button>
                   <button
                     type="button"
                     onClick={(e) => {

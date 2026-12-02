@@ -1,7 +1,7 @@
 import { jsPDF } from 'jspdf';
 import { QcManagerStat, QcRuleCompliance } from '../api/qcApi';
 
-export type QcExportFormat = 'png' | 'pdf';
+export type QcExportFormat = 'png' | 'jpg' | 'pdf';
 
 export interface QcExportOptions {
   managers: QcManagerStat[];
@@ -10,6 +10,12 @@ export interface QcExportOptions {
   periodLabel?: string;
   lang?: string;
   includeTeamAvg?: boolean;
+  includeCrmStats?: boolean;
+}
+
+function fmtMoneyShort(val: number | undefined | null): string {
+  if (val == null || isNaN(val)) return '0';
+  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(Math.round(val));
 }
 
 const FONT_FAMILY = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
@@ -210,9 +216,10 @@ function drawManagerCardOnCanvas(
     teamAvgMap: Map<string, number> | null;
     isA4Page: boolean;
     logoImg: HTMLImageElement | null;
+    includeCrmStats?: boolean;
   }
 ) {
-  const { width, height, accountName, periodLabel, lang, teamAvgMap, isA4Page, logoImg } = opts;
+  const { width, height, accountName, periodLabel, lang, teamAvgMap, isA4Page, logoImg, includeCrmStats = true } = opts;
   const rules = manager.rulesCompliance || [];
   const palette = getTierColors(manager.avgScore);
 
@@ -362,7 +369,98 @@ function drawManagerCardOnCanvas(
     ctx.fillText(k.sub, kx + 14, curY + 68);
   });
 
-  curY += kpiH + 24;
+  curY += kpiH + 20;
+
+  // Optional CRM & Deals KPIs Row
+  const crm = includeCrmStats ? manager.crmStats : null;
+  if (crm) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#475569';
+    ctx.font = `700 11px ${FONT_FAMILY}`;
+    ctx.fillText(
+      lang === 'uz' ? 'BITIMLAR, VAZIFALAR VA CRM-INTIZOM' : 'СДЕЛКИ, ЗАДАЧИ И CRM-ДИСЦИПЛИНА',
+      padX,
+      curY + 8
+    );
+    curY += 16;
+
+    const crmGap = 12;
+    const crmW = (width - padX * 2 - crmGap * 4) / 5;
+    const crmH = 82;
+    const hasTaskAlerts = crm.noTaskLeads + crm.overdueTasksLeads > 0;
+    const crmCards = [
+      {
+        label: lang === 'uz' ? 'BITIMLAR' : 'СДЕЛКИ',
+        value: `${crm.totalLeads}`,
+        sub:
+          lang === 'uz'
+            ? `Faol: ${crm.openLeads} • Yop: ${crm.closedLeads}`
+            : `Акт: ${crm.openLeads} • Закр: ${crm.closedLeads}`,
+        color: '#0f172a',
+      },
+      {
+        label: lang === 'uz' ? 'YUTILGAN / WIN RATE' : 'УСПЕХ / WIN RATE',
+        value: `${crm.wonLeads} (${crm.winRate}%)`,
+        sub:
+          lang === 'uz'
+            ? `Rad: ${crm.lostLeads} • ${crm.avgCycleDays} kun`
+            : `Отказ: ${crm.lostLeads} • ${crm.avgCycleDays} дн.`,
+        color: '#059669',
+      },
+      {
+        label: lang === 'uz' ? 'TUSHUM (WON)' : 'ВЫРУЧКА (WON)',
+        value: fmtMoneyShort(crm.revenue),
+        sub:
+          lang === 'uz'
+            ? `O‘rt. chek: ${fmtMoneyShort(crm.avgCheck)}`
+            : `Ср. чек: ${fmtMoneyShort(crm.avgCheck)}`,
+        color: '#2563eb',
+      },
+      {
+        label: lang === 'uz' ? 'VAZIFASIZ / KECHIK.' : 'БЕЗ ЗАДАЧ / ПРОСРОЧ.',
+        value: `${crm.noTaskLeads} / ${crm.overdueTasksLeads}`,
+        sub:
+          lang === 'uz'
+            ? `Vazifalar: ${crm.tasksCompleted}/${crm.tasksTotal}`
+            : `Задачи: ${crm.tasksCompleted}/${crm.tasksTotal}`,
+        color: hasTaskAlerts ? '#e11d48' : '#059669',
+      },
+      {
+        label: lang === 'uz' ? 'MAYDON / XATAR' : 'ПОЛЯ / РИСКИ',
+        value: `${crm.fieldsFillPercent}%`,
+        sub:
+          lang === 'uz'
+            ? `Sakr: ${crm.stageSkipsCount} • Anom: ${crm.anomalyDealsCount}`
+            : `Проп: ${crm.stageSkipsCount} • Аном: ${crm.anomalyDealsCount}`,
+        color: crm.anomalyDealsCount > 0 ? '#d97706' : '#4f46e5',
+      },
+    ];
+
+    crmCards.forEach((c, idx) => {
+      const cx = padX + idx * (crmW + crmGap);
+      ctx.fillStyle = 'rgba(241, 245, 249, 0.78)';
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.25;
+      roundRectPath(ctx, cx, curY, crmW, crmH, 12);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#64748b';
+      ctx.font = `700 10px ${FONT_FAMILY}`;
+      ctx.fillText(wrapTextLines(ctx, c.label, crmW - 20, 1)[0], cx + 11, curY + 21);
+
+      ctx.fillStyle = c.color;
+      ctx.font = `800 18px ${FONT_FAMILY}`;
+      ctx.fillText(wrapTextLines(ctx, c.value, crmW - 20, 1)[0], cx + 11, curY + 48);
+
+      ctx.fillStyle = '#64748b';
+      ctx.font = `500 10px ${FONT_FAMILY}`;
+      ctx.fillText(wrapTextLines(ctx, c.sub, crmW - 20, 1)[0], cx + 11, curY + 69);
+    });
+
+    curY += crmH + 20;
+  }
 
   // Main Content Area: Radar on Left, Rules Breakdown on Right
   const contentW = width - padX * 2;
@@ -667,6 +765,7 @@ function renderSummaryPageCanvas(opts: {
   periodLabel?: string;
   lang: string;
   logoImg: HTMLImageElement | null;
+  includeCrmStats?: boolean;
 }): HTMLCanvasElement {
   const width = 1120;
   const height = 1584; // A4 portrait ratio
@@ -677,7 +776,8 @@ function renderSummaryPageCanvas(opts: {
   const ctx = canvas.getContext('2d')!;
   ctx.scale(scale, scale);
 
-  const { managers, accountName, periodLabel, lang, logoImg } = opts;
+  const { managers, accountName, periodLabel, lang, logoImg, includeCrmStats = true } = opts;
+  const showCrmCols = includeCrmStats && managers.some((m) => !!m.crmStats);
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
   drawLogoWatermark(ctx, width, height, logoImg);
@@ -731,16 +831,26 @@ function renderSummaryPageCanvas(opts: {
   const weightedScoreSum = managers.reduce((s, m) => s + m.avgScore * m.analyzedCalls, 0);
   const avgScore = totalAnalyzed > 0 ? Math.round((weightedScoreSum / totalAnalyzed) * 10) / 10 : 0;
   const totalLow = managers.reduce((s, m) => s + m.lowScoreCalls, 0);
+  const totalWon = managers.reduce((s, m) => s + (m.crmStats?.wonLeads || 0), 0);
+  const totalOpen = managers.reduce((s, m) => s + (m.crmStats?.openLeads || 0), 0);
+  const totalRevenue = managers.reduce((s, m) => s + (m.crmStats?.revenue || 0), 0);
 
   const kpiGap = 14;
   const kpiW = (width - padX * 2 - kpiGap * 3) / 4;
   const kpiH = 74;
-  const summaryKpis = [
-    { label: lang === 'uz' ? 'MENEJERLAR' : 'МЕНЕДЖЕРОВ', val: `${managers.length}`, col: '#1e293b' },
-    { label: lang === 'uz' ? 'JAMI SUHBATLAR' : 'ВСЕГО ЗВОНКОВ', val: `${totalCalls} (${totalAnalyzed} ${lang === 'uz' ? 'tahlil' : 'ИИ'})`, col: '#1e293b' },
-    { label: lang === 'uz' ? 'O‘RTACHA BALL' : 'СРЕДНИЙ БАЛЛ', val: `${avgScore} / 100`, col: avgScore >= 75 ? '#059669' : avgScore >= 50 ? '#d97706' : '#e11d48' },
-    { label: lang === 'uz' ? 'XATOLAR (< 50)' : 'С ОШИБКАМИ (< 50)', val: `${totalLow}`, col: totalLow > 0 ? '#e11d48' : '#64748b' },
-  ];
+  const summaryKpis = showCrmCols
+    ? [
+        { label: lang === 'uz' ? 'MENEJERLAR' : 'МЕНЕДЖЕРОВ', val: `${managers.length}`, col: '#1e293b' },
+        { label: lang === 'uz' ? 'JAMI SUHBATLAR' : 'ВСЕГО ЗВОНКОВ', val: `${totalCalls} (${totalAnalyzed})`, col: '#1e293b' },
+        { label: lang === 'uz' ? 'O‘RT. BALL / XATOLAR' : 'СР. БАЛЛ / ОШИБКИ', val: `${avgScore} / ${totalLow}`, col: avgScore >= 75 ? '#059669' : avgScore >= 50 ? '#d97706' : '#e11d48' },
+        { label: lang === 'uz' ? 'TUSHUM (YUT./FAOL)' : 'ВЫРУЧКА (УСП/АКТ)', val: `${fmtMoneyShort(totalRevenue)} (${totalWon}/${totalOpen})`, col: '#2563eb' },
+      ]
+    : [
+        { label: lang === 'uz' ? 'MENEJERLAR' : 'МЕНЕДЖЕРОВ', val: `${managers.length}`, col: '#1e293b' },
+        { label: lang === 'uz' ? 'JAMI SUHBATLAR' : 'ВСЕГО ЗВОНКОВ', val: `${totalCalls} (${totalAnalyzed} ${lang === 'uz' ? 'tahlil' : 'ИИ'})`, col: '#1e293b' },
+        { label: lang === 'uz' ? 'O‘RTACHA BALL' : 'СРЕДНИЙ БАЛЛ', val: `${avgScore} / 100`, col: avgScore >= 75 ? '#059669' : avgScore >= 50 ? '#d97706' : '#e11d48' },
+        { label: lang === 'uz' ? 'XATOLAR (< 50)' : 'С ОШИБКАМИ (< 50)', val: `${totalLow}`, col: totalLow > 0 ? '#e11d48' : '#64748b' },
+      ];
 
   summaryKpis.forEach((k, i) => {
     const kx = padX + i * (kpiW + kpiGap);
@@ -774,14 +884,25 @@ function renderSummaryPageCanvas(opts: {
   curY += 14;
 
   const tableW = width - padX * 2;
-  const cols = [
-    { title: lang === 'uz' ? 'Menejer' : 'Менеджер', x: padX + 16, align: 'left' as const },
-    { title: lang === 'uz' ? 'Suhbatlar (tahlil)' : 'Звонки (ИИ)', x: padX + 380, align: 'right' as const },
-    { title: lang === 'uz' ? 'Liniyada' : 'На линии', x: padX + 530, align: 'right' as const },
-    { title: lang === 'uz' ? 'O‘rt. ball' : 'Ср. балл', x: padX + 680, align: 'right' as const },
-    { title: lang === 'uz' ? 'Reglament' : 'Регламент', x: padX + 835, align: 'right' as const },
-    { title: lang === 'uz' ? 'Xatolar' : 'Ошибки', x: padX + tableW - 18, align: 'right' as const },
-  ];
+  const cols = showCrmCols
+    ? [
+        { title: lang === 'uz' ? 'Menejer' : 'Менеджер', x: padX + 14, align: 'left' as const },
+        { title: lang === 'uz' ? 'Suhbat' : 'Звонки', x: padX + 315, align: 'right' as const },
+        { title: lang === 'uz' ? 'Ball' : 'Балл', x: padX + 415, align: 'right' as const },
+        { title: lang === 'uz' ? 'Regl.' : 'Регл.', x: padX + 510, align: 'right' as const },
+        { title: lang === 'uz' ? 'Bitim (Y/F)' : 'Сделки (У/А)', x: padX + 645, align: 'right' as const },
+        { title: 'Win Rate', x: padX + 745, align: 'right' as const },
+        { title: lang === 'uz' ? 'Tushum' : 'Выручка', x: padX + 895, align: 'right' as const },
+        { title: lang === 'uz' ? 'Vazifasiz' : 'Без задач', x: padX + tableW - 14, align: 'right' as const },
+      ]
+    : [
+        { title: lang === 'uz' ? 'Menejer' : 'Менеджер', x: padX + 16, align: 'left' as const },
+        { title: lang === 'uz' ? 'Suhbatlar (tahlil)' : 'Звонки (ИИ)', x: padX + 380, align: 'right' as const },
+        { title: lang === 'uz' ? 'Liniyada' : 'На линии', x: padX + 530, align: 'right' as const },
+        { title: lang === 'uz' ? 'O‘rt. ball' : 'Ср. балл', x: padX + 680, align: 'right' as const },
+        { title: lang === 'uz' ? 'Reglament' : 'Регламент', x: padX + 835, align: 'right' as const },
+        { title: lang === 'uz' ? 'Xatolar' : 'Ошибки', x: padX + tableW - 18, align: 'right' as const },
+      ];
 
   // Table header
   ctx.fillStyle = 'rgba(241, 245, 249, 0.78)';
@@ -814,23 +935,51 @@ function renderSummaryPageCanvas(opts: {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#0f172a';
     ctx.font = `600 13px ${FONT_FAMILY}`;
-    ctx.fillText(wrapTextLines(ctx, m.managerName, 260, 1)[0], cols[0].x, ry + 27);
+    ctx.fillText(wrapTextLines(ctx, m.managerName, showCrmCols ? 210 : 260, 1)[0], cols[0].x, ry + 27);
 
     ctx.textAlign = 'right';
-    ctx.fillStyle = '#334155';
     ctx.font = `500 13px ${FONT_FAMILY}`;
-    ctx.fillText(`${m.totalCalls} (${m.analyzedCalls})`, cols[1].x, ry + 27);
-    ctx.fillText(formatDuration(m.totalDurationSec, lang), cols[2].x, ry + 27);
+    if (showCrmCols) {
+      const c = m.crmStats;
+      ctx.fillStyle = '#334155';
+      ctx.fillText(`${m.totalCalls} (${m.analyzedCalls})`, cols[1].x, ry + 27);
 
-    ctx.fillStyle = m.avgScore >= 75 ? '#059669' : m.avgScore >= 50 ? '#d97706' : '#e11d48';
-    ctx.font = `700 13px ${FONT_FAMILY}`;
-    ctx.fillText(`${m.avgScore > 0 ? m.avgScore : '—'} / 100`, cols[3].x, ry + 27);
+      ctx.fillStyle = m.avgScore >= 75 ? '#059669' : m.avgScore >= 50 ? '#d97706' : '#e11d48';
+      ctx.font = `700 13px ${FONT_FAMILY}`;
+      ctx.fillText(`${m.avgScore > 0 ? m.avgScore : '—'}`, cols[2].x, ry + 27);
 
-    ctx.fillStyle = '#059669';
-    ctx.fillText(`${m.compliancePercent}%`, cols[4].x, ry + 27);
+      ctx.fillStyle = '#059669';
+      ctx.fillText(`${m.compliancePercent}%`, cols[3].x, ry + 27);
 
-    ctx.fillStyle = m.lowScoreCalls > 0 ? '#e11d48' : '#94a3b8';
-    ctx.fillText(`${m.lowScoreCalls}`, cols[5].x, ry + 27);
+      ctx.fillStyle = '#334155';
+      ctx.font = `600 13px ${FONT_FAMILY}`;
+      ctx.fillText(c ? `${c.wonLeads} / ${c.openLeads}` : '—', cols[4].x, ry + 27);
+
+      ctx.fillStyle = '#4f46e5';
+      ctx.fillText(c ? `${c.winRate}%` : '—', cols[5].x, ry + 27);
+
+      ctx.fillStyle = '#059669';
+      ctx.font = `700 13px ${FONT_FAMILY}`;
+      ctx.fillText(c ? fmtMoneyShort(c.revenue) : '—', cols[6].x, ry + 27);
+
+      const alerts = c ? c.noTaskLeads + c.overdueTasksLeads : 0;
+      ctx.fillStyle = alerts > 0 ? '#e11d48' : '#94a3b8';
+      ctx.fillText(c ? `${c.noTaskLeads}` : '—', cols[7].x, ry + 27);
+    } else {
+      ctx.fillStyle = '#334155';
+      ctx.fillText(`${m.totalCalls} (${m.analyzedCalls})`, cols[1].x, ry + 27);
+      ctx.fillText(formatDuration(m.totalDurationSec, lang), cols[2].x, ry + 27);
+
+      ctx.fillStyle = m.avgScore >= 75 ? '#059669' : m.avgScore >= 50 ? '#d97706' : '#e11d48';
+      ctx.font = `700 13px ${FONT_FAMILY}`;
+      ctx.fillText(`${m.avgScore > 0 ? m.avgScore : '—'} / 100`, cols[3].x, ry + 27);
+
+      ctx.fillStyle = '#059669';
+      ctx.fillText(`${m.compliancePercent}%`, cols[4].x, ry + 27);
+
+      ctx.fillStyle = m.lowScoreCalls > 0 ? '#e11d48' : '#94a3b8';
+      ctx.fillText(`${m.lowScoreCalls}`, cols[5].x, ry + 27);
+    }
   }
 
   curY += maxRows * 44 + 30;
@@ -938,6 +1087,7 @@ export async function exportManagersReport(
     periodLabel,
     lang = 'ru',
     includeTeamAvg = true,
+    includeCrmStats = true,
   } = options;
 
   if (!managers.length) return;
@@ -950,12 +1100,13 @@ export async function exportManagersReport(
   const dateStamp = new Date().toISOString().slice(0, 10);
   const prefix = accountName ? sanitizeFilePart(accountName) : 'qc';
 
-  if (format === 'png') {
+  if (format === 'png' || format === 'jpg') {
     const logicalW = 1120;
     const cardGap = 24;
     const cardHeights = managers.map((m) => {
       const rulesCount = (m.rulesCompliance || []).length;
-      return Math.max(750, 296 + Math.max(460, 44 + rulesCount * 78));
+      const crmExtraH = includeCrmStats && m.crmStats ? 120 : 0;
+      return Math.max(750 + crmExtraH, 296 + crmExtraH + Math.max(460, 44 + rulesCount * 78));
     });
     const totalLogicalH =
       cardHeights.reduce((acc, h) => acc + h, 0) + Math.max(0, managers.length - 1) * cardGap;
@@ -969,10 +1120,8 @@ export async function exportManagersReport(
     const ctx = masterCanvas.getContext('2d')!;
     ctx.scale(scale, scale);
 
-    if (managers.length > 1) {
-      ctx.fillStyle = '#f1f5f9';
-      ctx.fillRect(0, 0, logicalW, totalLogicalH);
-    }
+    ctx.fillStyle = managers.length > 1 ? '#f1f5f9' : '#ffffff';
+    ctx.fillRect(0, 0, logicalW, totalLogicalH);
 
     let offsetY = 0;
     managers.forEach((m, idx) => {
@@ -988,18 +1137,21 @@ export async function exportManagersReport(
         teamAvgMap,
         isA4Page: false,
         logoImg,
+        includeCrmStats,
       });
       ctx.restore();
       offsetY += cardH + cardGap;
     });
 
+    const isJpg = format === 'jpg';
+    const mime = isJpg ? 'image/jpeg' : 'image/png';
     const blob = await new Promise<Blob | null>((resolve) =>
-      masterCanvas.toBlob((b) => resolve(b), 'image/png')
+      masterCanvas.toBlob((b) => resolve(b), mime, isJpg ? 0.94 : undefined)
     );
     if (blob) {
       const namePart =
         managers.length === 1 ? sanitizeFilePart(managers[0].managerName) : `all_${managers.length}`;
-      triggerDownload(blob, `${prefix}_radar_${namePart}_${dateStamp}.png`);
+      triggerDownload(blob, `${prefix}_qc_report_${namePart}_${dateStamp}.${format}`);
     }
     return;
   }
@@ -1017,6 +1169,7 @@ export async function exportManagersReport(
       periodLabel,
       lang,
       logoImg,
+      includeCrmStats,
     });
     const summaryImg = summaryCanvas.toDataURL('image/jpeg', 0.92);
     pdf.addImage(summaryImg, 'JPEG', 0, 0, a4W, a4H);
@@ -1048,6 +1201,7 @@ export async function exportManagersReport(
       teamAvgMap,
       isA4Page: true,
       logoImg,
+      includeCrmStats,
     });
 
     const pageImg = pageCanvas.toDataURL('image/jpeg', 0.92);

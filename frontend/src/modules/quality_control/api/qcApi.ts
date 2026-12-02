@@ -68,6 +68,29 @@ export interface QcRuleCompliance {
   compliancePercent: number;
 }
 
+export interface QcManagerCrmStats {
+  totalLeads: number;
+  openLeads: number;
+  closedLeads: number;
+  wonLeads: number;
+  lostLeads: number;
+  winRate: number;
+  revenue: number;
+  openValue: number;
+  lostValue: number;
+  avgCheck: number;
+  avgCycleDays: number;
+  noTaskLeads: number;
+  overdueTasksLeads: number;
+  healthyLeads: number;
+  tasksTotal: number;
+  tasksCompleted: number;
+  tasksOverdue: number;
+  stageSkipsCount: number;
+  fieldsFillPercent: number;
+  anomalyDealsCount: number;
+}
+
 export interface QcManagerStat {
   managerId?: number | null;
   managerName: string;
@@ -80,6 +103,7 @@ export interface QcManagerStat {
   highScoreCalls: number;
   compliancePercent: number;
   rulesCompliance?: QcRuleCompliance[];
+  crmStats?: QcManagerCrmStats | null;
 }
 
 export interface QcStats {

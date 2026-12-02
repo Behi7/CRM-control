@@ -822,8 +822,23 @@ async def get_qc_stats(
             if is_passed:
                 entry["passed"] += 1
 
+    from app.modules.quality_control.service import fetch_managers_crm_stats
+
+    mgr_rows = mgr_res.all()
+    mgr_ids = [r.amo_user_id for r in mgr_rows if r.amo_user_id is not None]
+    crm_stats_by_mgr = await fetch_managers_crm_stats(
+        session=db,
+        account_id=account_id,
+        manager_ids=mgr_ids,
+        eff_pipeline_id=eff_pipeline_id,
+        statuses=statuses,
+        tag_ids=t_ids,
+        d_from=d_from,
+        d_to=d_to,
+    )
+
     managers_stats = []
-    for row in mgr_res.all():
+    for row in mgr_rows:
         m_total = row.total_calls or 0
         m_analyzed = row.analyzed_calls or 0
         m_high = row.high_score_calls or 0
@@ -857,6 +872,7 @@ async def get_qc_stats(
             "highScoreCalls": m_high,
             "compliancePercent": comp_pct,
             "rulesCompliance": rules_compliance,
+            "crmStats": crm_stats_by_mgr.get(row.amo_user_id) if row.amo_user_id is not None else None,
         })
 
     return QcStatsDto(

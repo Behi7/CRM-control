@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Download, FileText, Image as ImageIcon, CheckSquare, Square, Loader2, Users } from 'lucide-react';
+import { X, Download, FileText, Image as ImageIcon, CheckSquare, Square, Loader2, Users, Briefcase } from 'lucide-react';
 import { QcManagerStat } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { exportManagersReport, QcExportFormat } from '../utils/qcExportGenerator';
@@ -25,6 +25,7 @@ export default function ExportQcModal({
     () => new Set(initialSelectedIndices.filter((i) => i >= 0 && i < managers.length))
   );
   const [includeTeamAvg, setIncludeTeamAvg] = useState<boolean>(managers.length > 1);
+  const [includeCrmStats, setIncludeCrmStats] = useState<boolean>(true);
   const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {
@@ -65,6 +66,7 @@ export default function ExportQcModal({
         periodLabel,
         lang,
         includeTeamAvg,
+        includeCrmStats,
       });
       onClose();
     } finally {
@@ -93,8 +95,8 @@ export default function ExportQcModal({
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 {lang === 'uz'
-                  ? 'Rasm (PNG) yoki PDF hujjat ko‘rinishida yuklab olish'
-                  : 'Выгрузка в изображение (PNG) или PDF-документ'}
+                  ? 'Rasm (JPG / PNG) yoki PDF hujjat ko‘rinishida yuklab olish'
+                  : 'Выгрузка в изображение (JPG / PNG) или PDF-документ'}
               </p>
             </div>
           </div>
@@ -115,41 +117,53 @@ export default function ExportQcModal({
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
               {lang === 'uz' ? 'Fayl turi' : 'Формат файла'}
             </span>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-2.5">
               <button
                 type="button"
                 onClick={() => setFormat('pdf')}
-                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-2.5 ${
+                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-2 ${
                   format === 'pdf'
                     ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30 ring-2 ring-blue-500/20 text-blue-700 dark:text-blue-300'
                     : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <FileText
-                  size={20}
+                  size={18}
                   className={format === 'pdf' ? 'text-blue-600 dark:text-blue-400 shrink-0' : 'text-slate-400 shrink-0'}
                 />
-                <span className="text-sm font-bold">
-                  {lang === 'uz' ? 'PDF hujjat' : 'PDF-документ'}
-                </span>
+                <span className="text-xs sm:text-sm font-bold">PDF</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFormat('jpg')}
+                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-2 ${
+                  format === 'jpg'
+                    ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 ring-2 ring-emerald-500/20 text-emerald-700 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <ImageIcon
+                  size={18}
+                  className={format === 'jpg' ? 'text-emerald-600 dark:text-emerald-400 shrink-0' : 'text-slate-400 shrink-0'}
+                />
+                <span className="text-xs sm:text-sm font-bold">JPG</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => setFormat('png')}
-                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-2.5 ${
+                className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-2 ${
                   format === 'png'
                     ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30 ring-2 ring-indigo-500/20 text-indigo-700 dark:text-indigo-300'
                     : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
                 }`}
               >
                 <ImageIcon
-                  size={20}
+                  size={18}
                   className={format === 'png' ? 'text-indigo-600 dark:text-indigo-400 shrink-0' : 'text-slate-400 shrink-0'}
                 />
-                <span className="text-sm font-bold">
-                  {lang === 'uz' ? 'Rasm (PNG)' : 'Изображение (PNG)'}
-                </span>
+                <span className="text-xs sm:text-sm font-bold">PNG</span>
               </button>
             </div>
           </div>
@@ -220,22 +234,39 @@ export default function ExportQcModal({
           </div>
 
           {/* Options */}
-          {managers.length > 1 && (
+          <div className="space-y-2.5">
             <label className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={includeTeamAvg}
-                onChange={(e) => setIncludeTeamAvg(e.target.checked)}
+                checked={includeCrmStats}
+                onChange={(e) => setIncludeCrmStats(e.target.checked)}
                 className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              <Users size={14} className="text-slate-400" />
+              <Briefcase size={14} className="text-slate-400" />
               <span>
                 {lang === 'uz'
-                  ? 'Radarda jamoa o‘rtacha ko‘rsatkichini ko‘rsatish'
-                  : 'Показывать среднее по команде на радаре'}
+                  ? 'Bitimlar, vazifalar va CRM-intizom ko‘rsatkichlarini qo‘shish'
+                  : 'Включать сводку по сделкам, задачам и CRM-дисциплине'}
               </span>
             </label>
-          )}
+
+            {managers.length > 1 && (
+              <label className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeTeamAvg}
+                  onChange={(e) => setIncludeTeamAvg(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                />
+                <Users size={14} className="text-slate-400" />
+                <span>
+                  {lang === 'uz'
+                    ? 'Radarda jamoa o‘rtacha ko‘rsatkichini ko‘rsatish'
+                    : 'Показывать среднее по команде на радаре'}
+                </span>
+              </label>
+            )}
+          </div>
         </div>
 
         {/* Footer */}
