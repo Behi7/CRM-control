@@ -293,17 +293,23 @@ function drawManagerDossierCanvas(
   );
 
   // Section 3: Calls
+  const answeredCalls = m.calls.answeredCalls ?? Math.max(0, m.calls.totalCalls - m.calls.missedCalls);
+  const answeredAvgDurationSec = m.calls.answeredAvgDurationSec ?? m.calls.avgDurationSec;
+  const mediumScoreCalls =
+    m.calls.mediumScoreCalls ??
+    Math.max(0, m.calls.analyzedCalls - m.calls.highScoreCalls - m.calls.lowScoreCalls);
+
   const callTiles = [
     {
-      label: lang === 'uz' ? 'JAMI QO‘NG‘IROQLAR' : 'ВСЕГО ЗВОНКОВ',
+      label: lang === 'uz' ? 'JAMI (BO‘LGAN / JAVOBSIZ)' : 'ВСЕГО (СОСТ. / НЕДОЗВ.)',
       value: `${m.calls.totalCalls}`,
-      sub: `${lang === 'uz' ? 'Kir' : 'Вх'}: ${m.calls.inboundCalls} • ${lang === 'uz' ? 'Chiq' : 'Исх'}: ${m.calls.outboundCalls}`,
+      sub: `${lang === 'uz' ? 'Bo‘lgan / Javobsiz' : 'Состоялось / Недозв.'}: ${answeredCalls} / ${m.calls.missedCalls}`,
       color: '#0f172a',
     },
     {
       label: lang === 'uz' ? 'LINIYADAGI VAQT' : 'ВРЕМЯ НА ЛИНИИ',
       value: fmtDuration(m.calls.totalDurationSec, lang),
-      sub: `${lang === 'uz' ? 'O‘rt.' : 'Ср.'}: ${fmtAvgCall(m.calls.avgDurationSec)} • ${lang === 'uz' ? 'Javobsiz' : 'Недозв.'}: ${m.calls.missedCalls}`,
+      sub: `${lang === 'uz' ? 'O‘rt. suhbat' : 'Ср. разговор'}: ${fmtAvgCall(answeredAvgDurationSec)} • ${lang === 'uz' ? 'Kir/Chiq' : 'Вх/Исх'}: ${m.calls.inboundCalls}/${m.calls.outboundCalls}`,
       color: '#2563eb',
     },
   ];
@@ -312,13 +318,13 @@ function drawManagerDossierCanvas(
       {
         label: lang === 'uz' ? 'SIFAT BALLI' : 'БАЛЛ КАЧЕСТВА',
         value: m.calls.avgScore > 0 ? `${m.calls.avgScore} / 100` : '—',
-        sub: `${m.calls.analyzedCalls} ${lang === 'uz' ? 'ta tahlil' : 'оценено'}`,
+        sub: `${m.calls.analyzedCalls} ${lang === 'uz' ? 'ta baholangan' : 'оценено ИИ'}`,
         color: m.calls.avgScore >= 75 ? '#059669' : m.calls.avgScore >= 50 ? '#d97706' : '#e11d48',
       },
       {
-        label: lang === 'uz' ? 'REGLAMENT / XATOLAR' : 'РЕГЛАМЕНТ / ОШИБКИ',
+        label: lang === 'uz' ? 'REGLAMENT / TAQSIMOT' : 'РЕГЛАМЕНТ / ОЦЕНКИ',
         value: `${m.calls.compliancePercent}%`,
-        sub: `${lang === 'uz' ? 'Xatolar (<50)' : 'Ошибки (<50)'}: ${m.calls.lowScoreCalls}`,
+        sub: `${lang === 'uz' ? 'A’lo / O‘rta / Xato' : 'Отл./Сред./Ошиб.'}: ${m.calls.highScoreCalls} / ${mediumScoreCalls} / ${m.calls.lowScoreCalls}`,
         color: m.calls.lowScoreCalls > 0 ? '#e11d48' : '#059669',
       }
     );

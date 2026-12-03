@@ -17,20 +17,29 @@ class ManagerRuleComplianceDto(BaseModel):
     compliancePercent: float
 
 
+class ManagerMistakeCountDto(BaseModel):
+    mistake: str
+    count: int
+
+
 class ManagerCallsStatsDto(BaseModel):
     totalCalls: int = 0
     inboundCalls: int = 0
     outboundCalls: int = 0
     missedCalls: int = 0
+    answeredCalls: int = 0
     totalDurationSec: int = 0
     avgDurationSec: int = 0
+    answeredAvgDurationSec: int = 0
     # Filled only when QC module is active for account/user
     analyzedCalls: int = 0
     avgScore: float = 0.0
     lowScoreCalls: int = 0
+    mediumScoreCalls: int = 0
     highScoreCalls: int = 0
     compliancePercent: float = 0.0
     rulesCompliance: List[ManagerRuleComplianceDto] = []
+    topMistakes: List[ManagerMistakeCountDto] = []
 
 
 class ManagerAnomalyStatsDto(BaseModel):

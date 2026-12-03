@@ -14,19 +14,28 @@ export interface ManagerRuleCompliance {
   compliancePercent: number;
 }
 
+export interface ManagerMistakeCount {
+  mistake: string;
+  count: number;
+}
+
 export interface ManagerCallsStats {
   totalCalls: number;
   inboundCalls: number;
   outboundCalls: number;
+  answeredCalls: number;
   missedCalls: number;
   totalDurationSec: number;
   avgDurationSec: number;
+  answeredAvgDurationSec: number;
   analyzedCalls: number;
   avgScore: number;
   lowScoreCalls: number;
+  mediumScoreCalls: number;
   highScoreCalls: number;
   compliancePercent: number;
   rulesCompliance: ManagerRuleCompliance[];
+  topMistakes: ManagerMistakeCount[];
 }
 
 export interface ManagerAnomalyStats {

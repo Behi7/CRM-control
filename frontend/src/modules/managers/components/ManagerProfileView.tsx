@@ -164,6 +164,7 @@ export default function ManagerProfileView({
       {/* 4 Large Readable KPI Sections */}
       <ManagerProfileKpis
         manager={manager}
+        allManagers={managers}
         qcAvailable={qcAvailable}
         anomalyAvailable={anomalyAvailable}
       />

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
   FileCheck2,
   GitCommitHorizontal,
   Headphones,
+  Hexagon,
   ShieldAlert,
   Lock,
 } from 'lucide-react';
@@ -21,19 +22,23 @@ import {
   fmtAvgCall,
 } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import ManagerCallsRadarModal from './ManagerCallsRadarModal';
 
 interface ManagerProfileKpisProps {
   manager: ManagerOverviewItem;
+  allManagers?: ManagerOverviewItem[];
   qcAvailable: boolean;
   anomalyAvailable: boolean;
 }
 
 export default function ManagerProfileKpis({
   manager: m,
+  allManagers,
   qcAvailable,
   anomalyAvailable,
 }: ManagerProfileKpisProps) {
   const { lang } = useLanguage();
+  const [radarOpen, setRadarOpen] = useState(false);
 
   const totalDeals = Math.max(m.totalLeads, 1);
   const wonShare = Math.round((m.wonLeads / totalDeals) * 100);
@@ -55,7 +60,31 @@ export default function ManagerProfileKpis({
       ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/60'
       : 'text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700';
 
+  const answeredCalls = m.calls.answeredCalls ?? Math.max(0, m.calls.totalCalls - m.calls.missedCalls);
+  const answerRate = m.calls.totalCalls > 0 ? Math.round((answeredCalls / m.calls.totalCalls) * 100) : 0;
+  const missedShare = m.calls.totalCalls > 0 ? Math.max(0, 100 - answerRate) : 0;
+  const answeredAvgSec = m.calls.answeredAvgDurationSec ?? m.calls.avgDurationSec;
+
+  const mediumScoreCalls =
+    m.calls.mediumScoreCalls ??
+    Math.max(0, m.calls.analyzedCalls - m.calls.highScoreCalls - m.calls.lowScoreCalls);
+  const analyzedTot = Math.max(m.calls.analyzedCalls, 1);
+  const highShare = m.calls.analyzedCalls > 0 ? Math.round((m.calls.highScoreCalls / analyzedTot) * 100) : 0;
+  const mediumShare = m.calls.analyzedCalls > 0 ? Math.round((mediumScoreCalls / analyzedTot) * 100) : 0;
+  const lowShare = m.calls.analyzedCalls > 0 ? Math.max(0, 100 - highShare - mediumShare) : 0;
+
+  const sortedRules = useMemo(
+    () =>
+      [...(m.calls.rulesCompliance || [])].sort(
+        (a, b) => a.compliancePercent - b.compliancePercent
+      ),
+    [m.calls.rulesCompliance]
+  );
+  const previewRules = sortedRules.slice(0, 4);
+  const topMistakes = m.calls.topMistakes || [];
+
   return (
+    <>
     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
       {/* 1. Продажи и воронка */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
@@ -205,21 +234,56 @@ export default function ManagerProfileKpis({
       </div>
 
       {/* 3. Звонки */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-3.5">
         <div className="flex items-center justify-between gap-2">
           <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
             <Headphones size={16} className="text-indigo-600 dark:text-indigo-400" />
             {lang === 'uz' ? 'Qo‘ng‘iroqlar' : 'Звонки'}
           </span>
           {qcAvailable ? (
-            <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${qcBadgeClass}`}>
-              {qcScore > 0 ? `${qcScore} / 100` : '—'}
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${qcBadgeClass}`}>
+                {qcScore > 0 ? `${qcScore} / 100` : '—'}
+              </span>
+              {sortedRules.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setRadarOpen(true)}
+                  title={lang === 'uz' ? 'Qoidalar radari' : 'Радар правил'}
+                  aria-label={lang === 'uz' ? 'Qoidalar radari' : 'Радар правил'}
+                  className="p-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-400 transition-colors cursor-pointer"
+                >
+                  <Hexagon size={14} />
+                </button>
+              )}
+            </div>
           ) : (
             <span className="text-[11px] text-slate-400 font-semibold">
               {lang === 'uz' ? 'Fakt' : 'Факт'}
             </span>
           )}
+        </div>
+
+        {/* Answered vs Missed progress bar */}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+            <span>
+              {lang === 'uz' ? 'Bo‘lib o‘tgan:' : 'Состоялось:'}{' '}
+              <strong className="text-emerald-600 dark:text-emerald-400">{answeredCalls}</strong> ({answerRate}%)
+            </span>
+            <span>
+              {lang === 'uz' ? 'Javobsiz:' : 'Недозвоны:'}{' '}
+              <strong className="text-rose-500 dark:text-rose-400">{m.calls.missedCalls}</strong>
+            </span>
+          </div>
+          <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+            {m.calls.totalCalls > 0 && (
+              <>
+                <div style={{ width: `${answerRate}%` }} className="bg-emerald-500 h-full" />
+                <div style={{ width: `${missedShare}%` }} className="bg-rose-400 dark:bg-rose-500/80 h-full" />
+              </>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -234,28 +298,135 @@ export default function ManagerProfileKpis({
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Liniyada / O‘rt.' : 'На линии / Ср.'}</span>
+            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Liniyada / O‘rt. suhbat' : 'На линии / Ср. разговор'}</span>
             <div className="font-extrabold text-slate-800 dark:text-slate-200 text-sm mt-0.5 truncate">
               {fmtDuration(m.calls.totalDurationSec, lang)}
             </div>
-            <span className="text-[11px] text-slate-400 block">{fmtAvgCall(m.calls.avgDurationSec)}</span>
+            <span className="text-[11px] text-slate-400 block">{fmtAvgCall(answeredAvgSec)}</span>
           </div>
         </div>
 
         {qcAvailable ? (
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
-            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-              <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Reglament' : 'Регламент'}</span>
-              <div className="font-extrabold text-emerald-600 dark:text-emerald-400 text-base mt-0.5">
-                {m.calls.compliancePercent}%
+          <div className="space-y-3">
+            {/* Score distribution bar across analyzedCalls */}
+            <div className="space-y-1.5">
+              <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                {m.calls.analyzedCalls > 0 && (
+                  <>
+                    <div style={{ width: `${highShare}%` }} className="bg-emerald-500 h-full" />
+                    <div style={{ width: `${mediumShare}%` }} className="bg-amber-400 h-full" />
+                    <div style={{ width: `${lowShare}%` }} className="bg-rose-500 h-full" />
+                  </>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] text-slate-500 dark:text-slate-400">
+                <span className="flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
+                  {lang === 'uz' ? 'A’lo (≥75):' : 'Отличные (≥75):'}{' '}
+                  <strong className="text-slate-700 dark:text-slate-200">{m.calls.highScoreCalls}</strong>
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block" />
+                  {lang === 'uz' ? 'O‘rta (50–74):' : 'Средние (50–74):'}{' '}
+                  <strong className="text-slate-700 dark:text-slate-200">{mediumScoreCalls}</strong>
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 inline-block" />
+                  {lang === 'uz' ? 'Xatolar (<50):' : 'Ошибки (<50):'}{' '}
+                  <strong className="text-rose-500">{m.calls.lowScoreCalls}</strong>
+                </span>
               </div>
             </div>
-            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-              <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Xatolar (< 50)' : 'С ошибками'}</span>
-              <div className={`font-extrabold text-base mt-0.5 ${m.calls.lowScoreCalls > 0 ? 'text-rose-500' : 'text-slate-600 dark:text-slate-300'}`}>
-                {m.calls.lowScoreCalls} / {m.calls.analyzedCalls}
+
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5 border border-slate-200/60 dark:border-slate-700/50">
+                <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Reglament' : 'Регламент'}</span>
+                <div className="font-extrabold text-emerald-600 dark:text-emerald-400 text-base mt-0.5">
+                  {m.calls.compliancePercent}%
+                </div>
+              </div>
+              <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5 border border-slate-200/60 dark:border-slate-700/50">
+                <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Tahlil qilingan' : 'Оценено ИИ'}</span>
+                <div className="font-extrabold text-indigo-600 dark:text-indigo-400 text-base mt-0.5">
+                  {m.calls.analyzedCalls}
+                </div>
               </div>
             </div>
+
+            {/* Compact rules compliance preview */}
+            {previewRules.length > 0 && (
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span>{lang === 'uz' ? 'Qoidalar bajarilishi' : 'Выполнение правил'}</span>
+                  {sortedRules.length > 4 && (
+                    <button
+                      type="button"
+                      onClick={() => setRadarOpen(true)}
+                      className="text-indigo-600 dark:text-indigo-400 hover:underline font-semibold cursor-pointer"
+                    >
+                      {lang === 'uz'
+                        ? `+ yana ${sortedRules.length - 4} / Radar`
+                        : `+ ещё ${sortedRules.length - 4} / Радар`}
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-1.5">
+                  {previewRules.map((rule, idx) => {
+                    const pct = rule.compliancePercent;
+                    const barCls =
+                      pct >= 75
+                        ? 'bg-emerald-500'
+                        : pct >= 50
+                        ? 'bg-amber-500'
+                        : 'bg-rose-500';
+                    const txtCls =
+                      pct >= 75
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : pct >= 50
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-rose-500 dark:text-rose-400';
+
+                    return (
+                      <div key={`${rule.ruleId ?? idx}-${rule.ruleTitle}`} className="space-y-0.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="truncate text-slate-600 dark:text-slate-300" title={rule.ruleTitle}>
+                            {rule.ruleTitle}
+                          </span>
+                          <span className={`font-bold shrink-0 ${txtCls}`}>{pct}%</span>
+                        </div>
+                        <div className="h-1 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${barCls}`}
+                            style={{ width: `${Math.max(3, Math.min(100, pct))}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Frequent mistakes tags */}
+            {topMistakes.length > 0 && (
+              <div className="space-y-1.5 pt-0.5">
+                <span className="text-[11px] text-slate-400 block">
+                  {lang === 'uz' ? 'Ko‘p uchraydigan xatolar:' : 'Частые ошибки:'}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {topMistakes.slice(0, 4).map((item, idx) => (
+                    <span
+                      key={idx}
+                      title={item.mistake}
+                      className="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-lg text-[10px] font-medium bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/50"
+                    >
+                      <span className="truncate">{item.mistake}</span>
+                      <span className="font-bold shrink-0">×{item.count}</span>
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-300 dark:border-slate-700 flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400">
@@ -336,5 +507,14 @@ export default function ManagerProfileKpis({
         )}
       </div>
     </div>
+
+    {radarOpen && (
+      <ManagerCallsRadarModal
+        managers={allManagers && allManagers.length > 0 ? allManagers : [m]}
+        activeManagerId={m.managerId}
+        onClose={() => setRadarOpen(false)}
+      />
+    )}
+    </>
   );
 }

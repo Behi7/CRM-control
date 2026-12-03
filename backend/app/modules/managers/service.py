@@ -1,3 +1,4 @@
+import collections
 import json
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any, Tuple
@@ -404,11 +405,48 @@ async def get_managers_overview(
             func.count(case((QcCallEvaluation.call_direction == "in", 1))).label("inbound_calls"),
             func.count(case((QcCallEvaluation.call_direction == "out", 1))).label("outbound_calls"),
             func.count(case((QcCallEvaluation.status == "skipped_not_answered", 1))).label("missed_calls"),
+            func.count(
+                case(
+                    (
+                        and_(
+                            QcCallEvaluation.status != "skipped_not_answered",
+                            QcCallEvaluation.duration_seconds > 0,
+                        ),
+                        1,
+                    )
+                )
+            ).label("answered_calls"),
             func.coalesce(func.sum(QcCallEvaluation.duration_seconds), 0).label("total_duration_sec"),
             func.coalesce(func.avg(QcCallEvaluation.duration_seconds), 0).label("avg_duration_sec"),
+            func.coalesce(
+                func.avg(
+                    case(
+                        (
+                            and_(
+                                QcCallEvaluation.status != "skipped_not_answered",
+                                QcCallEvaluation.duration_seconds > 0,
+                            ),
+                            QcCallEvaluation.duration_seconds,
+                        )
+                    )
+                ),
+                0,
+            ).label("answered_avg_duration_sec"),
             func.count(case((QcCallEvaluation.status == "completed", 1))).label("analyzed_calls"),
             func.coalesce(func.avg(case((QcCallEvaluation.status == "completed", QcCallEvaluation.overall_score))), 0).label("avg_score"),
             func.count(case((and_(QcCallEvaluation.status == "completed", QcCallEvaluation.overall_score < 50), 1))).label("low_score_calls"),
+            func.count(
+                case(
+                    (
+                        and_(
+                            QcCallEvaluation.status == "completed",
+                            QcCallEvaluation.overall_score >= 50,
+                            QcCallEvaluation.overall_score < 75,
+                        ),
+                        1,
+                    )
+                )
+            ).label("medium_score_calls"),
             func.count(case((and_(QcCallEvaluation.status == "completed", QcCallEvaluation.overall_score >= 75), 1))).label("high_score_calls"),
         )
         .select_from(QcCallEvaluation)
@@ -418,8 +456,9 @@ async def get_managers_overview(
     )
     calls_map = {r.amo_user_id: r for r in (await db.execute(calls_stmt)).all()}
 
-    # Разбивка по правилам КК (только если КК доступен)
+    # Разбивка по правилам КК и топ-3 ошибок (только если КК доступен)
     mgr_rules_map: Dict[int, List[Dict[str, Any]]] = {}
+    top_mistakes_map: Dict[int, List[Dict[str, Any]]] = {}
     if qc_available:
         rules_stmt = select(QcRule.id, QcRule.title).where(
             QcRule.account_id == account_id,
@@ -485,6 +524,26 @@ async def get_managers_overview(
                     "compliancePercent": round((v["passed"] / v["total"]) * 100, 1) if v["total"] > 0 else 0.0,
                 }
                 for v in sorted_vals
+            ]
+
+        err_stmt = (
+            select(QcCallEvaluation.amo_user_id, QcCallEvaluation.errors_list)
+            .select_from(QcCallEvaluation)
+            .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+            .where(*call_conditions, QcCallEvaluation.status == "completed", QcCallEvaluation.errors_list.isnot(None))
+        )
+        mistakes_counters: Dict[int, collections.Counter] = {}
+        for uid, errors_list in (await db.execute(err_stmt)).all():
+            if not uid or not isinstance(errors_list, list):
+                continue
+            counter = mistakes_counters.setdefault(uid, collections.Counter())
+            for err in errors_list:
+                text_err = str(err).strip() if err is not None else ""
+                if text_err:
+                    counter[text_err] += 1
+        for uid, counter in mistakes_counters.items():
+            top_mistakes_map[uid] = [
+                {"mistake": m, "count": cnt} for m, cnt in counter.most_common(3)
             ]
 
     # 7. Аномальные сделки (только если модуль Аномальные сделки доступен)
@@ -564,6 +623,7 @@ async def get_managers_overview(
         analyzed_c = int(cr.analyzed_calls or 0) if (cr and qc_available) else 0
         avg_sc = round(float(cr.avg_score or 0), 1) if (cr and qc_available) else 0.0
         high_c = int(cr.high_score_calls or 0) if (cr and qc_available) else 0
+        medium_c = int(cr.medium_score_calls or 0) if (cr and qc_available) else 0
         low_c = int(cr.low_score_calls or 0) if (cr and qc_available) else 0
 
         calls_dto: Dict[str, Any] = {
@@ -571,14 +631,18 @@ async def get_managers_overview(
             "inboundCalls": int(cr.inbound_calls or 0) if cr else 0,
             "outboundCalls": int(cr.outbound_calls or 0) if cr else 0,
             "missedCalls": int(cr.missed_calls or 0) if cr else 0,
+            "answeredCalls": int(cr.answered_calls or 0) if cr else 0,
             "totalDurationSec": int(cr.total_duration_sec or 0) if cr else 0,
             "avgDurationSec": int(cr.avg_duration_sec or 0) if cr else 0,
+            "answeredAvgDurationSec": int(cr.answered_avg_duration_sec or 0) if cr else 0,
             "analyzedCalls": analyzed_c,
             "avgScore": avg_sc,
             "lowScoreCalls": low_c,
+            "mediumScoreCalls": medium_c,
             "highScoreCalls": high_c,
             "compliancePercent": round((high_c / analyzed_c) * 100, 1) if analyzed_c > 0 else 0.0,
             "rulesCompliance": mgr_rules_map.get(u.id, []) if qc_available else [],
+            "topMistakes": top_mistakes_map.get(u.id, []) if qc_available else [],
         }
 
         anomalies_dto: Optional[Dict[str, Any]] = None
