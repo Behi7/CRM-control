@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from pydantic import BaseModel
 
 
@@ -149,14 +149,27 @@ class ManagerCallItemDto(BaseModel):
     id: int
     leadId: Optional[int] = None
     leadName: Optional[str] = None
+    pipelineName: Optional[str] = None
+    managerName: Optional[str] = None
     phone: Optional[str] = None
     callDirection: Optional[str] = None
     callDate: datetime
     durationSeconds: int = 0
+    recordingUrl: Optional[str] = None
     status: str
+    skipReason: Optional[str] = None
     overallScore: Optional[int] = None
+    errorsList: Optional[List[str]] = None
+    bottleneck: Optional[str] = None
     summary: Optional[str] = None
     crmUrl: Optional[str] = None
+
+
+class ManagerCallDetailDto(ManagerCallItemDto):
+    qcAvailable: bool = False
+    rulesBreakdown: Optional[List[Dict[str, Any]]] = None
+    transcript: Optional[str] = None
+    recommendation: Optional[str] = None
 
 
 class ManagerAnomalyItemDto(BaseModel):

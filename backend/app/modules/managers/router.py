@@ -7,8 +7,13 @@ from app.core.security import get_current_user
 from app.modules.managers.schemas import (
     ManagersOverviewResponseDto,
     ManagerDetailResponseDto,
+    ManagerCallDetailDto,
 )
-from app.modules.managers.service import get_managers_overview, get_manager_detail
+from app.modules.managers.service import (
+    get_managers_overview,
+    get_manager_detail,
+    get_manager_call_detail,
+)
 
 router = APIRouter(prefix="", tags=["Managers"])
 
@@ -69,4 +74,21 @@ async def manager_detail(
         deal_status=dealStatus,
         date_from=dateFrom,
         date_to=dateTo,
+    )
+
+
+@router.get("/accounts/{account_id}/managers/{manager_id}/calls/{call_id}", response_model=ManagerCallDetailDto)
+async def manager_call_detail(
+    account_id: int,
+    manager_id: int,
+    call_id: int,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    return await get_manager_call_detail(
+        db=db,
+        account_id=account_id,
+        manager_id=manager_id,
+        call_id=call_id,
+        user=user,
     )

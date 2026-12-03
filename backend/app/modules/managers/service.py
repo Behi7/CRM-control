@@ -79,6 +79,33 @@ def _build_lead_crm_url(acc: Account, external_id: Optional[str]) -> Optional[st
     return f"https://{acc.subdomain}.{acc.base_domain}/leads/detail/{external_id}"
 
 
+def _build_manager_call_item(
+    row: Any,
+    acc: Account,
+    manager_name: Optional[str],
+    qc_available: bool,
+) -> Dict[str, Any]:
+    return {
+        "id": row.id,
+        "leadId": row.lead_id,
+        "leadName": row.lead_name,
+        "pipelineName": row.pipeline_name,
+        "managerName": manager_name,
+        "phone": row.phone,
+        "callDirection": row.call_direction,
+        "callDate": row.call_date,
+        "durationSeconds": int(row.duration_seconds or 0),
+        "recordingUrl": row.recording_url,
+        "status": row.status,
+        "skipReason": row.skip_reason,
+        "overallScore": row.overall_score if qc_available else None,
+        "errorsList": row.errors_list if qc_available else None,
+        "bottleneck": row.bottleneck if qc_available else None,
+        "summary": row.summary if qc_available else None,
+        "crmUrl": _build_lead_crm_url(acc, row.lead_external_id),
+    }
+
+
 async def _resolve_module_availability(
     db: AsyncSession,
     acc: Account,
@@ -887,35 +914,28 @@ async def get_manager_detail(
             QcCallEvaluation.call_direction,
             QcCallEvaluation.call_date,
             QcCallEvaluation.duration_seconds,
+            QcCallEvaluation.recording_url,
             QcCallEvaluation.status,
+            QcCallEvaluation.skip_reason,
             QcCallEvaluation.overall_score,
+            QcCallEvaluation.errors_list,
+            QcCallEvaluation.bottleneck,
             QcCallEvaluation.summary,
             Lead.external_id.label("lead_external_id"),
             Lead.name.label("lead_name"),
+            Pipeline.name.label("pipeline_name"),
         )
         .select_from(QcCallEvaluation)
         .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .outerjoin(Pipeline, Pipeline.id == func.coalesce(QcCallEvaluation.pipeline_id, Lead.pipeline_id))
         .where(*call_conditions)
         .order_by(QcCallEvaluation.call_date.desc())
         .limit(40)
     )
-    calls: List[Dict[str, Any]] = []
-    for row in (await db.execute(calls_stmt)).all():
-        calls.append(
-            {
-                "id": row.id,
-                "leadId": row.lead_id,
-                "leadName": row.lead_name,
-                "phone": row.phone,
-                "callDirection": row.call_direction,
-                "callDate": row.call_date,
-                "durationSeconds": int(row.duration_seconds or 0),
-                "status": row.status,
-                "overallScore": row.overall_score if qc_available else None,
-                "summary": row.summary if qc_available else None,
-                "crmUrl": _build_lead_crm_url(acc, row.lead_external_id),
-            }
-        )
+    calls: List[Dict[str, Any]] = [
+        _build_manager_call_item(row, acc, amo_user.name, qc_available)
+        for row in (await db.execute(calls_stmt)).all()
+    ]
 
     # 6. Аномальные сделки (до 30, только если anomaly_available)
     anomalies: List[Dict[str, Any]] = []
@@ -974,3 +994,74 @@ async def get_manager_detail(
         "calls": calls,
         "anomalies": anomalies,
     }
+
+
+async def get_manager_call_detail(
+    db: AsyncSession,
+    account_id: int,
+    manager_id: int,
+    call_id: int,
+    user: dict,
+) -> Dict[str, Any]:
+    """Возвращает детальную карточку звонка менеджера."""
+    check_account_access(user, account_id)
+
+    acc = (await db.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    amo_user = (
+        await db.execute(
+            select(AmoUser).where(AmoUser.id == manager_id, AmoUser.account_id == account_id)
+        )
+    ).scalar_one_or_none()
+    if not amo_user:
+        raise HTTPException(status_code=404, detail="Manager not found")
+
+    qc_available, _ = await _resolve_module_availability(db, acc, user.get("role"))
+
+    stmt = (
+        select(
+            QcCallEvaluation.id,
+            QcCallEvaluation.lead_id,
+            QcCallEvaluation.phone,
+            QcCallEvaluation.call_direction,
+            QcCallEvaluation.call_date,
+            QcCallEvaluation.duration_seconds,
+            QcCallEvaluation.recording_url,
+            QcCallEvaluation.status,
+            QcCallEvaluation.skip_reason,
+            QcCallEvaluation.overall_score,
+            QcCallEvaluation.errors_list,
+            QcCallEvaluation.bottleneck,
+            QcCallEvaluation.summary,
+            QcCallEvaluation.rules_breakdown,
+            QcCallEvaluation.transcript,
+            QcCallEvaluation.recommendation,
+            Lead.external_id.label("lead_external_id"),
+            Lead.name.label("lead_name"),
+            Pipeline.name.label("pipeline_name"),
+        )
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .outerjoin(Pipeline, Pipeline.id == func.coalesce(QcCallEvaluation.pipeline_id, Lead.pipeline_id))
+        .where(
+            QcCallEvaluation.id == call_id,
+            QcCallEvaluation.account_id == account_id,
+            QcCallEvaluation.amo_user_id == manager_id,
+        )
+    )
+    row = (await db.execute(stmt)).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Call not found")
+
+    detail = _build_manager_call_item(row, acc, amo_user.name, qc_available)
+    detail.update(
+        {
+            "qcAvailable": qc_available,
+            "rulesBreakdown": row.rules_breakdown if qc_available else None,
+            "transcript": row.transcript if qc_available else None,
+            "recommendation": row.recommendation if qc_available else None,
+        }
+    )
+    return detail

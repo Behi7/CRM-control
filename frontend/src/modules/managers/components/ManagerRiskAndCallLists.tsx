@@ -1,43 +1,18 @@
-import React from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Lock,
-  PhoneIncoming,
-  PhoneOutgoing,
   ExternalLink,
 } from 'lucide-react';
 import {
   ManagerCallItem,
   ManagerAnomalyItem,
   fmtMoney,
-  fmtAvgCall,
-  fmtDate,
 } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import ManagerCallCard from './ManagerCallCard';
+import ManagerCallDetailModal from './ManagerCallDetailModal';
 
-function getCallDirectionLabel(dir: string | null | undefined, lang: string) {
-  const norm = (dir || '').toLowerCase();
-  const isIn = norm.includes('in') || norm.includes('вх');
-  return isIn
-    ? { isIn: true, label: lang === 'uz' ? 'Kiruvchi' : 'Входящий' }
-    : { isIn: false, label: lang === 'uz' ? 'Chiquvchi' : 'Исходящий' };
-}
-
-function getCallStatusLabel(status: string, lang: string): string {
-  const s = (status || '').toLowerCase();
-  if (s === 'completed' || s === 'analyzed' || s === 'done') {
-    return lang === 'uz' ? 'Baholangan' : 'Оценён';
-  }
-  if (s === 'pending' || s === 'processing') {
-    return lang === 'uz' ? 'Tahlilda' : 'В обработке';
-  }
-  if (s === 'missed' || s === 'no_answer') {
-    return lang === 'uz' ? 'Javobsiz' : 'Пропущен';
-  }
-  if (s === 'skipped' || s === 'too_short') {
-    return lang === 'uz' ? 'Qisqa' : 'Короткий';
-  }
-  return lang === 'uz' ? 'Saqlangan' : 'Записан';
-}
+type ScoreFilter = 'all' | 'low' | 'medium' | 'high';
 
 function getAnomalyMeta(level: string, fault: string, lang: string) {
   const lvl = (level || '').toLowerCase();
@@ -82,15 +57,71 @@ export function CrmExternalLink({ url, label }: { url: string; label: string }) 
 }
 
 export function CallsTabList({
+  accountId,
+  managerId,
   calls,
   qcAvailable,
-  crmLinkLabel,
 }: {
+  accountId: number;
+  managerId: number;
   calls: ManagerCallItem[];
   qcAvailable: boolean;
-  crmLinkLabel: string;
 }) {
   const { lang } = useLanguage();
+  const [scoreFilter, setScoreFilter] = useState<ScoreFilter>('all');
+  const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
+
+  useEffect(() => {
+    setScoreFilter('all');
+    setSelectedCallId(null);
+  }, [managerId]);
+
+  const filterCounts = useMemo(() => {
+    let low = 0;
+    let medium = 0;
+    let high = 0;
+    for (const c of calls) {
+      if (c.status === 'completed' && c.overallScore != null) {
+        if (c.overallScore < 50) low += 1;
+        else if (c.overallScore < 75) medium += 1;
+        else high += 1;
+      }
+    }
+    return { all: calls.length, low, medium, high };
+  }, [calls]);
+
+  const filteredCalls = useMemo(() => {
+    if (!qcAvailable || scoreFilter === 'all') return calls;
+    return calls.filter((c) => {
+      if (c.status !== 'completed' || c.overallScore == null) return false;
+      if (scoreFilter === 'low') return c.overallScore < 50;
+      if (scoreFilter === 'medium') return c.overallScore >= 50 && c.overallScore < 75;
+      return c.overallScore >= 75;
+    });
+  }, [calls, qcAvailable, scoreFilter]);
+
+  const scoreFilterOptions: Array<{ id: ScoreFilter; label: string; count: number }> = [
+    {
+      id: 'all',
+      label: lang === 'uz' ? 'Barchasi' : 'Все',
+      count: filterCounts.all,
+    },
+    {
+      id: 'low',
+      label: lang === 'uz' ? 'Xatolar bilan (< 50)' : 'С ошибками (< 50)',
+      count: filterCounts.low,
+    },
+    {
+      id: 'medium',
+      label: lang === 'uz' ? 'O‘rtacha (50–75)' : 'Средние (50–75)',
+      count: filterCounts.medium,
+    },
+    {
+      id: 'high',
+      label: lang === 'uz' ? 'A’lo (≥ 75)' : 'Отличные (≥ 75)',
+      count: filterCounts.high,
+    },
+  ];
 
   return (
     <div className="space-y-4">
@@ -99,9 +130,40 @@ export function CallsTabList({
           <Lock size={16} className="shrink-0 text-slate-400" />
           <span>
             {lang === 'uz'
-              ? 'Qo‘ng‘iroqlarni SI bilan tahlil qilish, ball (0–100) va qisqa mazmun «Sifat nazorati» modulida ochiladi'
-              : 'ИИ-оценка звонков (0–100) и краткий итог разговора доступны при подключении модуля «Контроль качества»'}
+              ? 'Qo‘ng‘iroqlarni SI bilan tahlil qilish, ball (0–100) va chek-list «Sifat nazorati» modulida ochiladi'
+              : 'ИИ-оценка звонков (0–100) и чек-лист по скриптам доступны при подключении модуля «Контроль качества»'}
           </span>
+        </div>
+      )}
+
+      {qcAvailable && calls.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {scoreFilterOptions.map((opt) => {
+            const active = scoreFilter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setScoreFilter(opt.id)}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
+                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800/60 dark:hover:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                }`}
+              >
+                <span>{opt.label}</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                    active
+                      ? 'bg-white/20 text-white'
+                      : 'bg-slate-200/70 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {opt.count}
+                </span>
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -109,69 +171,32 @@ export function CallsTabList({
         <div className="py-10 text-center text-xs text-slate-400">
           {lang === 'uz' ? 'Qo‘ng‘iroqlar topilmadi' : 'Звонков за выбранный период нет'}
         </div>
-      ) : (
-        <div className="divide-y divide-slate-100 dark:divide-slate-800">
-          {calls.map((c) => {
-            const dir = getCallDirectionLabel(c.callDirection, lang);
-            const score = c.overallScore ?? null;
-            return (
-              <div key={c.id} className="py-3.5 flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border ${
-                        dir.isIn
-                          ? 'bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-800/60'
-                          : 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300 dark:border-indigo-800/60'
-                      }`}
-                    >
-                      {dir.isIn ? <PhoneIncoming size={11} /> : <PhoneOutgoing size={11} />}
-                      {dir.label}
-                    </span>
-                    <span className="font-bold text-sm text-slate-900 dark:text-slate-100">
-                      {c.phone || (lang === 'uz' ? 'Raqam ko‘rsatilmagan' : 'Номер не указан')}
-                    </span>
-                    <span className="text-xs text-slate-500">{fmtDate(c.callDate, lang, true)}</span>
-                    <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-[11px] font-semibold">
-                      {fmtAvgCall(c.durationSeconds)}
-                    </span>
-                    <span className="text-[11px] text-slate-400">
-                      {getCallStatusLabel(c.status, lang)}
-                    </span>
-                  </div>
-                  {c.leadName && (
-                    <div className="text-xs text-slate-500">
-                      {lang === 'uz' ? 'Bitim:' : 'Сделка:'}{' '}
-                      <span className="font-medium text-slate-700 dark:text-slate-300">{c.leadName}</span>
-                    </div>
-                  )}
-                  {qcAvailable && c.summary && (
-                    <p className="text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 rounded-lg px-3 py-2 border border-slate-200/60 dark:border-slate-700/50">
-                      {c.summary}
-                    </p>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-3 shrink-0">
-                  {qcAvailable && score !== null && (
-                    <span
-                      className={`px-2.5 py-1 rounded-lg text-xs font-extrabold border ${
-                        score >= 75
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/60'
-                          : score >= 50
-                          ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/60'
-                          : 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/60'
-                      }`}
-                    >
-                      {score} / 100
-                    </span>
-                  )}
-                  {c.crmUrl && <CrmExternalLink url={c.crmUrl} label={crmLinkLabel} />}
-                </div>
-              </div>
-            );
-          })}
+      ) : filteredCalls.length === 0 ? (
+        <div className="py-10 text-center text-xs text-slate-400">
+          {lang === 'uz'
+            ? 'Tanlangan filtr bo‘yicha qo‘ng‘iroqlar topilmadi'
+            : 'Звонков по выбранному фильтру нет'}
         </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-3">
+          {filteredCalls.map((call) => (
+            <ManagerCallCard
+              key={call.id}
+              call={call}
+              qcAvailable={qcAvailable}
+              onOpenDetail={(callId) => setSelectedCallId(callId)}
+            />
+          ))}
+        </div>
+      )}
+
+      {selectedCallId !== null && (
+        <ManagerCallDetailModal
+          accountId={accountId}
+          managerId={managerId}
+          callId={selectedCallId}
+          onClose={() => setSelectedCallId(null)}
+        />
       )}
     </div>
   );

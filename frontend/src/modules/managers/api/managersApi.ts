@@ -141,6 +141,8 @@ export interface ManagerCallItem {
   id: number;
   leadId?: number | null;
   leadName?: string | null;
+  pipelineName?: string | null;
+  managerName?: string | null;
   phone?: string | null;
   callDirection?: string | null;
   callDate: string;
@@ -148,7 +150,28 @@ export interface ManagerCallItem {
   status: string;
   overallScore?: number | null;
   summary?: string | null;
+  recordingUrl?: string | null;
+  skipReason?: string | null;
+  errorsList?: string[] | null;
+  bottleneck?: string | null;
   crmUrl?: string | null;
+}
+
+export interface ManagerCallRuleBreakdownItem {
+  rule_id?: number | null;
+  rule_title?: string;
+  passed?: boolean;
+  penalty?: number;
+  details?: string;
+  timestamp?: string | null;
+  improvement?: string | null;
+}
+
+export interface ManagerCallDetail extends ManagerCallItem {
+  qcAvailable: boolean;
+  rulesBreakdown?: ManagerCallRuleBreakdownItem[] | null;
+  transcript?: string | null;
+  recommendation?: string | null;
 }
 
 export interface ManagerAnomalyItem {
@@ -223,6 +246,16 @@ export const managersApi = {
     const qs = buildFilterQueryString(filters, false);
     return baseApi<ManagerDetailResponse>(
       `/accounts/${accountId}/managers/${managerId}/detail${qs}`
+    );
+  },
+
+  getCallDetail: async (
+    accountId: number,
+    managerId: number,
+    callId: number
+  ): Promise<ManagerCallDetail> => {
+    return baseApi<ManagerCallDetail>(
+      `/accounts/${accountId}/managers/${managerId}/calls/${callId}`
     );
   },
 };

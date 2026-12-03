@@ -25,6 +25,8 @@ type TabId = 'attention' | 'tasks' | 'closed' | 'calls' | 'anomalies';
 
 interface ManagerProfileListsProps {
   detail: ManagerDetailResponse;
+  accountId: number;
+  managerId: number;
 }
 
 function getRiskLabel(riskType: string, lang: string): { label: string; cls: string } {
@@ -46,7 +48,11 @@ function getRiskLabel(riskType: string, lang: string): { label: string; cls: str
   };
 }
 
-export default function ManagerProfileLists({ detail }: ManagerProfileListsProps) {
+export default function ManagerProfileLists({
+  detail,
+  accountId,
+  managerId,
+}: ManagerProfileListsProps) {
   const { lang } = useLanguage();
   const [activeTab, setActiveTab] = useState<TabId>('attention');
 
@@ -272,9 +278,10 @@ export default function ManagerProfileLists({ detail }: ManagerProfileListsProps
 
         {activeTab === 'calls' && (
           <CallsTabList
+            accountId={accountId}
+            managerId={managerId}
             calls={detail.calls}
             qcAvailable={detail.qcAvailable}
-            crmLinkLabel={crmLinkLabel}
           />
         )}
 

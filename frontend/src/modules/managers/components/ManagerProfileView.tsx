@@ -186,7 +186,11 @@ export default function ManagerProfileView({
       ) : detailQuery.data ? (
         <>
           <ManagerDynamicsChart timeseries={detailQuery.data.timeseries} />
-          <ManagerProfileLists detail={detailQuery.data} />
+          <ManagerProfileLists
+            detail={detailQuery.data}
+            accountId={accountId}
+            managerId={manager.managerId}
+          />
         </>
       ) : null}
     </div>
