@@ -65,6 +65,10 @@ export default function ManagerProfileKpis({
   const missedShare = m.calls.totalCalls > 0 ? Math.max(0, 100 - answerRate) : 0;
   const answeredAvgSec = m.calls.answeredAvgDurationSec ?? m.calls.avgDurationSec;
 
+  const dirTotal = Math.max(m.calls.inboundCalls + m.calls.outboundCalls, m.calls.totalCalls, 0);
+  const inShare = dirTotal > 0 ? Math.round((m.calls.inboundCalls / dirTotal) * 100) : 0;
+  const outShare = dirTotal > 0 ? Math.max(0, 100 - inShare) : 0;
+
   const mediumScoreCalls =
     m.calls.mediumScoreCalls ??
     Math.max(0, m.calls.analyzedCalls - m.calls.highScoreCalls - m.calls.lowScoreCalls);
@@ -85,7 +89,7 @@ export default function ManagerProfileKpis({
 
   return (
     <>
-    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* 1. Продажи и воронка */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
         <div className="flex items-center justify-between gap-2">
@@ -264,50 +268,100 @@ export default function ManagerProfileKpis({
           )}
         </div>
 
-        {/* Answered vs Missed progress bar */}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-            <span>
-              {lang === 'uz' ? 'Bo‘lib o‘tgan:' : 'Состоялось:'}{' '}
-              <strong className="text-emerald-600 dark:text-emerald-400">{answeredCalls}</strong> ({answerRate}%)
-            </span>
-            <span>
-              {lang === 'uz' ? 'Javobsiz:' : 'Недозвоны:'}{' '}
-              <strong className="text-rose-500 dark:text-rose-400">{m.calls.missedCalls}</strong>
-            </span>
+        {/* Base Telephony Bars (always shown) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* Inbound vs Outbound bar */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>
+                {lang === 'uz' ? 'Kiruvchi:' : 'Входящие:'}{' '}
+                <strong className="text-blue-600 dark:text-blue-400">{m.calls.inboundCalls}</strong> ({inShare}%)
+              </span>
+              <span>
+                {lang === 'uz' ? 'Chiquvchi:' : 'Исходящие:'}{' '}
+                <strong className="text-indigo-600 dark:text-indigo-400">{m.calls.outboundCalls}</strong> ({outShare}%)
+              </span>
+            </div>
+            <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+              {dirTotal > 0 && (
+                <>
+                  <div style={{ width: `${inShare}%` }} className="bg-blue-500 h-full" />
+                  <div style={{ width: `${outShare}%` }} className="bg-indigo-500 h-full" />
+                </>
+              )}
+            </div>
           </div>
-          <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-            {m.calls.totalCalls > 0 && (
-              <>
-                <div style={{ width: `${answerRate}%` }} className="bg-emerald-500 h-full" />
-                <div style={{ width: `${missedShare}%` }} className="bg-rose-400 dark:bg-rose-500/80 h-full" />
-              </>
-            )}
+
+          {/* Answered vs Missed bar */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>
+                {lang === 'uz' ? 'Bo‘lib o‘tgan:' : 'Состоялось:'}{' '}
+                <strong className="text-emerald-600 dark:text-emerald-400">{answeredCalls}</strong> ({answerRate}%)
+              </span>
+              <span>
+                {lang === 'uz' ? 'Javobsiz:' : 'Недозвоны:'}{' '}
+                <strong className="text-rose-500 dark:text-rose-400">{m.calls.missedCalls}</strong>
+              </span>
+            </div>
+            <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+              {m.calls.totalCalls > 0 && (
+                <>
+                  <div style={{ width: `${answerRate}%` }} className="bg-emerald-500 h-full" />
+                  <div style={{ width: `${missedShare}%` }} className="bg-rose-400 dark:bg-rose-500/80 h-full" />
+                </>
+              )}
+            </div>
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5 text-xs">
+        {/* 4 Base Telephony Tiles (always shown regardless of QC) */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
           <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Jami (Kir / Chiq)' : 'Всего (Вх / Исх)'}</span>
+            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Jami / Bo‘lib o‘t.' : 'Всего / Сост.'}</span>
             <div className="font-extrabold text-slate-800 dark:text-slate-200 text-base mt-0.5">
               {m.calls.totalCalls}
             </div>
-            <span className="text-[11px] text-slate-400">
-              {m.calls.inboundCalls} / {m.calls.outboundCalls}
+            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
+              {answeredCalls} {lang === 'uz' ? 'ta suhbat' : 'сост.'}
             </span>
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Liniyada / O‘rt. suhbat' : 'На линии / Ср. разговор'}</span>
+            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Kir. / Chiq.' : 'Вх. / Исх.'}</span>
+            <div className="font-extrabold text-slate-800 dark:text-slate-200 text-sm mt-0.5">
+              <span className="text-blue-600 dark:text-blue-400">{m.calls.inboundCalls}</span>
+              <span className="text-slate-400 mx-1">/</span>
+              <span className="text-indigo-600 dark:text-indigo-400">{m.calls.outboundCalls}</span>
+            </div>
+            <span className="text-[11px] text-slate-400 block">
+              {inShare}% / {outShare}%
+            </span>
+          </div>
+
+          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
+            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Liniyada jami' : 'На линии всего'}</span>
             <div className="font-extrabold text-slate-800 dark:text-slate-200 text-sm mt-0.5 truncate">
               {fmtDuration(m.calls.totalDurationSec, lang)}
             </div>
-            <span className="text-[11px] text-slate-400 block">{fmtAvgCall(answeredAvgSec)}</span>
+            <span className="text-[11px] text-slate-400 block">
+              {lang === 'uz' ? 'umum. o‘rt.' : 'общ. ср.'} {fmtAvgCall(m.calls.avgDurationSec)}
+            </span>
+          </div>
+
+          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
+            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Suhbat / Javobsiz' : 'Ср. разг. / Недозв.'}</span>
+            <div className="font-extrabold text-slate-800 dark:text-slate-200 text-base mt-0.5">
+              {fmtAvgCall(answeredAvgSec)}
+            </div>
+            <span className={`text-[11px] font-semibold block ${m.calls.missedCalls > 0 ? 'text-rose-500' : 'text-slate-400'}`}>
+              {m.calls.missedCalls} {lang === 'uz' ? 'javobsiz' : 'недозв.'}
+            </span>
           </div>
         </div>
 
         {qcAvailable ? (
-          <div className="space-y-3">
+          <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
             {/* Score distribution bar across analyzedCalls */}
             <div className="space-y-1.5">
               <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
