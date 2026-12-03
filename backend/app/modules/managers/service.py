@@ -1,13 +1,15 @@
 import json
 from datetime import datetime, timezone, timedelta
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, case, and_, or_, desc
+from sqlalchemy import select, func, case, and_, or_, desc, text
 
 from app.models import (
     Account,
     AmoUser,
+    Pipeline,
+    Stage,
     Lead,
     LeadTag,
     LeadTask,
@@ -59,6 +61,123 @@ def _parse_json_dict(raw: Any) -> Dict[str, Any]:
     return {}
 
 
+def _ensure_utc(dt: Optional[datetime]) -> Optional[datetime]:
+    if dt is None:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _parse_statuses(deal_status: Optional[str]) -> List[str]:
+    if not deal_status or deal_status == "all":
+        return []
+    return [s.strip() for s in deal_status.split(",") if s.strip() in ("open", "won", "lost")]
+
+
+def _build_lead_crm_url(acc: Account, external_id: Optional[str]) -> Optional[str]:
+    if not external_id:
+        return None
+    return f"https://{acc.subdomain}.{acc.base_domain}/leads/detail/{external_id}"
+
+
+async def _resolve_module_availability(
+    db: AsyncSession,
+    acc: Account,
+    role: Optional[str],
+) -> Tuple[bool, bool]:
+    """Определяет доступность модулей Контроля качества и Аномальных сделок."""
+    qc_settings = (
+        await db.execute(select(QcSettings).where(QcSettings.account_id == acc.id))
+    ).scalar_one_or_none()
+
+    qc_enabled = bool(qc_settings and qc_settings.is_enabled)
+    qc_vis = int(qc_settings.visibility_level or (3 if qc_enabled else 1)) if qc_settings else 1
+    qc_available = bool(qc_enabled and (role == "admin" or qc_vis == 3))
+
+    anom_cfg = _parse_json_dict(acc.anomaly_settings)
+    anom_enabled = bool(anom_cfg.get("is_enabled", True))
+    anom_vis = int(anom_cfg.get("visibility_level", 3 if anom_enabled else 1))
+    anomaly_available = bool(anom_enabled and (role == "admin" or anom_vis == 3))
+    return qc_available, anomaly_available
+
+
+def _build_lead_conditions(
+    account_id: int,
+    manager_ids: List[int],
+    pipeline_id: Optional[int],
+    statuses: List[str],
+    tag_ids: List[int],
+    d_from: Optional[datetime],
+    d_to: Optional[datetime],
+) -> List[Any]:
+    conds: List[Any] = [
+        Lead.account_id == account_id,
+        Lead.responsible_user_id.in_(manager_ids),
+    ]
+    if pipeline_id:
+        conds.append(Lead.pipeline_id == pipeline_id)
+    if statuses:
+        conds.append(Lead.status.in_(statuses))
+    if tag_ids:
+        conds.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(tag_ids))))
+    if d_from:
+        conds.append(Lead.crm_created_at >= d_from)
+    if d_to:
+        conds.append(Lead.crm_created_at <= d_to)
+    return conds
+
+
+def _build_task_conditions(
+    account_id: int,
+    manager_ids: List[int],
+    pipeline_id: Optional[int],
+    statuses: List[str],
+    tag_ids: List[int],
+    d_from: Optional[datetime],
+    d_to: Optional[datetime],
+) -> List[Any]:
+    conds: List[Any] = [
+        LeadTask.account_id == account_id,
+        LeadTask.responsible_user_id.in_(manager_ids),
+    ]
+    if d_from:
+        conds.append(LeadTask.task_created_at >= d_from)
+    if d_to:
+        conds.append(LeadTask.task_created_at <= d_to)
+    if pipeline_id:
+        conds.append(Lead.pipeline_id == pipeline_id)
+    if statuses:
+        conds.append(Lead.status.in_(statuses))
+    if tag_ids:
+        conds.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(tag_ids))))
+    return conds
+
+
+def _build_call_conditions(
+    account_id: int,
+    manager_ids: List[int],
+    pipeline_id: Optional[int],
+    statuses: List[str],
+    tag_ids: List[int],
+    d_from: Optional[datetime],
+    d_to: Optional[datetime],
+) -> List[Any]:
+    conds: List[Any] = [
+        QcCallEvaluation.account_id == account_id,
+        QcCallEvaluation.amo_user_id.in_(manager_ids),
+    ]
+    if pipeline_id:
+        conds.append(or_(QcCallEvaluation.pipeline_id == pipeline_id, Lead.pipeline_id == pipeline_id))
+    if statuses:
+        conds.append(Lead.status.in_(statuses))
+    if tag_ids:
+        conds.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(tag_ids))))
+    if d_from:
+        conds.append(QcCallEvaluation.call_date >= d_from)
+    if d_to:
+        conds.append(QcCallEvaluation.call_date <= d_to)
+    return conds
+
+
 async def get_managers_overview(
     db: AsyncSession,
     account_id: int,
@@ -77,27 +196,11 @@ async def get_managers_overview(
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
 
-    role = user.get("role")
-    qc_settings = (
-        await db.execute(select(QcSettings).where(QcSettings.account_id == account_id))
-    ).scalar_one_or_none()
-
-    qc_enabled = bool(qc_settings and qc_settings.is_enabled)
-    qc_vis = int(qc_settings.visibility_level or (3 if qc_enabled else 1)) if qc_settings else 1
-    qc_available = bool(qc_enabled and (role == "admin" or qc_vis == 3))
-
-    anom_cfg = _parse_json_dict(acc.anomaly_settings)
-    anom_enabled = bool(anom_cfg.get("is_enabled", True))
-    anom_vis = int(anom_cfg.get("visibility_level", 3 if anom_enabled else 1))
-    anomaly_available = bool(anom_enabled and (role == "admin" or anom_vis == 3))
+    qc_available, anomaly_available = await _resolve_module_availability(db, acc, user.get("role"))
 
     m_ids = parse_ids_list(managers)
     t_ids = parse_ids_list(tags)
-    statuses = (
-        [s.strip() for s in deal_status.split(",") if s.strip() in ("open", "won", "lost")]
-        if (deal_status and deal_status != "all")
-        else []
-    )
+    statuses = _parse_statuses(deal_status)
     d_from = parse_date_param(date_from, is_end=False)
     d_to = parse_date_param(date_to, is_end=True)
 
@@ -134,20 +237,9 @@ async def get_managers_overview(
     target_mgr_ids = [u.id for u in amo_users]
 
     # Общие условия фильтрации по сделкам
-    lead_conditions = [
-        Lead.account_id == account_id,
-        Lead.responsible_user_id.in_(target_mgr_ids),
-    ]
-    if pipeline_id:
-        lead_conditions.append(Lead.pipeline_id == pipeline_id)
-    if statuses:
-        lead_conditions.append(Lead.status.in_(statuses))
-    if t_ids:
-        lead_conditions.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(t_ids))))
-    if d_from:
-        lead_conditions.append(Lead.crm_created_at >= d_from)
-    if d_to:
-        lead_conditions.append(Lead.crm_created_at <= d_to)
+    lead_conditions = _build_lead_conditions(
+        account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+    )
 
     stale_cutoff = datetime.now(timezone.utc) - timedelta(days=14)
     has_custom_fields = case(
@@ -234,20 +326,9 @@ async def get_managers_overview(
             )
 
     # 4. Задачи (LeadTask)
-    task_conditions = [
-        LeadTask.account_id == account_id,
-        LeadTask.responsible_user_id.in_(target_mgr_ids),
-    ]
-    if d_from:
-        task_conditions.append(LeadTask.task_created_at >= d_from)
-    if d_to:
-        task_conditions.append(LeadTask.task_created_at <= d_to)
-    if pipeline_id:
-        task_conditions.append(Lead.pipeline_id == pipeline_id)
-    if statuses:
-        task_conditions.append(Lead.status.in_(statuses))
-    if t_ids:
-        task_conditions.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(t_ids))))
+    task_conditions = _build_task_conditions(
+        account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+    )
 
     tasks_stmt = select(
         LeadTask.responsible_user_id,
@@ -285,20 +366,9 @@ async def get_managers_overview(
     skips_map = {r.responsible_user_id: int(r.skips_count or 0) for r in (await db.execute(skips_stmt)).all()}
 
     # 6. Звонки (базовые метаданные всегда + ИИ-оценка при qc_available)
-    call_conditions = [
-        QcCallEvaluation.account_id == account_id,
-        QcCallEvaluation.amo_user_id.in_(target_mgr_ids),
-    ]
-    if pipeline_id:
-        call_conditions.append(or_(QcCallEvaluation.pipeline_id == pipeline_id, Lead.pipeline_id == pipeline_id))
-    if statuses:
-        call_conditions.append(Lead.status.in_(statuses))
-    if t_ids:
-        call_conditions.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(t_ids))))
-    if d_from:
-        call_conditions.append(QcCallEvaluation.call_date >= d_from)
-    if d_to:
-        call_conditions.append(QcCallEvaluation.call_date <= d_to)
+    call_conditions = _build_call_conditions(
+        account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+    )
 
     calls_stmt = (
         select(
@@ -562,4 +632,345 @@ async def get_managers_overview(
             "totalAnomalies": sum_anomalies,
         },
         "managers": items,
+    }
+
+
+async def get_manager_detail(
+    db: AsyncSession,
+    account_id: int,
+    manager_id: int,
+    user: dict,
+    pipeline_id: Optional[int] = None,
+    tags: Optional[str] = None,
+    deal_status: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Возвращает детализацию по менеджеру: таймсерия, сделки в зоне риска, закрытые сделки, задачи, звонки и аномалии."""
+    check_account_access(user, account_id)
+
+    acc = (await db.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    amo_user = (
+        await db.execute(
+            select(AmoUser).where(AmoUser.id == manager_id, AmoUser.account_id == account_id)
+        )
+    ).scalar_one_or_none()
+    if not amo_user:
+        raise HTTPException(status_code=404, detail="Manager not found")
+
+    qc_available, anomaly_available = await _resolve_module_availability(db, acc, user.get("role"))
+
+    t_ids = parse_ids_list(tags)
+    statuses = _parse_statuses(deal_status)
+    d_from = parse_date_param(date_from, is_end=False)
+    d_to = parse_date_param(date_to, is_end=True)
+    target_mgr_ids = [manager_id]
+
+    lead_conditions = _build_lead_conditions(
+        account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+    )
+    task_conditions = _build_task_conditions(
+        account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+    )
+    call_conditions = _build_call_conditions(
+        account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+    )
+
+    now_utc = datetime.now(timezone.utc)
+    stale_cutoff = now_utc - timedelta(days=14)
+
+    # 1. Динамика (Timeseries): по дням если <= 35 дней, иначе по месяцам
+    is_daily = bool(d_from and d_to and (d_to - d_from).days <= 35)
+    trunc_unit = "day" if is_daily else "month"
+    date_fmt = "YYYY-MM-DD" if is_daily else "YYYY-MM"
+
+    lead_period_expr = func.to_char(func.date_trunc(trunc_unit, Lead.crm_created_at), date_fmt)
+    ts_leads_stmt = (
+        select(
+            lead_period_expr.label("period"),
+            func.count(Lead.id).label("total_leads"),
+            func.count(case((Lead.status == "won", 1))).label("won_leads"),
+            func.count(case((Lead.status == "lost", 1))).label("lost_leads"),
+            func.coalesce(func.sum(case((Lead.status == "won", Lead.price), else_=0)), 0).label("revenue"),
+        )
+        .where(*lead_conditions)
+        .group_by(text("period"))
+    )
+
+    call_period_expr = func.to_char(func.date_trunc(trunc_unit, QcCallEvaluation.call_date), date_fmt)
+    ts_calls_stmt = (
+        select(
+            call_period_expr.label("period"),
+            func.count(QcCallEvaluation.id).label("calls_count"),
+        )
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .where(*call_conditions)
+        .group_by(text("period"))
+    )
+
+    ts_map: Dict[str, Dict[str, Any]] = {}
+    for row in (await db.execute(ts_leads_stmt)).all():
+        if not row.period:
+            continue
+        ts_map[row.period] = {
+            "period": row.period,
+            "totalLeads": int(row.total_leads or 0),
+            "wonLeads": int(row.won_leads or 0),
+            "lostLeads": int(row.lost_leads or 0),
+            "revenue": float(row.revenue or 0),
+            "callsCount": 0,
+        }
+
+    for row in (await db.execute(ts_calls_stmt)).all():
+        if not row.period:
+            continue
+        bucket = ts_map.setdefault(
+            row.period,
+            {
+                "period": row.period,
+                "totalLeads": 0,
+                "wonLeads": 0,
+                "lostLeads": 0,
+                "revenue": 0.0,
+                "callsCount": 0,
+            },
+        )
+        bucket["callsCount"] = int(row.calls_count or 0)
+
+    timeseries = [ts_map[k] for k in sorted(ts_map.keys())]
+
+    # 2. Открытые сделки, требующие внимания (до 40)
+    attention_stmt = (
+        select(
+            Lead.id,
+            Lead.external_id,
+            Lead.name,
+            Lead.price,
+            Lead.closest_task_at,
+            Lead.updated_at,
+            Pipeline.name.label("pipeline_name"),
+            Stage.name.label("stage_name"),
+        )
+        .select_from(Lead)
+        .outerjoin(Pipeline, Lead.pipeline_id == Pipeline.id)
+        .outerjoin(Stage, Lead.current_stage_id == Stage.id)
+        .where(
+            *lead_conditions,
+            Lead.status == "open",
+            or_(
+                Lead.closest_task_at.is_(None),
+                Lead.closest_task_at < func.now(),
+                Lead.updated_at < stale_cutoff,
+            ),
+        )
+        .order_by(Lead.price.desc().nullslast(), Lead.updated_at.asc())
+        .limit(40)
+    )
+    attention_deals: List[Dict[str, Any]] = []
+    for row in (await db.execute(attention_stmt)).all():
+        closest_at = _ensure_utc(row.closest_task_at)
+        updated_at = _ensure_utc(row.updated_at) or now_utc
+        if closest_at is None:
+            risk_type = "no_task"
+        elif closest_at < now_utc:
+            risk_type = "overdue_task"
+        else:
+            risk_type = "stale_deal"
+        idle_days = round(max(0.0, (now_utc - updated_at).total_seconds() / 86400.0), 1)
+        attention_deals.append(
+            {
+                "id": row.id,
+                "externalId": row.external_id,
+                "name": row.name or f"Сделка #{row.external_id}",
+                "price": float(row.price or 0),
+                "pipelineName": row.pipeline_name,
+                "stageName": row.stage_name,
+                "riskType": risk_type,
+                "idleDays": idle_days,
+                "closestTaskAt": row.closest_task_at,
+                "crmUrl": _build_lead_crm_url(acc, row.external_id) or "",
+            }
+        )
+
+    # 3. Закрытые сделки (до 40)
+    closed_stmt = (
+        select(
+            Lead.id,
+            Lead.external_id,
+            Lead.name,
+            Lead.status,
+            Lead.price,
+            Lead.loss_reason_name,
+            Lead.crm_created_at,
+            Lead.crm_closed_at,
+            Lead.updated_at,
+        )
+        .where(*lead_conditions, Lead.status.in_(["won", "lost"]))
+        .order_by(func.coalesce(Lead.crm_closed_at, Lead.updated_at).desc())
+        .limit(40)
+    )
+    closed_deals: List[Dict[str, Any]] = []
+    for row in (await db.execute(closed_stmt)).all():
+        created_at = _ensure_utc(row.crm_created_at)
+        closed_at = _ensure_utc(row.crm_closed_at)
+        cycle_days = 0.0
+        if created_at and closed_at and closed_at >= created_at:
+            cycle_days = round((closed_at - created_at).total_seconds() / 86400.0, 1)
+        loss_reason = (row.loss_reason_name or "").strip() or None
+        closed_deals.append(
+            {
+                "id": row.id,
+                "externalId": row.external_id,
+                "name": row.name or f"Сделка #{row.external_id}",
+                "status": row.status,
+                "price": float(row.price or 0),
+                "lossReason": loss_reason,
+                "cycleDays": cycle_days,
+                "closedAt": row.crm_closed_at or row.updated_at,
+                "crmUrl": _build_lead_crm_url(acc, row.external_id) or "",
+            }
+        )
+
+    # 4. Задачи (до 40)
+    tasks_stmt = (
+        select(
+            LeadTask.id,
+            LeadTask.lead_id,
+            LeadTask.lead_external_id,
+            LeadTask.text,
+            LeadTask.is_completed,
+            LeadTask.complete_till,
+            Lead.external_id.label("joined_lead_external_id"),
+            Lead.name.label("lead_name"),
+        )
+        .select_from(LeadTask)
+    )
+    if pipeline_id or statuses or t_ids:
+        tasks_stmt = tasks_stmt.join(Lead, LeadTask.lead_id == Lead.id)
+    else:
+        tasks_stmt = tasks_stmt.outerjoin(Lead, LeadTask.lead_id == Lead.id)
+    tasks_stmt = (
+        tasks_stmt.where(*task_conditions)
+        .order_by(LeadTask.is_completed.asc(), LeadTask.complete_till.asc().nullslast())
+        .limit(40)
+    )
+    tasks: List[Dict[str, Any]] = []
+    for row in (await db.execute(tasks_stmt)).all():
+        complete_till = _ensure_utc(row.complete_till)
+        is_completed = bool(row.is_completed)
+        is_overdue = bool(not is_completed and complete_till is not None and complete_till < now_utc)
+        eff_ext_id = row.joined_lead_external_id or row.lead_external_id
+        tasks.append(
+            {
+                "id": row.id,
+                "leadId": row.lead_id,
+                "leadExternalId": eff_ext_id,
+                "leadName": row.lead_name,
+                "text": row.text or "",
+                "isCompleted": is_completed,
+                "isOverdue": is_overdue,
+                "completeTill": row.complete_till,
+                "crmUrl": _build_lead_crm_url(acc, eff_ext_id),
+            }
+        )
+
+    # 5. Звонки (до 40)
+    calls_stmt = (
+        select(
+            QcCallEvaluation.id,
+            QcCallEvaluation.lead_id,
+            QcCallEvaluation.phone,
+            QcCallEvaluation.call_direction,
+            QcCallEvaluation.call_date,
+            QcCallEvaluation.duration_seconds,
+            QcCallEvaluation.status,
+            QcCallEvaluation.overall_score,
+            QcCallEvaluation.summary,
+            Lead.external_id.label("lead_external_id"),
+            Lead.name.label("lead_name"),
+        )
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .where(*call_conditions)
+        .order_by(QcCallEvaluation.call_date.desc())
+        .limit(40)
+    )
+    calls: List[Dict[str, Any]] = []
+    for row in (await db.execute(calls_stmt)).all():
+        calls.append(
+            {
+                "id": row.id,
+                "leadId": row.lead_id,
+                "leadName": row.lead_name,
+                "phone": row.phone,
+                "callDirection": row.call_direction,
+                "callDate": row.call_date,
+                "durationSeconds": int(row.duration_seconds or 0),
+                "status": row.status,
+                "overallScore": row.overall_score if qc_available else None,
+                "summary": row.summary if qc_available else None,
+                "crmUrl": _build_lead_crm_url(acc, row.lead_external_id),
+            }
+        )
+
+    # 6. Аномальные сделки (до 30, только если anomaly_available)
+    anomalies: List[Dict[str, Any]] = []
+    if anomaly_available:
+        anom_stmt = (
+            select(
+                DealAnomalyAudit.id,
+                DealAnomalyAudit.lead_id,
+                DealAnomalyAudit.anomaly_level,
+                DealAnomalyAudit.anomaly_score,
+                DealAnomalyAudit.stated_loss_reason,
+                DealAnomalyAudit.real_loss_reason,
+                DealAnomalyAudit.manager_fault,
+                DealAnomalyAudit.forensic_summary,
+                Lead.external_id.label("lead_external_id"),
+                Lead.name.label("lead_name"),
+                Lead.price.label("price"),
+            )
+            .select_from(DealAnomalyAudit)
+            .join(Lead, DealAnomalyAudit.lead_id == Lead.id)
+            .where(
+                DealAnomalyAudit.account_id == account_id,
+                *lead_conditions,
+                DealAnomalyAudit.anomaly_level.in_(["critical", "warning"]),
+            )
+            .order_by(DealAnomalyAudit.anomaly_score.desc())
+            .limit(30)
+        )
+        for row in (await db.execute(anom_stmt)).all():
+            anomalies.append(
+                {
+                    "id": row.id,
+                    "leadId": row.lead_id,
+                    "leadExternalId": row.lead_external_id,
+                    "leadName": row.lead_name or f"Сделка #{row.lead_external_id}",
+                    "price": float(row.price or 0),
+                    "anomalyLevel": row.anomaly_level,
+                    "anomalyScore": int(row.anomaly_score or 0),
+                    "statedLossReason": row.stated_loss_reason,
+                    "realLossReason": row.real_loss_reason,
+                    "managerFault": row.manager_fault or "none",
+                    "forensicSummary": row.forensic_summary,
+                    "crmUrl": _build_lead_crm_url(acc, row.lead_external_id) or "",
+                }
+            )
+
+    return {
+        "accountId": account_id,
+        "managerId": manager_id,
+        "qcAvailable": qc_available,
+        "anomalyAvailable": anomaly_available,
+        "timeseries": timeseries,
+        "attentionDeals": attention_deals,
+        "closedDeals": closed_deals,
+        "tasks": tasks,
+        "calls": calls,
+        "anomalies": anomalies,
     }

@@ -91,6 +91,94 @@ export interface ManagersOverviewResponse {
   managers: ManagerOverviewItem[];
 }
 
+export interface ManagerTimeseriesPoint {
+  period: string;
+  totalLeads: number;
+  wonLeads: number;
+  lostLeads: number;
+  revenue: number;
+  callsCount: number;
+}
+
+export interface ManagerAttentionDeal {
+  id: number;
+  externalId: string;
+  name: string;
+  price: number;
+  pipelineName?: string | null;
+  stageName?: string | null;
+  riskType: 'no_task' | 'overdue_task' | 'stale_deal' | string;
+  idleDays: number;
+  closestTaskAt?: string | null;
+  crmUrl: string;
+}
+
+export interface ManagerClosedDeal {
+  id: number;
+  externalId: string;
+  name: string;
+  status: 'won' | 'lost' | string;
+  price: number;
+  lossReason?: string | null;
+  cycleDays: number;
+  closedAt?: string | null;
+  crmUrl: string;
+}
+
+export interface ManagerTaskItem {
+  id: number;
+  leadId?: number | null;
+  leadExternalId?: string | null;
+  leadName?: string | null;
+  text: string;
+  isCompleted: boolean;
+  isOverdue: boolean;
+  completeTill?: string | null;
+  crmUrl?: string | null;
+}
+
+export interface ManagerCallItem {
+  id: number;
+  leadId?: number | null;
+  leadName?: string | null;
+  phone?: string | null;
+  callDirection?: string | null;
+  callDate: string;
+  durationSeconds: number;
+  status: string;
+  overallScore?: number | null;
+  summary?: string | null;
+  crmUrl?: string | null;
+}
+
+export interface ManagerAnomalyItem {
+  id: number;
+  leadId: number;
+  leadExternalId: string;
+  leadName: string;
+  price: number;
+  anomalyLevel: string;
+  anomalyScore: number;
+  statedLossReason?: string | null;
+  realLossReason?: string | null;
+  managerFault: string;
+  forensicSummary?: string | null;
+  crmUrl: string;
+}
+
+export interface ManagerDetailResponse {
+  accountId: number;
+  managerId: number;
+  qcAvailable: boolean;
+  anomalyAvailable: boolean;
+  timeseries: ManagerTimeseriesPoint[];
+  attentionDeals: ManagerAttentionDeal[];
+  closedDeals: ManagerClosedDeal[];
+  tasks: ManagerTaskItem[];
+  calls: ManagerCallItem[];
+  anomalies: ManagerAnomalyItem[];
+}
+
 export interface ManagersFilterQuery {
   pipelineId?: number | null;
   managers?: number[];
@@ -100,28 +188,41 @@ export interface ManagersFilterQuery {
   dateTo?: string;
 }
 
+function buildFilterQueryString(filters?: ManagersFilterQuery, includeManagers = true): string {
+  const params = new URLSearchParams();
+  if (filters?.pipelineId) params.append('pipelineId', String(filters.pipelineId));
+  if (includeManagers && filters?.managers && filters.managers.length > 0) {
+    params.append('managers', filters.managers.join(','));
+  }
+  if (filters?.tags && filters.tags.length > 0) {
+    params.append('tags', filters.tags.join(','));
+  }
+  if (filters?.dealStatus && filters.dealStatus !== 'all') {
+    params.append('dealStatus', filters.dealStatus);
+  }
+  if (filters?.dateFrom) params.append('dateFrom', filters.dateFrom);
+  if (filters?.dateTo) params.append('dateTo', filters.dateTo);
+  const qs = params.toString();
+  return qs ? `?${qs}` : '';
+}
+
 export const managersApi = {
   getOverview: async (
     accountId: number,
     filters?: ManagersFilterQuery
   ): Promise<ManagersOverviewResponse> => {
-    const params = new URLSearchParams();
-    if (filters?.pipelineId) params.append('pipelineId', String(filters.pipelineId));
-    if (filters?.managers && filters.managers.length > 0) {
-      params.append('managers', filters.managers.join(','));
-    }
-    if (filters?.tags && filters.tags.length > 0) {
-      params.append('tags', filters.tags.join(','));
-    }
-    if (filters?.dealStatus && filters.dealStatus !== 'all') {
-      params.append('dealStatus', filters.dealStatus);
-    }
-    if (filters?.dateFrom) params.append('dateFrom', filters.dateFrom);
-    if (filters?.dateTo) params.append('dateTo', filters.dateTo);
+    const qs = buildFilterQueryString(filters, true);
+    return baseApi<ManagersOverviewResponse>(`/accounts/${accountId}/managers/overview${qs}`);
+  },
 
-    const qs = params.toString();
-    return baseApi<ManagersOverviewResponse>(
-      `/accounts/${accountId}/managers/overview${qs ? `?${qs}` : ''}`
+  getDetail: async (
+    accountId: number,
+    managerId: number,
+    filters?: Omit<ManagersFilterQuery, 'managers'>
+  ): Promise<ManagerDetailResponse> => {
+    const qs = buildFilterQueryString(filters, false);
+    return baseApi<ManagerDetailResponse>(
+      `/accounts/${accountId}/managers/${managerId}/detail${qs}`
     );
   },
 };
@@ -146,4 +247,14 @@ export function fmtAvgCall(seconds: number): string {
   const mins = Math.floor(seconds / 60);
   const secs = seconds % 60;
   return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export function fmtDate(iso: string | null | undefined, lang: string, withTime = false): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const locale = lang === 'uz' ? 'uz-UZ' : 'ru-RU';
+  return withTime
+    ? d.toLocaleString(locale, { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: 'numeric' });
 }

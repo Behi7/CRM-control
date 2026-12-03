@@ -4,8 +4,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
 from app.core.security import get_current_user
-from app.modules.managers.schemas import ManagersOverviewResponseDto
-from app.modules.managers.service import get_managers_overview
+from app.modules.managers.schemas import (
+    ManagersOverviewResponseDto,
+    ManagerDetailResponseDto,
+)
+from app.modules.managers.service import get_managers_overview, get_manager_detail
 
 router = APIRouter(prefix="", tags=["Managers"])
 
@@ -35,6 +38,33 @@ async def managers_overview(
         user=user,
         pipeline_id=eff_pipeline_id,
         managers=managers,
+        tags=tags,
+        deal_status=dealStatus,
+        date_from=dateFrom,
+        date_to=dateTo,
+    )
+
+
+@router.get("/accounts/{account_id}/managers/{manager_id}/detail", response_model=ManagerDetailResponseDto)
+async def manager_detail(
+    account_id: int,
+    manager_id: int,
+    pipeline_id: Optional[int] = Query(default=None),
+    pipelineId: Optional[int] = Query(default=None),
+    tags: Optional[str] = Query(default=None),
+    dealStatus: Optional[str] = Query(default=None),
+    dateFrom: Optional[str] = Query(default=None),
+    dateTo: Optional[str] = Query(default=None),
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    eff_pipeline_id = pipeline_id or pipelineId
+    return await get_manager_detail(
+        db=db,
+        account_id=account_id,
+        manager_id=manager_id,
+        user=user,
+        pipeline_id=eff_pipeline_id,
         tags=tags,
         deal_status=dealStatus,
         date_from=dateFrom,

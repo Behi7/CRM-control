@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Optional, List
 from pydantic import BaseModel
 
@@ -96,3 +97,91 @@ class ManagersOverviewResponseDto(BaseModel):
     anomalyAvailable: bool = False
     summary: ManagersOverviewSummaryDto
     managers: List[ManagerOverviewItemDto] = []
+
+
+class ManagerTimeseriesPointDto(BaseModel):
+    period: str
+    totalLeads: int = 0
+    wonLeads: int = 0
+    lostLeads: int = 0
+    revenue: float = 0.0
+    callsCount: int = 0
+
+
+class ManagerAttentionDealDto(BaseModel):
+    id: int
+    externalId: str
+    name: str
+    price: float = 0.0
+    pipelineName: Optional[str] = None
+    stageName: Optional[str] = None
+    riskType: str  # "no_task" | "overdue_task" | "stale_deal"
+    idleDays: float = 0.0
+    closestTaskAt: Optional[datetime] = None
+    crmUrl: str
+
+
+class ManagerClosedDealDto(BaseModel):
+    id: int
+    externalId: str
+    name: str
+    status: str
+    price: float = 0.0
+    lossReason: Optional[str] = None
+    cycleDays: float = 0.0
+    closedAt: Optional[datetime] = None
+    crmUrl: str
+
+
+class ManagerTaskItemDto(BaseModel):
+    id: int
+    leadId: Optional[int] = None
+    leadExternalId: Optional[str] = None
+    leadName: Optional[str] = None
+    text: str
+    isCompleted: bool = False
+    isOverdue: bool = False
+    completeTill: Optional[datetime] = None
+    crmUrl: Optional[str] = None
+
+
+class ManagerCallItemDto(BaseModel):
+    id: int
+    leadId: Optional[int] = None
+    leadName: Optional[str] = None
+    phone: Optional[str] = None
+    callDirection: Optional[str] = None
+    callDate: datetime
+    durationSeconds: int = 0
+    status: str
+    overallScore: Optional[int] = None
+    summary: Optional[str] = None
+    crmUrl: Optional[str] = None
+
+
+class ManagerAnomalyItemDto(BaseModel):
+    id: int
+    leadId: int
+    leadExternalId: str
+    leadName: str
+    price: float = 0.0
+    anomalyLevel: str
+    anomalyScore: int = 0
+    statedLossReason: Optional[str] = None
+    realLossReason: Optional[str] = None
+    managerFault: str = "none"
+    forensicSummary: Optional[str] = None
+    crmUrl: str
+
+
+class ManagerDetailResponseDto(BaseModel):
+    accountId: int
+    managerId: int
+    qcAvailable: bool = False
+    anomalyAvailable: bool = False
+    timeseries: List[ManagerTimeseriesPointDto] = []
+    attentionDeals: List[ManagerAttentionDealDto] = []
+    closedDeals: List[ManagerClosedDealDto] = []
+    tasks: List[ManagerTaskItemDto] = []
+    calls: List[ManagerCallItemDto] = []
+    anomalies: List[ManagerAnomalyItemDto] = []
