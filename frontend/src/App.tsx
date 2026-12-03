@@ -13,6 +13,7 @@ import QualityControlPage from './modules/quality_control/pages/QualityControlPa
 import PredictionsPage from './modules/03_ai_predictions/pages/PredictionsPage';
 import CrmNodesPage from './modules/crm_nodes/pages/CrmNodesPage';
 import AnomalyDealsPage from './modules/anomaly_deals/pages/AnomalyDealsPage';
+import ManagersPage from './modules/managers/pages/ManagersPage';
 import AppSidebarLayout from './components/AppSidebar';
 import { FilterProvider } from './shared/context/FilterContext';
 
@@ -45,6 +46,7 @@ export default function App() {
           <Route path="/admin/notifications" element={<WithSidebar><AdminNotificationsPage /></WithSidebar>} />
           <Route path="/admin/analytics/:accountId" element={<WithSidebar><BiAnalyticsPage /></WithSidebar>} />
           <Route path="/admin/bi/:accountId" element={<WithSidebar><BiAnalyticsPage /></WithSidebar>} />
+          <Route path="/admin/managers/:accountId" element={<WithSidebar><ManagersPage /></WithSidebar>} />
           <Route path="/admin/stats/:accountId" element={<WithSidebar><BiAnalyticsPage defaultTab="time_stages" /></WithSidebar>} />
           <Route path="/admin/stage/:stageId" element={<WithSidebar><StageLeadsPage /></WithSidebar>} />
           <Route path="/admin/lead/:leadId" element={<WithSidebar><LeadDetailPage /></WithSidebar>} />
@@ -60,6 +62,7 @@ export default function App() {
         <>
           <Route path="/analytics" element={<WithSidebar><BiAnalyticsPage /></WithSidebar>} />
           <Route path="/bi" element={<WithSidebar><BiAnalyticsPage /></WithSidebar>} />
+          <Route path="/managers" element={<WithSidebar><ManagersPage /></WithSidebar>} />
           <Route path="/stats" element={<WithSidebar><BiAnalyticsPage defaultTab="time_stages" /></WithSidebar>} />
           <Route path="/stage/:stageId" element={<WithSidebar><StageLeadsPage /></WithSidebar>} />
           <Route path="/lead/:leadId" element={<WithSidebar><LeadDetailPage /></WithSidebar>} />

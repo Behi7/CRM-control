@@ -1,0 +1,149 @@
+import { baseApi } from '../../../shared/api/base-client';
+
+export interface ManagerLossReason {
+  reason: string;
+  count: number;
+  lostValue: number;
+}
+
+export interface ManagerRuleCompliance {
+  ruleId?: number | null;
+  ruleTitle: string;
+  passedCount: number;
+  totalCount: number;
+  compliancePercent: number;
+}
+
+export interface ManagerCallsStats {
+  totalCalls: number;
+  inboundCalls: number;
+  outboundCalls: number;
+  missedCalls: number;
+  totalDurationSec: number;
+  avgDurationSec: number;
+  analyzedCalls: number;
+  avgScore: number;
+  lowScoreCalls: number;
+  highScoreCalls: number;
+  compliancePercent: number;
+  rulesCompliance: ManagerRuleCompliance[];
+}
+
+export interface ManagerAnomalyStats {
+  anomalyDealsCount: number;
+  criticalCount: number;
+  warningCount: number;
+  anomalyLostValue: number;
+  managerFaultCount: number;
+}
+
+export interface ManagerOverviewItem {
+  managerId: number;
+  managerName: string;
+  email?: string | null;
+  totalLeads: number;
+  openLeads: number;
+  closedLeads: number;
+  wonLeads: number;
+  lostLeads: number;
+  winRate: number;
+  revenue: number;
+  revenueSharePercent: number;
+  openValue: number;
+  lostValue: number;
+  avgCheck: number;
+  avgCycleDays: number;
+  topLossReasons: ManagerLossReason[];
+  healthyLeads: number;
+  noTaskLeads: number;
+  overdueTasksLeads: number;
+  staleLeads: number;
+  tasksTotal: number;
+  tasksCompleted: number;
+  tasksOverdue: number;
+  stageSkipsCount: number;
+  fieldsFillPercent: number;
+  calls: ManagerCallsStats;
+  anomalies?: ManagerAnomalyStats | null;
+}
+
+export interface ManagersOverviewSummary {
+  managersCount: number;
+  totalLeads: number;
+  wonLeads: number;
+  openLeads: number;
+  lostLeads: number;
+  totalRevenue: number;
+  totalOpenValue: number;
+  noTaskLeads: number;
+  overdueTasksLeads: number;
+  totalCalls: number;
+  avgQcScore: number;
+  totalAnomalies: number;
+}
+
+export interface ManagersOverviewResponse {
+  accountId: number;
+  accountName: string;
+  qcAvailable: boolean;
+  anomalyAvailable: boolean;
+  summary: ManagersOverviewSummary;
+  managers: ManagerOverviewItem[];
+}
+
+export interface ManagersFilterQuery {
+  pipelineId?: number | null;
+  managers?: number[];
+  tags?: number[];
+  dealStatus?: string;
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+export const managersApi = {
+  getOverview: async (
+    accountId: number,
+    filters?: ManagersFilterQuery
+  ): Promise<ManagersOverviewResponse> => {
+    const params = new URLSearchParams();
+    if (filters?.pipelineId) params.append('pipelineId', String(filters.pipelineId));
+    if (filters?.managers && filters.managers.length > 0) {
+      params.append('managers', filters.managers.join(','));
+    }
+    if (filters?.tags && filters.tags.length > 0) {
+      params.append('tags', filters.tags.join(','));
+    }
+    if (filters?.dealStatus && filters.dealStatus !== 'all') {
+      params.append('dealStatus', filters.dealStatus);
+    }
+    if (filters?.dateFrom) params.append('dateFrom', filters.dateFrom);
+    if (filters?.dateTo) params.append('dateTo', filters.dateTo);
+
+    const qs = params.toString();
+    return baseApi<ManagersOverviewResponse>(
+      `/accounts/${accountId}/managers/overview${qs ? `?${qs}` : ''}`
+    );
+  },
+};
+
+export function fmtMoney(val: number | undefined | null): string {
+  if (val == null || isNaN(val)) return '0';
+  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(Math.round(val));
+}
+
+export function fmtDuration(seconds: number, lang: string): string {
+  if (!seconds || seconds <= 0) return lang === 'uz' ? '0 daq' : '0 мин';
+  const hours = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (hours > 0) {
+    return lang === 'uz' ? `${hours} s ${mins} daq` : `${hours} ч ${mins} мин`;
+  }
+  return lang === 'uz' ? `${mins} daq` : `${mins} мин`;
+}
+
+export function fmtAvgCall(seconds: number): string {
+  if (!seconds || seconds <= 0) return '0:00';
+  const mins = Math.floor(seconds / 60);
+  const secs = seconds % 60;
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}

@@ -394,68 +394,7 @@ def get_detailed_analytics(
             for r in timeseries_rows
         ]
 
-        # 3. Рейтинг и дисциплина менеджеров
-        manager_rows = conn.execute(
-            text(f"""
-                SELECT
-                    COALESCE(u.id, 0) AS "managerId",
-                    COALESCE(u.name, 'Без ответственного') AS "managerName",
-                    COUNT(l.id) AS "totalLeads",
-                    COUNT(l.id) FILTER (WHERE l.status = 'won') AS "wonLeads",
-                    COUNT(l.id) FILTER (WHERE l.status = 'lost') AS "lostLeads",
-                    COUNT(l.id) FILTER (WHERE l.status = 'open') AS "openLeads",
-                    COALESCE(SUM(l.price) FILTER (WHERE l.status = 'won'), 0) AS revenue,
-                    COALESCE(SUM(l.price) FILTER (WHERE l.status = 'open'), 0) AS "openValue",
-                    COALESCE(SUM(l.price) FILTER (WHERE l.status = 'lost'), 0) AS "lostValue",
-                    COALESCE(AVG(l.price) FILTER (WHERE l.status = 'won' AND l.price > 0), 0) AS "avgCheck",
-                    COALESCE(
-                        AVG(EXTRACT(EPOCH FROM (l.crm_closed_at - l.crm_created_at)) / 86400.0)
-                        FILTER (WHERE l.status = 'won' AND l.crm_closed_at IS NOT NULL AND l.crm_closed_at >= l.crm_created_at),
-                        0
-                    ) AS "avgCycleDays",
-                    COUNT(l.id) FILTER (WHERE l.status = 'open' AND l.closest_task_at IS NOT NULL AND l.closest_task_at < NOW()) AS "overdueTasksLeads",
-                    COUNT(l.id) FILTER (WHERE l.status = 'open' AND l.closest_task_at IS NULL) AS "noTaskLeads",
-                    COALESCE(SUM(sk.skips_count), 0) AS "stageSkipsCount"
-                FROM leads l
-                LEFT JOIN amo_users u ON u.id = l.responsible_user_id
-                LEFT JOIN (
-                    SELECT lead_id, COUNT(*) AS skips_count
-                    FROM lead_stage_skips
-                    WHERE account_id = :acc_id
-                    GROUP BY lead_id
-                ) sk ON sk.lead_id = l.id
-                WHERE {where_sql}
-                GROUP BY u.id, u.name
-                ORDER BY revenue DESC, "wonLeads" DESC, "totalLeads" DESC
-            """),
-            params,
-        ).mappings().all()
-
-        managers = []
-        for r in manager_rows:
-            tot = int(r["totalLeads"] or 0)
-            won = int(r["wonLeads"] or 0)
-            lost = int(r["lostLeads"] or 0)
-            closed = won + lost
-            managers.append({
-                "managerId": r["managerId"],
-                "managerName": r["managerName"],
-                "totalLeads": tot,
-                "wonLeads": won,
-                "lostLeads": lost,
-                "openLeads": int(r["openLeads"] or 0),
-                "revenue": float(r["revenue"] or 0),
-                "openValue": float(r["openValue"] or 0),
-                "lostValue": float(r["lostValue"] or 0),
-                "avgCheck": round(float(r["avgCheck"] or 0), 2),
-                "winRate": round((won / closed * 100), 1) if closed > 0 else 0.0,
-                "avgCycleDays": round(float(r["avgCycleDays"] or 0), 1),
-                "overdueTasksLeads": int(r["overdueTasksLeads"] or 0),
-                "noTaskLeads": int(r["noTaskLeads"] or 0),
-                "stageSkipsCount": int(r["stageSkipsCount"] or 0),
-            })
-
-        # 4. Маркетинг, Источники сделок AmoCRM, Теги и Кастомные поля
+        # 3. Маркетинг, Источники сделок AmoCRM, Теги и Кастомные поля
         utm_rows = conn.execute(
             text(f"""
                 SELECT
@@ -783,7 +722,6 @@ def get_detailed_analytics(
             },
             "kpis": kpis,
             "timeseries": timeseries,
-            "managers": managers,
             "marketing": {
                 "utmSources": utm_sources,
                 "tagsBreakdown": tags_breakdown,

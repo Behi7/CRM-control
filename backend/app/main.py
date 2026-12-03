@@ -18,6 +18,7 @@ from app.modules.quality_control.service import qc_background_worker
 from app.modules.crm_nodes.router import router as crm_nodes_router
 from app.modules.anomaly_deals.router import router as anomaly_deals_router
 from app.modules.anomaly_deals.service import anomaly_background_worker
+from app.modules.managers.router import router as managers_router
 import asyncio
 
 @asynccontextmanager
@@ -87,7 +88,7 @@ def health():
         "app": "unified_python_backend",
         "version": "2.0.0",
         "modules": [
-            "auth", "admin", "analytics", "ai_chat", "ai_predictions",
+            "auth", "admin", "analytics", "managers", "ai_chat", "ai_predictions",
             "quality_control", "crm_nodes", "anomaly_deals"
         ]
     }
@@ -96,6 +97,7 @@ def health():
 app.include_router(auth_router)
 app.include_router(admin_router)
 app.include_router(analytics_router)
+app.include_router(managers_router)
 app.include_router(ai_router)
 app.include_router(qc_router)
 app.include_router(crm_nodes_router)
@@ -106,6 +108,7 @@ app.include_router(auth_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")
 app.include_router(analytics_router, prefix="/api")
 app.include_router(analytics_router, prefix="/api/py2")
+app.include_router(managers_router, prefix="/api")
 app.include_router(ai_router, prefix="/api")
 app.include_router(ai_router, prefix="/api/py3")
 app.include_router(qc_router, prefix="/api")

@@ -82,28 +82,6 @@ class QcRuleComplianceDto(BaseModel):
     totalCount: int
     compliancePercent: float
 
-class QcManagerCrmStatsDto(BaseModel):
-    totalLeads: int = 0
-    openLeads: int = 0
-    closedLeads: int = 0
-    wonLeads: int = 0
-    lostLeads: int = 0
-    winRate: float = 0.0
-    revenue: float = 0.0
-    openValue: float = 0.0
-    lostValue: float = 0.0
-    avgCheck: float = 0.0
-    avgCycleDays: float = 0.0
-    noTaskLeads: int = 0
-    overdueTasksLeads: int = 0
-    healthyLeads: int = 0
-    tasksTotal: int = 0
-    tasksCompleted: int = 0
-    tasksOverdue: int = 0
-    stageSkipsCount: int = 0
-    fieldsFillPercent: float = 0.0
-    anomalyDealsCount: int = 0
-
 class QcManagerStatDto(BaseModel):
     managerId: Optional[int] = None
     managerName: str
@@ -116,7 +94,6 @@ class QcManagerStatDto(BaseModel):
     highScoreCalls: int
     compliancePercent: float
     rulesCompliance: List[QcRuleComplianceDto] = []
-    crmStats: Optional[QcManagerCrmStatsDto] = None
 
 class QcStatsDto(BaseModel):
     totalCalls: int

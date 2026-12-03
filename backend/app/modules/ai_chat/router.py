@@ -200,10 +200,41 @@ async def chat_ai(account_id: int, body: AiChatBody, user: dict = Depends(get_cu
                                 else f"    - {s.get('name')}: {dur} (В работе: {s.get('activeLeadsCount')}, Прошло: {s.get('leadsCount')}, Пропусков: {s.get('skipsCount')})\n"
                             )
 
-            if "managers" in selected and isinstance(bi.get("managers"), list):
-                bi_context += "\n[MENEJERLAR REYTINGI]:\n" if is_uz else "\n[РЕЙТИНГ МЕНЕДЖЕРОВ]:\n"
-                for m in bi["managers"][:10]:
-                    bi_context += f"  * {m.get('managerName')}: Won={m.get('wonLeads')}, WinRate={m.get('winRate')}%, Tushum={m.get('revenue')}\n"
+            if "managers" in selected:
+                mgr_list = bi.get("managers") if isinstance(bi.get("managers"), list) else None
+                if mgr_list is None:
+                    with sync_engine.connect() as conn:
+                        m_rows = conn.execute(
+                            text("""
+                                SELECT
+                                    COALESCE(u.name, 'Без ответственного') AS "managerName",
+                                    COUNT(l.id) FILTER (WHERE l.status = 'won') AS "wonLeads",
+                                    COUNT(l.id) FILTER (WHERE l.status IN ('won', 'lost')) AS "closedLeads",
+                                    COALESCE(SUM(l.price) FILTER (WHERE l.status = 'won'), 0)::float AS revenue
+                                FROM leads l
+                                LEFT JOIN amo_users u ON u.id = l.responsible_user_id
+                                WHERE l.account_id = :acc_id
+                                GROUP BY u.id, u.name
+                                ORDER BY revenue DESC, "wonLeads" DESC
+                                LIMIT 10
+                            """),
+                            {"acc_id": account_id},
+                        ).mappings().all()
+                        mgr_list = [
+                            {
+                                "managerName": r["managerName"],
+                                "wonLeads": int(r["wonLeads"] or 0),
+                                "winRate": round((int(r["wonLeads"] or 0) / int(r["closedLeads"] or 1)) * 100, 1)
+                                if int(r["closedLeads"] or 0) > 0
+                                else 0.0,
+                                "revenue": float(r["revenue"] or 0),
+                            }
+                            for r in m_rows
+                        ]
+                if mgr_list:
+                    bi_context += "\n[MENEJERLAR REYTINGI]:\n" if is_uz else "\n[РЕЙТИНГ МЕНЕДЖЕРОВ]:\n"
+                    for m in mgr_list[:10]:
+                        bi_context += f"  * {m.get('managerName')}: Won={m.get('wonLeads')}, WinRate={m.get('winRate')}%, Tushum={m.get('revenue')}\n"
 
             if "marketing" in selected and isinstance(bi.get("marketing"), dict):
                 mkt = bi["marketing"]

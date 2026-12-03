@@ -3,7 +3,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DollarSign,
-  Award,
   Tag as TagIcon,
   XCircle,
   Filter,
@@ -30,7 +29,6 @@ import StageOutcomesAnalytics from '../components/charts/StageOutcomesAnalytics'
 
 import { AnalyticsTab, MultiSelectOption } from '../types';
 import OverviewTab from '../components/tabs/OverviewTab';
-import ManagersTab from '../components/tabs/ManagersTab';
 import MarketingTab from '../components/tabs/MarketingTab';
 import LossesTab from '../components/tabs/LossesTab';
 import CustomFieldsTab from '../components/tabs/CustomFieldsTab';
@@ -189,7 +187,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
   const data = biQuery.data;
   const kpis = data?.kpis;
   const sourcesList: MultiSelectOption[] = data?.filtersMeta?.sources || [];
-  const managers = data?.managers || [];
   const timeseries = data?.timeseries || [];
   const marketing = data?.marketing || { utmSources: [], tagsBreakdown: [], customFieldsBreakdown: [], customFieldsLists: [] };
   const lossesAndLtv = data?.lossesAndLtv || { lossReasons: [], ltv: {}, riskDeals: [] };
@@ -197,7 +194,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
   const tabLabels: Record<AnalyticsTab, { label: string; icon: any }> = {
     overview: { label: lang === 'uz' ? 'Umumiy va Moliya' : 'Обзор и Финансы', icon: DollarSign },
     time_stages: { label: lang === 'uz' ? 'Bosqichlar vaqti' : 'Время на этапах', icon: Clock },
-    managers: { label: lang === 'uz' ? 'Menejerlar' : 'Менеджеры и Дисциплина', icon: Award },
     marketing: { label: lang === 'uz' ? 'Marketing va UTM' : 'Маркетинг и Теги', icon: TagIcon },
     losses_ltv: { label: lang === 'uz' ? 'Rad sabablari' : 'Причины отказа', icon: XCircle },
     custom_fields: { label: lang === 'uz' ? 'AmoCRM maydonlari' : 'Кастомные поля', icon: Filter },
@@ -417,7 +413,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
               {activeTab === 'overview' && (
                 <OverviewTab kpis={kpis} timeseries={timeseries} lossesAndLtv={lossesAndLtv} />
               )}
-              {activeTab === 'managers' && <ManagersTab managers={managers} />}
               {activeTab === 'marketing' && <MarketingTab marketing={marketing} />}
               {activeTab === 'losses_ltv' && <LossesTab lossReasons={lossesAndLtv.lossReasons || []} />}
               {activeTab === 'custom_fields' && (

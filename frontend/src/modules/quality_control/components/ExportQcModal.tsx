@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Download, FileText, Image as ImageIcon, CheckSquare, Square, Loader2, Users, Briefcase } from 'lucide-react';
+import { X, Download, FileText, Image as ImageIcon, CheckSquare, Square, Loader2, Users } from 'lucide-react';
 import { QcManagerStat } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { exportManagersReport, QcExportFormat } from '../utils/qcExportGenerator';
@@ -25,7 +25,6 @@ export default function ExportQcModal({
     () => new Set(initialSelectedIndices.filter((i) => i >= 0 && i < managers.length))
   );
   const [includeTeamAvg, setIncludeTeamAvg] = useState<boolean>(managers.length > 1);
-  const [includeCrmStats, setIncludeCrmStats] = useState<boolean>(true);
   const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {
@@ -66,7 +65,6 @@ export default function ExportQcModal({
         periodLabel,
         lang,
         includeTeamAvg,
-        includeCrmStats,
       });
       onClose();
     } finally {
@@ -234,39 +232,22 @@ export default function ExportQcModal({
           </div>
 
           {/* Options */}
-          <div className="space-y-2.5">
+          {managers.length > 1 && (
             <label className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
               <input
                 type="checkbox"
-                checked={includeCrmStats}
-                onChange={(e) => setIncludeCrmStats(e.target.checked)}
+                checked={includeTeamAvg}
+                onChange={(e) => setIncludeTeamAvg(e.target.checked)}
                 className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
               />
-              <Briefcase size={14} className="text-slate-400" />
+              <Users size={14} className="text-slate-400" />
               <span>
                 {lang === 'uz'
-                  ? 'Bitimlar, vazifalar va intizom ko‘rsatkichlarini qo‘shish'
-                  : 'Включать сводку по сделкам, задачам и дисциплине'}
+                  ? 'Radarda jamoa o‘rtacha ko‘rsatkichini ko‘rsatish'
+                  : 'Показывать среднее по команде на радаре'}
               </span>
             </label>
-
-            {managers.length > 1 && (
-              <label className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={includeTeamAvg}
-                  onChange={(e) => setIncludeTeamAvg(e.target.checked)}
-                  className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                />
-                <Users size={14} className="text-slate-400" />
-                <span>
-                  {lang === 'uz'
-                    ? 'Radarda jamoa o‘rtacha ko‘rsatkichini ko‘rsatish'
-                    : 'Показывать среднее по команде на радаре'}
-                </span>
-              </label>
-            )}
-          </div>
+          )}
         </div>
 
         {/* Footer */}
