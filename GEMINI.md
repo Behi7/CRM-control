@@ -1,64 +1,85 @@
-# Правила разработки проекта AmoCRM Analytics
+# AmoCRM Analytics Development Rules
 
-## 1. Регламент взаимодействия и планирования изменений
-### Обязательный план реализации перед изменениями:
-- **Сначала план**: перед началом выполнения любой задачи или внесением изменений в код/файлы ассистент обязан сначала предоставить пользователю четкий и краткий пошаговый план:
-  1. Суть планируемых изменений и логика решения.
-  2. Список затрагиваемых файлов (бэкенд, фронтенд, конфигурации и т.д.).
-  3. Конкретные шаги реализации.
-- **Ожидание подтверждения**: к непосредственному редактированию файлов или выполнению команд ассистент переходит **строго только после подтверждения плана пользователем** (за исключением случаев, когда пользователь прямо в запросе указал сделать сразу без согласования плана).
+## 0. Language Policy
+- **Rules & Internal Agent Communication**: These rules are written in English so all subagents read and follow them directly. All inter-agent communication (subagent prompts, plans returned to the orchestrator, implementation reports) MUST be in **English**.
+- **User Communication**: The Main Agent (Orchestrator in chat) MUST always communicate with the user (clarifications, implementation plans, status updates, and final summaries) in **Russian** (unless the user explicitly requests another language).
 
-## 2. Регламент проверок, Git и Docker
-Все проверки и действия должны быть максимально быстрыми, чтобы не блокировать процесс разработки.
+## 1. Orchestration, Planning, and Subagent Delegation Protocol
 
-### Запрет на автоматический запуск тестов:
-- **КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО автоматически запускать тесты (`pytest`, `npm test` и т.д.)** — ни при написании кода, ни перед коммитом, ни в конце задачи!
-- Тестирование выполняется пользователем отдельно (в отдельном чате или терминале) после нескольких изменений.
-- Ассистент запускает тесты **СТРОГО ТОЛЬКО ПО ПРЯМОЙ КОМАНДЕ ПОЛЬЗОВАТЕЛЯ** (когда пользователь прямо написал: «запусти тесты»).
+### Role Separation:
+- **Main Agent (Orchestrator in Chat)**:
+  - **DO NOT edit, create, or delete project files directly**, and do not perform code implementation tasks yourself (exception: only if the user explicitly instructs to do it without subagents).
+  - **Keep the main context clean**: do not flood the orchestrator context with bulk file reading. For non-trivial or multi-file tasks, delegate codebase exploration and technical planning to a **read-only Planner subagent** (`research` or a custom subagent defined via `define_subagent` with `EnableWriteTools: false`).
+  - **Plan First**: before any code or file changes, present a clear, concise step-by-step plan to the user in **Russian**:
+    1. Summary of planned changes and solution logic.
+    2. List of affected files (backend, frontend, configs, etc.).
+    3. Concrete implementation steps for the Coder subagent.
+  - **Wait for Confirmation**: do **NOT** launch the Coder subagent or trigger file modifications until the user explicitly confirms the plan (unless the user explicitly stated in their request to proceed immediately without plan approval).
+  - **Delegate Implementation**: once the plan is confirmed, spawn a **Coder subagent** (`define_subagent` with `EnableWriteTools: true` + `invoke_subagent`), passing the approved plan in English along with exact file paths and all rules from Sections 2 and 3.
+  - **Review & Report**: verify the Coder subagent's report and present a concise summary of results to the user in **Russian**.
 
-### Быстрая проверка изменений:
-- **Для Python**: только мгновенная проверка синтаксиса измененного файла через `python3 -m py_compile <path>` (~0.05 сек). Никаких `pytest`.
-- **Для Frontend**: сборка `npm run build` выполняется только при масштабных изменениях фронтенда или по прямому запросу.
+- **Planner Subagent (Read-Only)**:
+  - Invoked by the orchestrator for medium/complex or multi-file tasks.
+  - Read-only access only; strictly forbidden from modifying files or running state-changing commands.
+  - Returns to the orchestrator (in English): solution architecture, exact file paths, relevant symbol names/line ranges, edge cases, and step-by-step implementation instructions.
 
-### Протокол фиксации в Git:
-- Коммиты и пуши выполняются **один раз в конце цикла выполнения задачи**, когда все необходимые файлы изменены и проверены синтаксически:
+- **Coder Subagent (Executor)**:
+  - Invoked **strictly after user confirmation of the plan** (unless plan confirmation was explicitly waived by the user).
+  - *Note*: The prohibition on direct file edits applies **only to the Main Agent (Orchestrator)**. The Coder subagent is authorized and expected to edit files and run permitted checks/commands according to Section 2.
+  - Strictly adheres to the approved plan, the verification/Git/Docker rules in Section 2, and the modular architecture in Section 3.
+  - Returns to the orchestrator (in English): list of modified files, `py_compile` / build verification output, and a brief summary of changes.
+
+## 2. Verification, Git, and Docker Protocol
+All checks and actions must be as fast as possible so they do not block the development flow.
+
+### Prohibition on Automated Test Execution:
+- **STRICTLY FORBIDDEN to run tests automatically (`pytest`, `npm test`, etc.)** — not while writing code, not before committing, and not at the end of a task!
+- Testing is executed separately by the user (in a separate chat or terminal) after several changes.
+- Tests may be run **STRICTLY ONLY upon a direct user command** (when the user explicitly instructs to run tests, e.g., «запусти тесты»).
+
+### Fast Change Verification:
+- **Python**: only an instant syntax check of each modified file via `python3 -m py_compile <path>` (~0.05s). No `pytest`.
+- **Frontend**: `npm run build` is executed only for large-scale frontend changes or upon direct user request.
+
+### Git Commit Protocol:
+- Commits and pushes are performed **once at the end of the task cycle**, once all required files are modified and syntax-checked:
   ```bash
-  git add -A && git commit -m "<описание изменения>" && git push origin main
+  git add -A && git commit -m "<change description>" && git push origin main
   ```
-- **Защита от перезаписи**: если возникли нежелательные изменения от автосохранения IDE пользователя, восстанавливать состояние через `git restore .`.
+- **Overwrite Protection**: if unwanted changes appear from the user's IDE auto-save, restore the state using `git restore .`.
 
-### Быстрое обновление Docker (без долгих пересборок):
-- Исходный код смонтирован в контейнеры через `volumes` (`- ./backend:/app`, `- ./crm_sync:/app`), поэтому код обновляется мгновенно.
-- **Обычные изменения в коде (.py, .ts, .tsx)**:
-  - Достаточно быстрого перезапуска контейнера (занимает ~1 сек):
+### Fast Docker Updates (No Slow Rebuilds):
+- Source code is mounted into containers via `volumes` (`- ./backend:/app`, `- ./crm_sync:/app`), so code changes take effect immediately.
+- **Regular code changes (`.py`, `.ts`, `.tsx`)**:
+  - A fast container restart is sufficient (~1s):
     ```bash
     docker compose restart <service>
     ```
-- **Полная пересборка (`docker compose up -d --build --no-deps <service>`)**:
-  - Выполняется **ТОЛЬКО** если изменились зависимости (`requirements.txt`, `package.json`) или конфигурация `Dockerfile` / `docker-compose.yml`. В остальных случаях долгий `--build` запрещён.
+- **Full rebuild (`docker compose up -d --build --no-deps <service>`)**:
+  - Performed **ONLY** if dependencies (`requirements.txt`, `package.json`) or `Dockerfile` / `docker-compose.yml` configuration changed. Otherwise, slow `--build` is forbidden.
 
-## 3. Модульная архитектура (Зеркало бэкенда)
-- Архитектура фронтенда и бэкенда синхронизирована по изолированным модулям:
-  - **Фронтенд (`frontend/src/modules/`)**:
-    - `analytics/` — единый аналитический комбайн (BI-аналитика, финансы, воронка, время на этапах, кастомные поля, причины отказа, LTV, сделки в зоне риска).
-    - `quality_control/` — контроль качества звонков и речевая аналитика (аудит звонков нейросетью, транскрипции, соблюдение регламентов продаж, спасение сделок).
-    - `03_ai_predictions/` — модуль предиктивной аналитики.
-    - `crm_nodes/` — визуализация и управление узлами CRM (структура воронок, переходы этапов, связи и автоматизации).
-    - `anomaly_deals/` — детекция и аналитика аномальных сделок (зависшие этапы, аномальные чеки, риски срыва).
-    - `ai_chat/` — контекстный ИИ-ассистент по аналитике.
-    - `admin/` — управление аккаунтами AmoCRM и уведомлениями.
-    - `auth/` — авторизация, профиль и сессии.
-    - `shared/` — переиспользуемые компоненты (FilterBar, контекст фильтров, базовый API-клиент).
-  - **Бэкенд (`backend/app/modules/`)**:
-    - `analytics/` — унифицированный роутер аналитики (`router.py`, `bi.py`, `stages.py`, `common.py`).
-    - `quality_control/` — сервис и API речевой аналитики (`router.py`, `service.py`, фоновый воркер обработки очереди звонков, математический скоринг регламентов).
-    - `crm_nodes/` — сервис и API графа узлов CRM и процессов (`router.py`, `service.py`, `schemas.py`).
-    - `anomaly_deals/` — сервис и API выявления аномальных сделок и рисков (`router.py`, `service.py`, `schemas.py`).
-    - `admin/` — API управления аккаунтами.
-    - `ai_chat/` — API чата с LLM по аналитике.
-    - `auth/` — API аутентификации.
-  - **Микросервис синхронизации (`crm_sync/`)**:
-    - Автономный Python-воркер фоновой синхронизации данных из AmoCRM (сделки, события, примечания, звонки).
-    - **Принцип разделения ответственности**: `crm_sync` занимается **только транспортом данных** из AmoCRM в БД (валидация звонков, сохранение метаданных в статусе `pending` или `skipped`). Любая тяжёлая бизнес-логика, скачивание аудиозаписей, транскрипция и вызовы нейросетей (LLM) выполняются **исключительно внутри бэкенда**.
-- Любые доработки или новые сервисы добавляются изолированно в свои папки, не затрагивая код других сервисов.
-- Запрещено раздувать страницы в монолиты (выносить вкладки, фильтры и графики в отдельные компоненты по 100–300 строк).
+## 3. Modular Architecture (Backend Mirror)
+- Frontend and backend architectures are synchronized around isolated modules:
+  - **Frontend (`frontend/src/modules/`)**:
+    - `analytics/` — unified analytics suite (BI analytics, finance, funnel, stage duration, custom fields, loss reasons, LTV, at-risk deals).
+    - `quality_control/` — call quality control and speech analytics (AI call auditing, transcriptions, sales script compliance, deal rescue).
+    - `03_ai_predictions/` — predictive analytics module.
+    - `crm_nodes/` — CRM node visualization and management (funnel structure, stage transitions, links, and automations).
+    - `anomaly_deals/` — anomalous deal detection and analytics (stalled stages, anomalous amounts, drop-off risks).
+    - `ai_chat/` — contextual AI analytics assistant.
+    - `admin/` — AmoCRM account and notification management.
+    - `auth/` — authentication, profile, and sessions.
+    - `shared/` — reusable components (`FilterBar`, filter context, base API client).
+  - **Backend (`backend/app/modules/`)**:
+    - `analytics/` — unified analytics router (`router.py`, `bi.py`, `stages.py`, `common.py`).
+    - `quality_control/` — speech analytics service and API (`router.py`, `service.py`, background call queue worker, mathematical script scoring).
+    - `crm_nodes/` — CRM nodes and process graph service and API (`router.py`, `service.py`, `schemas.py`).
+    - `anomaly_deals/` — anomalous deals and risk detection service and API (`router.py`, `service.py`, `schemas.py`).
+    - `admin/` — account management API.
+    - `ai_chat/` — LLM analytics chat API.
+    - `auth/` — authentication API.
+  - **Sync Microservice (`crm_sync/`)**:
+    - Autonomous Python worker for background data synchronization from AmoCRM (deals, events, notes, calls).
+    - **Separation of Concerns**: `crm_sync` handles **only data transport** from AmoCRM to the DB (call validation, saving metadata with `pending` or `skipped` status). All heavy business logic, audio downloading, transcription, and LLM calls run **exclusively inside `backend`**.
+- Any enhancements or new services must be added in isolation within their own folders without affecting code in other services.
+- Do not bloat pages into monoliths (extract tabs, filters, and charts into separate ~100–300 line components).

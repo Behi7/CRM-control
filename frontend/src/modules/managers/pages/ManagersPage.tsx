@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { useParams } from 'react-router-dom';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Users,
@@ -31,9 +31,32 @@ export default function ManagersPage() {
     ? parseInt(params.accountId, 10)
     : effectiveAccountId || storedAccountId;
 
+  const [searchParams, setSearchParams] = useSearchParams();
   const [searchText, setSearchText] = useState('');
-  const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
   const [exportIds, setExportIds] = useState<number[] | null>(null);
+
+  const rawManagerId = searchParams.get('managerId');
+  const selectedManagerId = useMemo(() => {
+    if (rawManagerId === null || rawManagerId.trim() === '') return null;
+    const parsed = Number(rawManagerId);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }, [rawManagerId]);
+
+  const handleSelectManager = useCallback(
+    (managerId: number | null, options?: { replace?: boolean }) => {
+      const next = new URLSearchParams(searchParams);
+      if (managerId !== null) {
+        next.set('managerId', String(managerId));
+      } else {
+        next.delete('managerId');
+        next.delete('tab');
+      }
+      setSearchParams(next, { replace: options?.replace ?? false });
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const prevAccountRef = useRef<number>(accountId);
 
   const overviewQuery = useQuery({
     queryKey: [
@@ -79,6 +102,45 @@ export default function ManagersPage() {
         : null,
     [allManagers, selectedManagerId]
   );
+
+  useEffect(() => {
+    if (prevAccountRef.current !== accountId) {
+      prevAccountRef.current = accountId;
+      if (searchParams.has('managerId') || searchParams.has('tab')) {
+        const next = new URLSearchParams(searchParams);
+        next.delete('managerId');
+        next.delete('tab');
+        setSearchParams(next, { replace: true });
+      }
+      return;
+    }
+
+    const hasMalformedManagerId = rawManagerId !== null && selectedManagerId === null;
+    const hasMissingManager =
+      selectedManagerId !== null &&
+      !overviewQuery.isLoading &&
+      overviewQuery.isSuccess &&
+      overviewQuery.data?.accountId === accountId &&
+      !allManagers.some((m) => m.managerId === selectedManagerId);
+    const hasOrphanedTab = rawManagerId === null && searchParams.has('tab');
+
+    if (hasMalformedManagerId || hasMissingManager || hasOrphanedTab) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('managerId');
+      next.delete('tab');
+      setSearchParams(next, { replace: true });
+    }
+  }, [
+    accountId,
+    allManagers,
+    overviewQuery.data?.accountId,
+    overviewQuery.isLoading,
+    overviewQuery.isSuccess,
+    rawManagerId,
+    searchParams,
+    selectedManagerId,
+    setSearchParams,
+  ]);
 
   const periodLabel =
     applied.dateFrom || applied.dateTo
@@ -132,8 +194,8 @@ export default function ManagersPage() {
           managers={allManagers}
           qcAvailable={!!data?.qcAvailable}
           anomalyAvailable={!!data?.anomalyAvailable}
-          onBack={() => setSelectedManagerId(null)}
-          onSelectManager={setSelectedManagerId}
+          onBack={() => handleSelectManager(null)}
+          onSelectManager={(id) => handleSelectManager(id)}
           onExport={() => setExportIds([selectedManager.managerId])}
         />
       ) : (
@@ -228,7 +290,7 @@ export default function ManagersPage() {
               managers={filteredManagers}
               qcAvailable={!!data?.qcAvailable}
               anomalyAvailable={!!data?.anomalyAvailable}
-              onSelectManager={setSelectedManagerId}
+              onSelectManager={(id) => handleSelectManager(id)}
               onExportManager={(id) => setExportIds([id])}
             />
           </div>
@@ -236,7 +298,7 @@ export default function ManagersPage() {
           {/* Spacious Team Charts */}
           <ManagersTeamCharts
             managers={filteredManagers}
-            onSelectManager={setSelectedManagerId}
+            onSelectManager={(id) => handleSelectManager(id)}
           />
         </>
       )}

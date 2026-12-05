@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
   ListChecks,
@@ -24,6 +25,8 @@ import {
 } from './ManagerRiskAndCallLists';
 
 type TabId = 'attention' | 'tasks' | 'closed' | 'calls' | 'anomalies';
+
+const VALID_TABS: readonly TabId[] = ['attention', 'tasks', 'closed', 'calls', 'anomalies'];
 
 interface ManagerProfileListsProps {
   detail: ManagerDetailResponse;
@@ -60,7 +63,17 @@ export default function ManagerProfileLists({
   topMistakes,
 }: ManagerProfileListsProps) {
   const { lang } = useLanguage();
-  const [activeTab, setActiveTab] = useState<TabId>('attention');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const rawTab = searchParams.get('tab');
+  const activeTab: TabId = VALID_TABS.includes(rawTab as TabId)
+    ? (rawTab as TabId)
+    : 'attention';
+
+  const handleTabChange = (tabId: TabId) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', tabId);
+    setSearchParams(next, { replace: true });
+  };
 
   const tabs: Array<{ id: TabId; label: string; count: number; icon: React.ReactNode }> = [
     {
@@ -107,7 +120,7 @@ export default function ManagerProfileLists({
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleTabChange(tab.id)}
               className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs sm:text-sm font-semibold rounded-t-xl border-b-2 transition-all whitespace-nowrap cursor-pointer ${
                 active
                   ? 'border-blue-600 text-blue-600 dark:text-blue-400 bg-white dark:bg-slate-900'
