@@ -9,22 +9,24 @@
 ### Role Separation:
 - **Main Agent (Orchestrator in Chat)**:
   - **DO NOT edit, create, or delete project files directly**, and do not perform code implementation tasks yourself (exception: only if the user explicitly instructs to do it without subagents).
-  - **Keep the main context clean**: do not flood the orchestrator context with bulk file reading. For non-trivial or multi-file tasks, delegate codebase exploration and technical planning to a **read-only Planner subagent** (`research` or a custom subagent defined via `define_subagent` with `EnableWriteTools: false`).
+  - **Keep the main context clean**: do not flood the orchestrator context with bulk file reading. For medium/complex, multi-file tasks, or unfamiliar areas, delegate codebase exploration and technical planning to a **read-only Planner subagent** (`research` or a custom subagent defined via `define_subagent` with `EnableWriteTools: false`). For simple 1-file tweaks or single-file questions, do **NOT** launch a new Planner from scratch — instead, reuse an existing subagent via `send_message` or perform a minimal targeted block read if only a few lines are needed to draft the plan.
   - **Plan First**: before any code or file changes, present a clear, concise step-by-step plan to the user in **Russian**:
     1. Summary of planned changes and solution logic.
     2. List of affected files (backend, frontend, configs, etc.).
     3. Concrete implementation steps for the Coder subagent.
   - **Wait for Confirmation**: do **NOT** launch the Coder subagent or trigger file modifications until the user explicitly confirms the plan (unless the user explicitly stated in their request to proceed immediately without plan approval).
-  - **Delegate Implementation**: once the plan is confirmed, spawn a **Coder subagent** (`define_subagent` with `EnableWriteTools: true` + `invoke_subagent`), passing the approved plan in English along with exact file paths and all rules from Sections 2 and 3.
+  - **Delegate Implementation & Reuse Subagents**: once the plan is confirmed, delegate to a **Coder subagent** (`EnableWriteTools: true`).
+    - **Reuse Existing Subagents (`send_message`)**: if a Planner or Coder subagent in the current session already holds context for the relevant module/files, continue work by messaging it via `send_message` instead of launching a new `invoke_subagent` with empty context. Do **NOT** call `define_subagent` repeatedly if the `coder` type is already defined, and do **NOT** spawn a new `coder` if an existing one in the session already has the relevant context.
+    - **Targeted Prompts**: always pass the approved plan in English along with exact file paths, symbol names, line ranges, and all relevant rules from Sections 2 and 3 so subagents do not re-scan the repository.
   - **Review & Report**: verify the Coder subagent's report and present a concise summary of results to the user in **Russian**.
 
 - **Planner Subagent (Read-Only)**:
-  - Invoked by the orchestrator for medium/complex or multi-file tasks.
+  - Invoked by the orchestrator **only** for medium/complex, multi-file tasks, or unfamiliar codebase areas (not for simple 1-file tweaks or single-file questions; prefer reusing an existing subagent via `send_message` when context already exists).
   - Read-only access only; strictly forbidden from modifying files or running state-changing commands.
   - Returns to the orchestrator (in English): solution architecture, exact file paths, relevant symbol names/line ranges, edge cases, and step-by-step implementation instructions.
 
 - **Coder Subagent (Executor)**:
-  - Invoked **strictly after user confirmation of the plan** (unless plan confirmation was explicitly waived by the user).
+  - Invoked **strictly after user confirmation of the plan** (unless plan confirmation was explicitly waived by the user). Reused via `send_message` for follow-up tasks in the same session/module instead of spawning a new instance from scratch.
   - *Note*: The prohibition on direct file edits applies **only to the Main Agent (Orchestrator)**. The Coder subagent is authorized and expected to edit files and run permitted checks/commands according to Section 2.
   - Strictly adheres to the approved plan, the verification/Git/Docker rules in Section 2, and the modular architecture in Section 3.
   - Returns to the orchestrator (in English): list of modified files, `py_compile` / build verification output, and a brief summary of changes.
