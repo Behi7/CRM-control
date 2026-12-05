@@ -6,6 +6,8 @@ import {
 import {
   ManagerCallItem,
   ManagerAnomalyItem,
+  ManagerRuleCompliance,
+  ManagerMistakeCount,
   fmtMoney,
 } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
@@ -61,11 +63,15 @@ export function CallsTabList({
   managerId,
   calls,
   qcAvailable,
+  rulesCompliance,
+  topMistakes,
 }: {
   accountId: number;
   managerId: number;
   calls: ManagerCallItem[];
   qcAvailable: boolean;
+  rulesCompliance?: ManagerRuleCompliance[];
+  topMistakes?: ManagerMistakeCount[];
 }) {
   const { lang } = useLanguage();
   const [scoreFilter, setScoreFilter] = useState<ScoreFilter>('all');
@@ -89,6 +95,15 @@ export function CallsTabList({
     }
     return { all: calls.length, low, medium, high };
   }, [calls]);
+
+  const sortedRules = useMemo(
+    () =>
+      [...(rulesCompliance || [])].sort(
+        (a, b) => a.compliancePercent - b.compliancePercent
+      ),
+    [rulesCompliance]
+  );
+  const mistakesList = topMistakes || [];
 
   const filteredCalls = useMemo(() => {
     if (!qcAvailable || scoreFilter === 'all') return calls;
@@ -133,6 +148,76 @@ export function CallsTabList({
               ? 'Qo‘ng‘iroqlarni SI bilan tahlil qilish, ball (0–100) va chek-list «Sifat nazorati» modulida ochiladi'
               : 'ИИ-оценка звонков (0–100) и чек-лист по скриптам доступны при подключении модуля «Контроль качества»'}
           </span>
+        </div>
+      )}
+
+      {qcAvailable && (sortedRules.length > 0 || mistakesList.length > 0) && (
+        <div className="rounded-xl p-4 bg-slate-50/70 dark:bg-slate-800/40 space-y-3.5">
+          {sortedRules.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {lang === 'uz' ? 'Qoidalar bajarilishi' : 'Выполнение правил'}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-2.5">
+                {sortedRules.map((rule, idx) => {
+                  const pct = rule.compliancePercent;
+                  const barCls =
+                    pct >= 75
+                      ? 'bg-emerald-500'
+                      : pct >= 50
+                      ? 'bg-amber-500'
+                      : 'bg-rose-500';
+                  const txtCls =
+                    pct >= 75
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : pct >= 50
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-rose-500 dark:text-rose-400';
+
+                  return (
+                    <div
+                      key={`${rule.ruleId ?? idx}-${rule.ruleTitle}`}
+                      title={`${rule.ruleTitle}: ${rule.passedCount} / ${rule.totalCount}`}
+                      className="space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="truncate text-slate-700 dark:text-slate-200">
+                          {rule.ruleTitle}
+                        </span>
+                        <span className={`font-bold shrink-0 ${txtCls}`}>{pct}%</span>
+                      </div>
+                      <div className="h-1.5 w-full bg-slate-200/70 dark:bg-slate-700/70 rounded-full overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${barCls}`}
+                          style={{ width: `${Math.max(3, Math.min(100, pct))}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {mistakesList.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                {lang === 'uz' ? 'Ko‘p uchraydigan xatolar' : 'Частые ошибки'}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {mistakesList.map((item, idx) => (
+                  <span
+                    key={idx}
+                    title={item.mistake}
+                    className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
+                  >
+                    <span className="truncate">{item.mistake}</span>
+                    <span className="font-bold shrink-0">×{item.count}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

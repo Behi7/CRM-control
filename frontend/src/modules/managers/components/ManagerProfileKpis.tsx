@@ -1,18 +1,27 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
   TrendingUp,
   XCircle,
+  Receipt,
   Clock,
   ListChecks,
   AlertTriangle,
   AlertOctagon,
+  CheckSquare,
   FileCheck2,
-  GitCommitHorizontal,
+  Hourglass,
   Headphones,
   Hexagon,
+  PhoneIncoming,
+  PhoneOutgoing,
+  PhoneCall,
+  PhoneMissed,
+  Timer,
   ShieldAlert,
+  DollarSign,
+  GitCommitHorizontal,
   Lock,
 } from 'lucide-react';
 import {
@@ -29,6 +38,36 @@ interface ManagerProfileKpisProps {
   allManagers?: ManagerOverviewItem[];
   qcAvailable: boolean;
   anomalyAvailable: boolean;
+}
+
+interface KpiCellProps {
+  icon: React.ReactNode;
+  label: string;
+  value: React.ReactNode;
+  tooltip: string;
+  valueClassName?: string;
+  bgClassName?: string;
+}
+
+function KpiCell({
+  icon,
+  label,
+  value,
+  tooltip,
+  valueClassName = 'text-slate-800 dark:text-slate-100',
+  bgClassName = 'bg-slate-50/60 dark:bg-slate-800/30',
+}: KpiCellProps) {
+  return (
+    <div title={tooltip} className={`rounded-xl px-3 py-2.5 ${bgClassName}`}>
+      <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+        <span className="shrink-0">{icon}</span>
+        <span className="truncate">{label}</span>
+      </div>
+      <div className={`font-extrabold text-sm sm:text-base mt-1 truncate ${valueClassName}`}>
+        {value}
+      </div>
+    </div>
+  );
 }
 
 export default function ManagerProfileKpis({
@@ -77,498 +116,624 @@ export default function ManagerProfileKpis({
   const mediumShare = m.calls.analyzedCalls > 0 ? Math.round((mediumScoreCalls / analyzedTot) * 100) : 0;
   const lowShare = m.calls.analyzedCalls > 0 ? Math.max(0, 100 - highShare - mediumShare) : 0;
 
-  const sortedRules = useMemo(
-    () =>
-      [...(m.calls.rulesCompliance || [])].sort(
-        (a, b) => a.compliancePercent - b.compliancePercent
-      ),
-    [m.calls.rulesCompliance]
-  );
-  const previewRules = sortedRules.slice(0, 4);
-  const topMistakes = m.calls.topMistakes || [];
+  const hasRules = (m.calls.rulesCompliance?.length ?? 0) > 0;
 
   return (
     <>
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      {/* 1. Продажи и воронка */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-            <Briefcase size={16} className="text-blue-600 dark:text-blue-400" />
-            {lang === 'uz' ? 'Sotuvlar va voronka' : 'Продажи и воронка'}
-          </span>
-          <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/60">
-            {lang === 'uz' ? 'Konversiya' : 'Конверсия'} {m.winRate}%
-          </span>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>
-              {lang === 'uz' ? 'Jami:' : 'Всего:'} <strong className="text-slate-800 dark:text-slate-200">{m.totalLeads}</strong>
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {/* 1. Продажи и воронка */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+              <Briefcase size={16} className="text-blue-600 dark:text-blue-400" />
+              {lang === 'uz' ? 'Sotuvlar va voronka' : 'Продажи и воронка'}
             </span>
-            <span>
-              {lang === 'uz' ? 'Yopilgan:' : 'Закрыто:'} <strong className="text-slate-800 dark:text-slate-200">{m.closedLeads}</strong>
+            <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/70 dark:border-blue-800/60">
+              {lang === 'uz' ? 'Konversiya' : 'Конверсия'} {m.winRate}%
             </span>
           </div>
-          <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-            {m.totalLeads > 0 && (
-              <>
-                <div style={{ width: `${wonShare}%` }} className="bg-emerald-500 h-full" />
-                <div style={{ width: `${openShare}%` }} className="bg-blue-500 h-full" />
-                <div style={{ width: `${lostShare}%` }} className="bg-rose-400 h-full" />
-              </>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+              <span>
+                {lang === 'uz' ? 'Jami:' : 'Всего:'}{' '}
+                <strong className="text-slate-800 dark:text-slate-200">{m.totalLeads}</strong>
+              </span>
+              <span>
+                {lang === 'uz' ? 'Yopilgan:' : 'Закрыто:'}{' '}
+                <strong className="text-slate-800 dark:text-slate-200">{m.closedLeads}</strong>
+              </span>
+            </div>
+            <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+              {m.totalLeads > 0 && (
+                <>
+                  <div
+                    style={{ width: `${wonShare}%` }}
+                    title={`${lang === 'uz' ? 'Yutilgan' : 'Успешные'}: ${m.wonLeads} (${wonShare}%)`}
+                    className="bg-emerald-500 h-full"
+                  />
+                  <div
+                    style={{ width: `${openShare}%` }}
+                    title={`${lang === 'uz' ? 'Faol' : 'Активные'}: ${m.openLeads} (${openShare}%)`}
+                    className="bg-blue-500 h-full"
+                  />
+                  <div
+                    style={{ width: `${lostShare}%` }}
+                    title={`${lang === 'uz' ? 'Radlar' : 'Отказы'}: ${m.lostLeads} (${lostShare}%)`}
+                    className="bg-rose-400 h-full"
+                  />
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <KpiCell
+              icon={<TrendingUp size={13} className="text-emerald-500" />}
+              label={lang === 'uz' ? 'Tushum' : 'Выручка'}
+              value={fmtMoney(m.revenue)}
+              valueClassName="text-emerald-600 dark:text-emerald-400"
+              tooltip={
+                lang === 'uz'
+                  ? 'Tanlangan davrdagi muvaffaqiyatli yopilgan bitimlar summasi'
+                  : 'Сумма успешно закрытых сделок за выбранный период'
+              }
+            />
+            <KpiCell
+              icon={<CheckCircle2 size={13} className="text-emerald-500" />}
+              label={lang === 'uz' ? 'Yutilgan' : 'Успешные'}
+              value={m.wonLeads}
+              valueClassName="text-emerald-600 dark:text-emerald-400"
+              tooltip={
+                lang === 'uz'
+                  ? 'Muvaffaqiyatli yopilgan bitimlar soni'
+                  : 'Количество успешно реализованных сделок'
+              }
+            />
+            <KpiCell
+              icon={<Briefcase size={13} className="text-blue-500" />}
+              label={lang === 'uz' ? 'Faol' : 'Активные'}
+              value={m.openLeads}
+              valueClassName="text-blue-600 dark:text-blue-400"
+              tooltip={
+                lang === 'uz'
+                  ? `Jarayondagi ochiq bitimlar (summa: ${fmtMoney(m.openValue)})`
+                  : `Открытые сделки в работе (на сумму ${fmtMoney(m.openValue)})`
+              }
+            />
+            <KpiCell
+              icon={<XCircle size={13} className="text-rose-500" />}
+              label={lang === 'uz' ? 'Radlar' : 'Отказы'}
+              value={m.lostLeads}
+              valueClassName="text-rose-600 dark:text-rose-400"
+              tooltip={
+                lang === 'uz'
+                  ? 'Rad etilgan (yopilmagan) bitimlar soni'
+                  : 'Количество сделок, закрытых в отказ'
+              }
+            />
+            <KpiCell
+              icon={<Receipt size={13} className="text-indigo-500" />}
+              label={lang === 'uz' ? 'O‘rt. chek' : 'Ср. чек'}
+              value={fmtMoney(m.avgCheck)}
+              tooltip={
+                lang === 'uz'
+                  ? 'Yutilgan bitimning o‘rtacha summasi'
+                  : 'Средний бюджет успешно закрытой сделки'
+              }
+            />
+            <KpiCell
+              icon={<Clock size={13} className="text-slate-500" />}
+              label={lang === 'uz' ? 'Sikl' : 'Цикл'}
+              value={`${m.avgCycleDays} ${lang === 'uz' ? 'kun' : 'дн.'}`}
+              tooltip={
+                lang === 'uz'
+                  ? 'Bitim yaratilganidan yopilgunigacha o‘rtacha muddat'
+                  : 'Среднее время от создания до закрытия сделки'
+              }
+            />
+          </div>
+        </div>
+
+        {/* 2. Задачи и дисциплина */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+              <ListChecks size={16} className="text-amber-600 dark:text-amber-400" />
+              {lang === 'uz' ? 'Vazifalar va intizom' : 'Задачи и дисциплина'}
+            </span>
+            <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60">
+              {lang === 'uz' ? 'Me’yor' : 'Норма'} {healthyPct}%
+            </span>
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+              <span>{lang === 'uz' ? 'Faol bitimlar holati' : 'Здоровье открытых сделок'}</span>
+              <span>
+                {m.openLeads} {lang === 'uz' ? 'ta' : 'шт.'}
+              </span>
+            </div>
+            <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+              <div
+                style={{ width: `${healthyPct}%` }}
+                title={`${lang === 'uz' ? 'Me’yor' : 'Норма'}: ${m.healthyLeads} (${healthyPct}%)`}
+                className="bg-emerald-500 h-full"
+              />
+              <div
+                style={{ width: `${noTaskPct}%` }}
+                title={`${lang === 'uz' ? 'Vazifasiz' : 'Без задач'}: ${m.noTaskLeads} (${noTaskPct}%)`}
+                className="bg-orange-500 h-full"
+              />
+              <div
+                style={{ width: `${overduePct}%` }}
+                title={`${lang === 'uz' ? 'Muddati o‘tgan' : 'Просрочено'}: ${m.overdueTasksLeads} (${overduePct}%)`}
+                className="bg-rose-500 h-full"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2.5">
+            <KpiCell
+              icon={<AlertTriangle size={13} className="text-orange-500" />}
+              label={lang === 'uz' ? 'Vazifasiz' : 'Без задач'}
+              value={m.noTaskLeads}
+              valueClassName={
+                m.noTaskLeads > 0
+                  ? 'text-orange-600 dark:text-orange-400'
+                  : 'text-slate-800 dark:text-slate-100'
+              }
+              bgClassName={
+                m.noTaskLeads > 0
+                  ? 'bg-orange-50/70 dark:bg-orange-950/25'
+                  : 'bg-slate-50/60 dark:bg-slate-800/30'
+              }
+              tooltip={
+                lang === 'uz'
+                  ? 'Faol vazifasi belgilanmagan ochiq bitimlar'
+                  : 'Открытые сделки без назначенной активной задачи'
+              }
+            />
+            <KpiCell
+              icon={<AlertOctagon size={13} className="text-rose-500" />}
+              label={lang === 'uz' ? 'Muddati o‘tgan' : 'Просрочено'}
+              value={m.overdueTasksLeads}
+              valueClassName={
+                m.overdueTasksLeads > 0
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-slate-800 dark:text-slate-100'
+              }
+              bgClassName={
+                m.overdueTasksLeads > 0
+                  ? 'bg-rose-50/70 dark:bg-rose-950/25'
+                  : 'bg-slate-50/60 dark:bg-slate-800/30'
+              }
+              tooltip={
+                lang === 'uz'
+                  ? 'Muddati o‘tgan vazifali ochiq bitimlar'
+                  : 'Открытые сделки с просроченными задачами'
+              }
+            />
+            <KpiCell
+              icon={<CheckSquare size={13} className="text-emerald-500" />}
+              label={lang === 'uz' ? 'Bajarilgan' : 'Выполнено'}
+              value={m.tasksCompleted}
+              valueClassName="text-emerald-600 dark:text-emerald-400"
+              tooltip={
+                lang === 'uz'
+                  ? 'Tanlangan davrda bajarilgan vazifalar soni'
+                  : 'Количество выполненных задач за период'
+              }
+            />
+            <KpiCell
+              icon={<ListChecks size={13} className="text-blue-500" />}
+              label={lang === 'uz' ? 'Jami vazifa' : 'Всего задач'}
+              value={m.tasksTotal}
+              tooltip={
+                lang === 'uz'
+                  ? 'Tanlangan davrdagi jami vazifalar soni'
+                  : 'Общее количество задач менеджера за период'
+              }
+            />
+            <KpiCell
+              icon={<FileCheck2 size={13} className="text-indigo-500" />}
+              label={lang === 'uz' ? 'Maydonlar' : 'Поля'}
+              value={`${m.fieldsFillPercent}%`}
+              valueClassName="text-indigo-600 dark:text-indigo-400"
+              tooltip={
+                lang === 'uz'
+                  ? 'Bitim kartochkasidagi maydonlarning o‘rtacha to‘ldirilish foizi'
+                  : 'Средняя заполненность полей в карточках сделок'
+              }
+            />
+            <KpiCell
+              icon={<Hourglass size={13} className="text-amber-500" />}
+              label={lang === 'uz' ? 'Harakatsiz' : 'Зависшие'}
+              value={m.staleLeads}
+              valueClassName={
+                m.staleLeads > 0
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-slate-800 dark:text-slate-100'
+              }
+              tooltip={
+                lang === 'uz'
+                  ? '14 kundan ortiq harakatsiz turgan ochiq bitimlar'
+                  : 'Открытые сделки без движения более 14 дней'
+              }
+            />
+          </div>
+        </div>
+
+        {/* 3. Звонки */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+              <Headphones size={16} className="text-indigo-600 dark:text-indigo-400" />
+              {lang === 'uz' ? 'Qo‘ng‘iroqlar' : 'Звонки'}
+            </span>
+            {qcAvailable ? (
+              <div className="flex items-center gap-1.5">
+                <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${qcBadgeClass}`}>
+                  {qcScore > 0 ? `${qcScore} / 100` : '—'}
+                </span>
+                {hasRules && (
+                  <button
+                    type="button"
+                    onClick={() => setRadarOpen(true)}
+                    title={lang === 'uz' ? 'Qoidalar radari' : 'Радар правил'}
+                    aria-label={lang === 'uz' ? 'Qoidalar radari' : 'Радар правил'}
+                    className="p-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-400 transition-colors cursor-pointer"
+                  >
+                    <Hexagon size={14} />
+                  </button>
+                )}
+              </div>
+            ) : (
+              <span className="text-[11px] text-slate-400 font-semibold">
+                {lang === 'uz' ? 'Telefoniya' : 'Телефония'}
+              </span>
             )}
           </div>
-        </div>
 
-        <div className="grid grid-cols-2 gap-2.5 text-xs">
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 flex items-center gap-1 text-[11px]">
-              <CheckCircle2 size={12} className="text-emerald-500" />
-              {lang === 'uz' ? 'Yutilgan' : 'Успешные'}
-            </span>
-            <div className="font-extrabold text-emerald-600 dark:text-emerald-400 text-base mt-0.5">{m.wonLeads}</div>
-            <span className="text-[11px] text-slate-500 block truncate">{fmtMoney(m.revenue)}</span>
-          </div>
-
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 flex items-center gap-1 text-[11px]">
-              <TrendingUp size={12} className="text-blue-500" />
-              {lang === 'uz' ? 'Faol' : 'Активные'}
-            </span>
-            <div className="font-extrabold text-blue-600 dark:text-blue-400 text-base mt-0.5">{m.openLeads}</div>
-            <span className="text-[11px] text-slate-500 block truncate">{fmtMoney(m.openValue)}</span>
-          </div>
-
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 flex items-center gap-1 text-[11px]">
-              <XCircle size={12} className="text-rose-500" />
-              {lang === 'uz' ? 'Rad etilgan' : 'Отказы'}
-            </span>
-            <div className="font-extrabold text-rose-600 dark:text-rose-400 text-base mt-0.5">{m.lostLeads}</div>
-            <span className="text-[11px] text-slate-500 block truncate">{fmtMoney(m.lostValue)}</span>
-          </div>
-
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 flex items-center gap-1 text-[11px]">
-              <Clock size={12} className="text-indigo-500" />
-              {lang === 'uz' ? 'O‘rt. chek / Sikl' : 'Ср. чек / Цикл'}
-            </span>
-            <div className="font-extrabold text-slate-800 dark:text-slate-200 text-sm mt-0.5 truncate">{fmtMoney(m.avgCheck)}</div>
-            <span className="text-[11px] text-slate-500 block">{m.avgCycleDays} {lang === 'uz' ? 'kun' : 'дн.'}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 2. Задачи и дисциплина */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-            <ListChecks size={16} className="text-amber-600 dark:text-amber-400" />
-            {lang === 'uz' ? 'Vazifalar va intizom' : 'Задачи и дисциплина'}
-          </span>
-          <span className="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60">
-            {lang === 'uz' ? 'Me’yor' : 'Норма'} {healthyPct}%
-          </span>
-        </div>
-
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>{lang === 'uz' ? 'Faol bitimlar holati' : 'Здоровье открытых сделок'}</span>
-            <span>{m.openLeads} {lang === 'uz' ? 'ta' : 'шт.'}</span>
-          </div>
-          <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-            <div style={{ width: `${healthyPct}%` }} className="bg-emerald-500 h-full" />
-            <div style={{ width: `${noTaskPct}%` }} className="bg-orange-500 h-full" />
-            <div style={{ width: `${overduePct}%` }} className="bg-rose-500 h-full" />
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2.5 text-xs">
-          <div className={`rounded-xl p-3 border ${m.noTaskLeads > 0 ? 'bg-orange-50/90 dark:bg-orange-950/30 border-orange-200 dark:border-orange-800/60' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200/60 dark:border-slate-700/50'}`}>
-            <span className="text-slate-500 flex items-center gap-1 text-[11px]">
-              <AlertTriangle size={12} className="text-orange-500" />
-              {lang === 'uz' ? 'Vazifasiz' : 'Без задачи'}
-            </span>
-            <div className={`font-extrabold text-base mt-0.5 ${m.noTaskLeads > 0 ? 'text-orange-600 dark:text-orange-400' : 'text-slate-700 dark:text-slate-200'}`}>
-              {m.noTaskLeads}
-            </div>
-          </div>
-
-          <div className={`rounded-xl p-3 border ${m.overdueTasksLeads > 0 ? 'bg-rose-50/90 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/60' : 'bg-slate-50 dark:bg-slate-800/50 border-slate-200/60 dark:border-slate-700/50'}`}>
-            <span className="text-slate-500 flex items-center gap-1 text-[11px]">
-              <AlertOctagon size={12} className="text-rose-500" />
-              {lang === 'uz' ? 'Muddati o‘tgan' : 'Просрочено'}
-            </span>
-            <div className={`font-extrabold text-base mt-0.5 ${m.overdueTasksLeads > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-700 dark:text-slate-200'}`}>
-              {m.overdueTasksLeads}
-            </div>
-          </div>
-
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 flex items-center gap-1 text-[11px]">
-              <FileCheck2 size={12} className="text-indigo-500" />
-              {lang === 'uz' ? 'Maydonlar' : 'Заполнено полей'}
-            </span>
-            <div className="font-extrabold text-indigo-600 dark:text-indigo-400 text-base mt-0.5">
-              {m.fieldsFillPercent}%
-            </div>
-          </div>
-
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 flex items-center gap-1 text-[11px]">
-              <GitCommitHorizontal size={12} className="text-amber-500" />
-              {lang === 'uz' ? 'Sakrashlar' : 'Пропуски этапов'}
-            </span>
-            <div className={`font-extrabold text-base mt-0.5 ${m.stageSkipsCount > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-700 dark:text-slate-200'}`}>
-              {m.stageSkipsCount}
-            </div>
-          </div>
-
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5 border border-slate-200/60 dark:border-slate-700/50 col-span-2 flex items-center justify-between">
-            <span className="text-slate-500 text-[11px]">
-              {lang === 'uz' ? 'Vazifalar (bajarilgan / jami)' : 'Задачи (выполнено / всего)'}
-            </span>
-            <span className="font-bold text-slate-800 dark:text-slate-200">
-              {m.tasksCompleted} / {m.tasksTotal}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Звонки */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-3.5">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-            <Headphones size={16} className="text-indigo-600 dark:text-indigo-400" />
-            {lang === 'uz' ? 'Qo‘ng‘iroqlar' : 'Звонки'}
-          </span>
-          {qcAvailable ? (
-            <div className="flex items-center gap-1.5">
-              <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${qcBadgeClass}`}>
-                {qcScore > 0 ? `${qcScore} / 100` : '—'}
-              </span>
-              {sortedRules.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setRadarOpen(true)}
-                  title={lang === 'uz' ? 'Qoidalar radari' : 'Радар правил'}
-                  aria-label={lang === 'uz' ? 'Qoidalar radari' : 'Радар правил'}
-                  className="p-1.5 rounded-lg border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-600 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-400 transition-colors cursor-pointer"
-                >
-                  <Hexagon size={14} />
-                </button>
-              )}
-            </div>
-          ) : (
-            <span className="text-[11px] text-slate-400 font-semibold">
-              {lang === 'uz' ? 'Fakt' : 'Факт'}
-            </span>
-          )}
-        </div>
-
-        {/* Base Telephony Bars (always shown) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {/* Inbound vs Outbound bar */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-              <span>
-                {lang === 'uz' ? 'Kiruvchi:' : 'Входящие:'}{' '}
-                <strong className="text-blue-600 dark:text-blue-400">{m.calls.inboundCalls}</strong> ({inShare}%)
-              </span>
-              <span>
-                {lang === 'uz' ? 'Chiquvchi:' : 'Исходящие:'}{' '}
-                <strong className="text-indigo-600 dark:text-indigo-400">{m.calls.outboundCalls}</strong> ({outShare}%)
-              </span>
-            </div>
-            <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-              {dirTotal > 0 && (
-                <>
-                  <div style={{ width: `${inShare}%` }} className="bg-blue-500 h-full" />
-                  <div style={{ width: `${outShare}%` }} className="bg-indigo-500 h-full" />
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Answered vs Missed bar */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-              <span>
-                {lang === 'uz' ? 'Bo‘lib o‘tgan:' : 'Состоялось:'}{' '}
-                <strong className="text-emerald-600 dark:text-emerald-400">{answeredCalls}</strong> ({answerRate}%)
-              </span>
-              <span>
-                {lang === 'uz' ? 'Javobsiz:' : 'Недозвоны:'}{' '}
-                <strong className="text-rose-500 dark:text-rose-400">{m.calls.missedCalls}</strong>
-              </span>
-            </div>
-            <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-              {m.calls.totalCalls > 0 && (
-                <>
-                  <div style={{ width: `${answerRate}%` }} className="bg-emerald-500 h-full" />
-                  <div style={{ width: `${missedShare}%` }} className="bg-rose-400 dark:bg-rose-500/80 h-full" />
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* 4 Base Telephony Tiles (always shown regardless of QC) */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Jami / Bo‘lib o‘t.' : 'Всего / Сост.'}</span>
-            <div className="font-extrabold text-slate-800 dark:text-slate-200 text-base mt-0.5">
-              {m.calls.totalCalls}
-            </div>
-            <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-semibold">
-              {answeredCalls} {lang === 'uz' ? 'ta suhbat' : 'сост.'}
-            </span>
-          </div>
-
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Kir. / Chiq.' : 'Вх. / Исх.'}</span>
-            <div className="font-extrabold text-slate-800 dark:text-slate-200 text-sm mt-0.5">
-              <span className="text-blue-600 dark:text-blue-400">{m.calls.inboundCalls}</span>
-              <span className="text-slate-400 mx-1">/</span>
-              <span className="text-indigo-600 dark:text-indigo-400">{m.calls.outboundCalls}</span>
-            </div>
-            <span className="text-[11px] text-slate-400 block">
-              {inShare}% / {outShare}%
-            </span>
-          </div>
-
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Liniyada jami' : 'На линии всего'}</span>
-            <div className="font-extrabold text-slate-800 dark:text-slate-200 text-sm mt-0.5 truncate">
-              {fmtDuration(m.calls.totalDurationSec, lang)}
-            </div>
-            <span className="text-[11px] text-slate-400 block">
-              {lang === 'uz' ? 'umum. o‘rt.' : 'общ. ср.'} {fmtAvgCall(m.calls.avgDurationSec)}
-            </span>
-          </div>
-
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-            <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Suhbat / Javobsiz' : 'Ср. разг. / Недозв.'}</span>
-            <div className="font-extrabold text-slate-800 dark:text-slate-200 text-base mt-0.5">
-              {fmtAvgCall(answeredAvgSec)}
-            </div>
-            <span className={`text-[11px] font-semibold block ${m.calls.missedCalls > 0 ? 'text-rose-500' : 'text-slate-400'}`}>
-              {m.calls.missedCalls} {lang === 'uz' ? 'javobsiz' : 'недозв.'}
-            </span>
-          </div>
-        </div>
-
-        {qcAvailable ? (
-          <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800/80">
-            {/* Score distribution bar across analyzedCalls */}
-            <div className="space-y-1.5">
+          {/* 2 compact thin bars side by side */}
+          <div className="grid grid-cols-2 gap-3">
+            <div
+              className="space-y-1.5"
+              title={`${lang === 'uz' ? 'Kiruvchi / Chiquvchi' : 'Входящие / Исходящие'}: ${inShare}% / ${outShare}%`}
+            >
+              <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>
+                  {lang === 'uz' ? 'Kir.' : 'Входящие'}{' '}
+                  <strong className="text-blue-600 dark:text-blue-400">{inShare}%</strong>
+                </span>
+                <span>
+                  {lang === 'uz' ? 'Chiq.' : 'Исходящие'}{' '}
+                  <strong className="text-indigo-600 dark:text-indigo-400">{outShare}%</strong>
+                </span>
+              </div>
               <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-                {m.calls.analyzedCalls > 0 && (
+                {dirTotal > 0 && (
                   <>
-                    <div style={{ width: `${highShare}%` }} className="bg-emerald-500 h-full" />
-                    <div style={{ width: `${mediumShare}%` }} className="bg-amber-400 h-full" />
-                    <div style={{ width: `${lowShare}%` }} className="bg-rose-500 h-full" />
+                    <div style={{ width: `${inShare}%` }} className="bg-blue-500 h-full" />
+                    <div style={{ width: `${outShare}%` }} className="bg-indigo-500 h-full" />
                   </>
                 )}
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[10px] text-slate-500 dark:text-slate-400">
-                <span className="flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 inline-block" />
-                  {lang === 'uz' ? 'A’lo (≥75):' : 'Отличные (≥75):'}{' '}
-                  <strong className="text-slate-700 dark:text-slate-200">{m.calls.highScoreCalls}</strong>
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block" />
-                  {lang === 'uz' ? 'O‘rta (50–74):' : 'Средние (50–74):'}{' '}
-                  <strong className="text-slate-700 dark:text-slate-200">{mediumScoreCalls}</strong>
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500 inline-block" />
-                  {lang === 'uz' ? 'Xatolar (<50):' : 'Ошибки (<50):'}{' '}
-                  <strong className="text-rose-500">{m.calls.lowScoreCalls}</strong>
-                </span>
-              </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5 border border-slate-200/60 dark:border-slate-700/50">
-                <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Reglament' : 'Регламент'}</span>
-                <div className="font-extrabold text-emerald-600 dark:text-emerald-400 text-base mt-0.5">
-                  {m.calls.compliancePercent}%
-                </div>
+            <div
+              className="space-y-1.5"
+              title={`${lang === 'uz' ? 'Bo‘lib o‘tgan / Javobsiz' : 'Состоялось / Недозвоны'}: ${answerRate}% / ${missedShare}%`}
+            >
+              <div className="flex items-center justify-between gap-1 text-[11px] text-slate-500 dark:text-slate-400">
+                <span>
+                  {lang === 'uz' ? 'Bo‘lib o‘t.' : 'Состоялось'}{' '}
+                  <strong className="text-emerald-600 dark:text-emerald-400">{answerRate}%</strong>
+                </span>
+                <span>
+                  {lang === 'uz' ? 'Javobsiz' : 'Недозвоны'}{' '}
+                  <strong className="text-rose-500 dark:text-rose-400">{missedShare}%</strong>
+                </span>
               </div>
-              <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-2.5 border border-slate-200/60 dark:border-slate-700/50">
-                <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Tahlil qilingan' : 'Оценено ИИ'}</span>
-                <div className="font-extrabold text-indigo-600 dark:text-indigo-400 text-base mt-0.5">
-                  {m.calls.analyzedCalls}
-                </div>
+              <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                {m.calls.totalCalls > 0 && (
+                  <>
+                    <div style={{ width: `${answerRate}%` }} className="bg-emerald-500 h-full" />
+                    <div style={{ width: `${missedShare}%` }} className="bg-rose-400 dark:bg-rose-500/80 h-full" />
+                  </>
+                )}
               </div>
             </div>
+          </div>
 
-            {/* Compact rules compliance preview */}
-            {previewRules.length > 0 && (
-              <div className="space-y-1.5 pt-0.5">
-                <div className="flex items-center justify-between text-[11px] text-slate-400">
-                  <span>{lang === 'uz' ? 'Qoidalar bajarilishi' : 'Выполнение правил'}</span>
-                  {sortedRules.length > 4 && (
-                    <button
-                      type="button"
-                      onClick={() => setRadarOpen(true)}
-                      className="text-indigo-600 dark:text-indigo-400 hover:underline font-semibold cursor-pointer"
-                    >
-                      {lang === 'uz'
-                        ? `+ yana ${sortedRules.length - 4} / Radar`
-                        : `+ ещё ${sortedRules.length - 4} / Радар`}
-                    </button>
+          {/* 6 telephony cells (always shown regardless of QC) */}
+          <div className="grid grid-cols-3 gap-2.5">
+            <KpiCell
+              icon={<PhoneIncoming size={13} className="text-blue-500" />}
+              label={lang === 'uz' ? 'Kiruvchi' : 'Входящие'}
+              value={m.calls.inboundCalls}
+              valueClassName="text-blue-600 dark:text-blue-400"
+              tooltip={
+                lang === 'uz'
+                  ? `Kiruvchi qo‘ng‘iroqlar soni (${inShare}%)`
+                  : `Количество входящих звонков (${inShare}%)`
+              }
+            />
+            <KpiCell
+              icon={<PhoneOutgoing size={13} className="text-indigo-500" />}
+              label={lang === 'uz' ? 'Chiquvchi' : 'Исходящие'}
+              value={m.calls.outboundCalls}
+              valueClassName="text-indigo-600 dark:text-indigo-400"
+              tooltip={
+                lang === 'uz'
+                  ? `Chiquvchi qo‘ng‘iroqlar soni (${outShare}%)`
+                  : `Количество исходящих звонков (${outShare}%)`
+              }
+            />
+            <KpiCell
+              icon={<PhoneCall size={13} className="text-emerald-500" />}
+              label={lang === 'uz' ? 'Bo‘lib o‘tgan' : 'Состоялось'}
+              value={answeredCalls}
+              valueClassName="text-emerald-600 dark:text-emerald-400"
+              tooltip={
+                lang === 'uz'
+                  ? `Suhbat bo‘lib o‘tgan qo‘ng‘iroqlar (${m.calls.totalCalls} tadan ${answerRate}%)`
+                  : `Состоявшиеся разговоры (${answerRate}% из ${m.calls.totalCalls})`
+              }
+            />
+            <KpiCell
+              icon={<PhoneMissed size={13} className="text-rose-500" />}
+              label={lang === 'uz' ? 'Javobsiz' : 'Недозвоны'}
+              value={m.calls.missedCalls}
+              valueClassName={
+                m.calls.missedCalls > 0
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-slate-800 dark:text-slate-100'
+              }
+              tooltip={
+                lang === 'uz'
+                  ? 'Javobsiz va bog‘lanib bo‘lmagan qo‘ng‘iroqlar'
+                  : 'Недозвоны и пропущенные звонки'
+              }
+            />
+            <KpiCell
+              icon={<Clock size={13} className="text-slate-500" />}
+              label={lang === 'uz' ? 'Liniyada' : 'На линии'}
+              value={fmtDuration(m.calls.totalDurationSec, lang)}
+              tooltip={
+                lang === 'uz'
+                  ? 'Barcha suhbatlarning umumiy davomiyligi'
+                  : 'Суммарная длительность всех разговоров'
+              }
+            />
+            <KpiCell
+              icon={<Timer size={13} className="text-slate-500" />}
+              label={lang === 'uz' ? 'O‘rt. suhbat' : 'Ср. разговор'}
+              value={fmtAvgCall(answeredAvgSec)}
+              tooltip={
+                lang === 'uz'
+                  ? 'Bo‘lib o‘tgan suhbatning o‘rtacha davomiyligi'
+                  : 'Средняя длительность состоявшегося разговора'
+              }
+            />
+          </div>
+
+          <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80">
+            {qcAvailable ? (
+              <div className="space-y-2.5">
+                <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                  {m.calls.analyzedCalls > 0 && (
+                    <>
+                      <div
+                        style={{ width: `${highShare}%` }}
+                        title={`${lang === 'uz' ? 'A’lo (≥75)' : 'Отличные (≥75)'}: ${m.calls.highScoreCalls} (${highShare}%)`}
+                        className="bg-emerald-500 h-full"
+                      />
+                      <div
+                        style={{ width: `${mediumShare}%` }}
+                        title={`${lang === 'uz' ? 'O‘rta (50–74)' : 'Средние (50–74)'}: ${mediumScoreCalls} (${mediumShare}%)`}
+                        className="bg-amber-400 h-full"
+                      />
+                      <div
+                        style={{ width: `${lowShare}%` }}
+                        title={`${lang === 'uz' ? 'Xatolar (<50)' : 'Ошибки (<50)'}: ${m.calls.lowScoreCalls} (${lowShare}%)`}
+                        className="bg-rose-500 h-full"
+                      />
+                    </>
                   )}
                 </div>
-                <div className="space-y-1.5">
-                  {previewRules.map((rule, idx) => {
-                    const pct = rule.compliancePercent;
-                    const barCls =
-                      pct >= 75
-                        ? 'bg-emerald-500'
-                        : pct >= 50
-                        ? 'bg-amber-500'
-                        : 'bg-rose-500';
-                    const txtCls =
-                      pct >= 75
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : pct >= 50
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-rose-500 dark:text-rose-400';
 
-                    return (
-                      <div key={`${rule.ruleId ?? idx}-${rule.ruleTitle}`} className="space-y-0.5">
-                        <div className="flex items-center justify-between gap-2 text-[11px]">
-                          <span className="truncate text-slate-600 dark:text-slate-300" title={rule.ruleTitle}>
-                            {rule.ruleTitle}
-                          </span>
-                          <span className={`font-bold shrink-0 ${txtCls}`}>{pct}%</span>
-                        </div>
-                        <div className="h-1 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${barCls}`}
-                            style={{ width: `${Math.max(3, Math.min(100, pct))}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Frequent mistakes tags */}
-            {topMistakes.length > 0 && (
-              <div className="space-y-1.5 pt-0.5">
-                <span className="text-[11px] text-slate-400 block">
-                  {lang === 'uz' ? 'Ko‘p uchraydigan xatolar:' : 'Частые ошибки:'}
-                </span>
-                <div className="flex flex-wrap gap-1.5">
-                  {topMistakes.slice(0, 4).map((item, idx) => (
-                    <span
-                      key={idx}
-                      title={item.mistake}
-                      className="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-lg text-[10px] font-medium bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/50"
-                    >
-                      <span className="truncate">{item.mistake}</span>
-                      <span className="font-bold shrink-0">×{item.count}</span>
+                <div className="grid grid-cols-3 gap-2 text-xs">
+                  <div
+                    title={lang === 'uz' ? 'Skript qoidalariga rioya qilish darajasi' : 'Соблюдение регламента продаж'}
+                    className="rounded-xl px-3 py-2 bg-slate-50/60 dark:bg-slate-800/30"
+                  >
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                      {lang === 'uz' ? 'Reglament' : 'Регламент'}
                     </span>
-                  ))}
+                    <span className="font-extrabold text-sm text-emerald-600 dark:text-emerald-400">
+                      {m.calls.compliancePercent}%
+                    </span>
+                  </div>
+                  <div
+                    title={lang === 'uz' ? 'SI tomonidan baholangan qo‘ng‘iroqlar soni' : 'Количество звонков, оценённых ИИ'}
+                    className="rounded-xl px-3 py-2 bg-slate-50/60 dark:bg-slate-800/30"
+                  >
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                      {lang === 'uz' ? 'Tahlil' : 'Оценено'}
+                    </span>
+                    <span className="font-extrabold text-sm text-indigo-600 dark:text-indigo-400">
+                      {m.calls.analyzedCalls}
+                    </span>
+                  </div>
+                  <div
+                    title={lang === 'uz' ? 'Balli 50 dan past qo‘ng‘iroqlar' : 'Звонки с оценкой ниже 50 баллов'}
+                    className="rounded-xl px-3 py-2 bg-slate-50/60 dark:bg-slate-800/30"
+                  >
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                      {lang === 'uz' ? 'Xatolar' : 'Ошибки'}
+                    </span>
+                    <span className={`font-extrabold text-sm ${m.calls.lowScoreCalls > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-100'}`}>
+                      {m.calls.lowScoreCalls}
+                    </span>
+                  </div>
                 </div>
+              </div>
+            ) : (
+              <div className="rounded-xl px-3 py-2.5 bg-slate-50/70 dark:bg-slate-800/40 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <Lock size={14} className="shrink-0 text-slate-400" />
+                <span className="truncate">
+                  {lang === 'uz'
+                    ? 'SI-baho (0–100) va skript nazorati «Sifat nazorati» modulida'
+                    : 'ИИ-оценка (0–100) и чек-лист доступны в «Контроле качества»'}
+                </span>
               </div>
             )}
           </div>
-        ) : (
-          <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-300 dark:border-slate-700 flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-            <Lock size={15} className="shrink-0 mt-0.5 text-slate-400" />
-            <span>
-              {lang === 'uz'
-                ? 'Skriptlar bo‘yicha ball va qoida nazorati «Sifat nazorati» modulida mavjud'
-                : 'ИИ-оценка звонков (0–100) и разбор по скриптам доступны при подключении модуля «Контроль качества»'}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* 4. Риски и аномалии */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
-            <ShieldAlert size={16} className="text-rose-500" />
-            {lang === 'uz' ? 'Xatarlar va anomaliyalar' : 'Риски и аномалии'}
-          </span>
-          {m.staleLeads > 0 && (
-            <span className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/70 dark:border-amber-800/60">
-              {m.staleLeads} {lang === 'uz' ? 'harakatsiz' : 'зависших'}
-            </span>
-          )}
         </div>
 
-        {m.topLossReasons.length > 0 ? (
-          <div className="space-y-1.5 text-xs">
-            <span className="text-[11px] text-slate-400 block">
-              {lang === 'uz' ? 'Asosiy rad sabablari:' : 'Топ причины отказов:'}
+        {/* 4. Риски и аномалии */}
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs flex flex-col gap-4">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+              <ShieldAlert size={16} className="text-rose-500" />
+              {lang === 'uz' ? 'Xatarlar va anomaliyalar' : 'Риски и аномалии'}
             </span>
-            {m.topLossReasons.slice(0, 3).map((lr, idx) => (
-              <div
-                key={idx}
-                className="flex items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/50 px-3 py-1.5 rounded-lg border border-slate-200/60 dark:border-slate-700/50"
-              >
-                <span className="truncate text-slate-700 dark:text-slate-300" title={lr.reason}>
-                  {lr.reason}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <KpiCell
+              icon={<XCircle size={13} className="text-rose-500" />}
+              label={lang === 'uz' ? 'Radlar' : 'Отказы'}
+              value={m.lostLeads}
+              valueClassName={
+                m.lostLeads > 0
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-slate-800 dark:text-slate-100'
+              }
+              tooltip={
+                lang === 'uz'
+                  ? 'Rad etilgan bitimlar soni'
+                  : 'Количество сделок, закрытых в отказ'
+              }
+            />
+            <KpiCell
+              icon={<DollarSign size={13} className="text-rose-500" />}
+              label={lang === 'uz' ? 'Yo‘qotilgan' : 'Упущено'}
+              value={fmtMoney(m.lostValue)}
+              valueClassName={
+                m.lostValue > 0
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-slate-800 dark:text-slate-100'
+              }
+              tooltip={
+                lang === 'uz'
+                  ? 'Rad etilgan bitimlar bo‘yicha yo‘qotilgan byudjet'
+                  : 'Сумма упущенного бюджета по отказным сделкам'
+              }
+            />
+            <KpiCell
+              icon={<GitCommitHorizontal size={13} className="text-amber-500" />}
+              label={lang === 'uz' ? 'Sakrashlar' : 'Пропуски'}
+              value={m.stageSkipsCount}
+              valueClassName={
+                m.stageSkipsCount > 0
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-slate-800 dark:text-slate-100'
+              }
+              tooltip={
+                lang === 'uz'
+                  ? 'Voronka bosqichlaridan sakrab o‘tishlar soni'
+                  : 'Количество перескоков обязательных этапов воронки'
+              }
+            />
+            <KpiCell
+              icon={<Clock size={13} className="text-amber-500" />}
+              label={lang === 'uz' ? 'Harakatsiz' : 'Зависшие'}
+              value={m.staleLeads}
+              valueClassName={
+                m.staleLeads > 0
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-slate-800 dark:text-slate-100'
+              }
+              tooltip={
+                lang === 'uz'
+                  ? '14 kundan ortiq harakatsiz turgan ochiq bitimlar'
+                  : 'Открытые сделки без движения более 14 дней'
+              }
+            />
+          </div>
+
+          <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80">
+            {anomalyAvailable && m.anomalies ? (
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <div
+                  title={lang === 'uz' ? 'Shubhali deb topilgan radlar soni' : 'Количество аномальных отказных сделок'}
+                  className="rounded-xl px-3 py-2 bg-slate-50/60 dark:bg-slate-800/30"
+                >
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                    {lang === 'uz' ? 'Anomal' : 'Аномальных'}
+                  </span>
+                  <span
+                    className={`font-extrabold text-sm ${
+                      m.anomalies.anomalyDealsCount > 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-800 dark:text-slate-100'
+                    }`}
+                  >
+                    {m.anomalies.anomalyDealsCount}
+                  </span>
+                </div>
+                <div
+                  title={lang === 'uz' ? 'Menejer aybi aniqlangan holatlar' : 'Сделки с выявленной виной менеджера'}
+                  className="rounded-xl px-3 py-2 bg-slate-50/60 dark:bg-slate-800/30"
+                >
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                    {lang === 'uz' ? 'Aybi bilan' : 'По вине'}
+                  </span>
+                  <span
+                    className={`font-extrabold text-sm ${
+                      m.anomalies.managerFaultCount > 0
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-slate-800 dark:text-slate-100'
+                    }`}
+                  >
+                    {m.anomalies.managerFaultCount}
+                  </span>
+                </div>
+                <div
+                  title={lang === 'uz' ? 'Shubhali radlar umumiy summasi' : 'Спорный бюджет по аномальным сделкам'}
+                  className="rounded-xl px-3 py-2 bg-slate-50/60 dark:bg-slate-800/30"
+                >
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                    {lang === 'uz' ? 'Shubhali' : 'Спорно'}
+                  </span>
+                  <span className="font-extrabold text-sm text-rose-600 dark:text-rose-400 truncate block">
+                    {fmtMoney(m.anomalies.anomalyLostValue)}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl px-3 py-2.5 bg-slate-50/70 dark:bg-slate-800/40 flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                <Lock size={14} className="shrink-0 text-slate-400" />
+                <span className="truncate">
+                  {lang === 'uz'
+                    ? 'Shubhali radlar tahlili «Anomal bitimlar» modulida'
+                    : 'ИИ-проверка отказов доступна в «Аномальных сделках»'}
                 </span>
-                <span className="font-bold text-rose-500 shrink-0">{lr.count}</span>
               </div>
-            ))}
+            )}
           </div>
-        ) : (
-          <div className="text-xs text-slate-400 py-1">
-            {lang === 'uz' ? 'Rad etilgan bitimlar yo‘q' : 'Отказов за выбранный период нет'}
-          </div>
-        )}
-
-        {anomalyAvailable && m.anomalies ? (
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
-            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-              <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Anomal radlar' : 'Аномальные отказы'}</span>
-              <div className={`font-extrabold text-base mt-0.5 ${m.anomalies.anomalyDealsCount > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-600 dark:text-slate-300'}`}>
-                {m.anomalies.anomalyDealsCount}
-              </div>
-              <span className="text-[11px] text-slate-400">
-                {lang === 'uz' ? 'aybi:' : 'вина:'} {m.anomalies.managerFaultCount}
-              </span>
-            </div>
-            <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/60 dark:border-slate-700/50">
-              <span className="text-slate-400 text-[11px] block">{lang === 'uz' ? 'Shubhali summa' : 'Спорный бюджет'}</span>
-              <div className="font-extrabold text-rose-600 dark:text-rose-400 text-sm mt-0.5 truncate">
-                {fmtMoney(m.anomalies.anomalyLostValue)}
-              </div>
-            </div>
-          </div>
-        ) : (
-          <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-300 dark:border-slate-700 flex items-start gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-            <Lock size={15} className="shrink-0 mt-0.5 text-slate-400" />
-            <span>
-              {lang === 'uz'
-                ? 'Shubhali radlarni chuqur tahlil qilish «Anomal bitimlar» modulida mavjud'
-                : 'ИИ-проверка честности отказов и вины менеджера доступна в модуле «Аномальные сделки»'}
-            </span>
-          </div>
-        )}
+        </div>
       </div>
-    </div>
 
-    {radarOpen && (
-      <ManagerCallsRadarModal
-        managers={allManagers && allManagers.length > 0 ? allManagers : [m]}
-        activeManagerId={m.managerId}
-        onClose={() => setRadarOpen(false)}
-      />
-    )}
+      {radarOpen && (
+        <ManagerCallsRadarModal
+          managers={allManagers && allManagers.length > 0 ? allManagers : [m]}
+          activeManagerId={m.managerId}
+          onClose={() => setRadarOpen(false)}
+        />
+      )}
     </>
   );
 }

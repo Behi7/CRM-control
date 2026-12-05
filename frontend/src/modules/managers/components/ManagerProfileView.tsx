@@ -78,7 +78,7 @@ export default function ManagerProfileView({
   return (
     <div className="space-y-5">
       {/* Top Bar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs space-y-4">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
             <button
@@ -136,29 +136,6 @@ export default function ManagerProfileView({
             </button>
           </div>
         </div>
-
-        {/* Quick manager pills for fast switching */}
-        {managers.length > 1 && managers.length <= 12 && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pt-2 border-t border-slate-100 dark:border-slate-800">
-            {managers.map((m) => {
-              const active = m.managerId === manager.managerId;
-              return (
-                <button
-                  key={m.managerId}
-                  type="button"
-                  onClick={() => onSelectManager(m.managerId)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-blue-600 text-white shadow-2xs'
-                      : 'bg-slate-100/80 hover:bg-slate-200/80 text-slate-600 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  {m.managerName}
-                </button>
-              );
-            })}
-          </div>
-        )}
       </div>
 
       {/* 4 Large Readable KPI Sections */}
@@ -191,6 +168,8 @@ export default function ManagerProfileView({
             detail={detailQuery.data}
             accountId={accountId}
             managerId={manager.managerId}
+            rulesCompliance={manager.calls.rulesCompliance}
+            topMistakes={manager.calls.topMistakes}
           />
         </>
       ) : null}

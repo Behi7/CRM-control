@@ -11,6 +11,8 @@ import {
 } from 'lucide-react';
 import {
   ManagerDetailResponse,
+  ManagerRuleCompliance,
+  ManagerMistakeCount,
   fmtMoney,
   fmtDate,
 } from '../api/managersApi';
@@ -27,6 +29,8 @@ interface ManagerProfileListsProps {
   detail: ManagerDetailResponse;
   accountId: number;
   managerId: number;
+  rulesCompliance?: ManagerRuleCompliance[];
+  topMistakes?: ManagerMistakeCount[];
 }
 
 function getRiskLabel(riskType: string, lang: string): { label: string; cls: string } {
@@ -52,6 +56,8 @@ export default function ManagerProfileLists({
   detail,
   accountId,
   managerId,
+  rulesCompliance,
+  topMistakes,
 }: ManagerProfileListsProps) {
   const { lang } = useLanguage();
   const [activeTab, setActiveTab] = useState<TabId>('attention');
@@ -282,6 +288,8 @@ export default function ManagerProfileLists({
             managerId={managerId}
             calls={detail.calls}
             qcAvailable={detail.qcAvailable}
+            rulesCompliance={rulesCompliance}
+            topMistakes={topMistakes}
           />
         )}
 
