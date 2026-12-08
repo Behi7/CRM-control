@@ -1,67 +1,71 @@
+import { TranslationKey } from '../../../i18n/translations';
+
+type TranslateFn = (key: TranslationKey) => string;
+
 export function isInboundCall(dir: string | null | undefined): boolean {
   const norm = (dir || '').toLowerCase();
   return norm.includes('in') || norm.includes('вх');
 }
 
-export function getCallDirectionMeta(dir: string | null | undefined, lang: string) {
+export function getCallDirectionMeta(dir: string | null | undefined, t: TranslateFn) {
   const isIn = isInboundCall(dir);
   return {
     isIn,
-    label: isIn
-      ? lang === 'uz'
-        ? 'Kiruvchi'
-        : 'Входящий'
-      : lang === 'uz'
-      ? 'Chiquvchi'
-      : 'Исходящий',
+    label: isIn ? t('qc_dir_in') : t('qc_dir_out'),
   };
 }
 
 export function getScoreBadgeColor(score: number): string {
   if (score >= 75) {
-    return 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30';
+    return 'bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/60';
   }
   if (score >= 50) {
-    return 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30';
+    return 'bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/60';
   }
-  return 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30';
+  return 'bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60';
 }
 
-export function getNonQcStatusLabel(status: string | null | undefined, lang: string): string {
+export function getNonQcStatusLabel(status: string | null | undefined, t: TranslateFn): string {
   const s = (status || '').toLowerCase();
   if (s === 'missed' || s === 'no_answer' || s === 'skipped_not_answered') {
-    return lang === 'uz' ? 'Javobsiz' : 'Пропущен';
+    return t('mgr_nonqc_missed');
   }
   if (s === 'skipped_duration' || s === 'too_short' || s === 'skipped') {
-    return lang === 'uz' ? 'Qisqa' : 'Короткий';
+    return t('mgr_nonqc_short');
   }
   if (s === 'pending' || s === 'processing') {
-    return lang === 'uz' ? 'Tahlilda' : 'В обработке';
+    return t('mgr_nonqc_processing');
   }
   if (s === 'skipped_no_audio') {
-    return lang === 'uz' ? 'Audiosiz' : 'Без аудио';
+    return t('mgr_nonqc_no_audio');
   }
-  return lang === 'uz' ? 'Saqlangan' : 'Записан';
+  return t('mgr_nonqc_recorded');
 }
 
 export function getQcSkipStatusLabel(
   status: string | null | undefined,
   skipReason: string | null | undefined,
-  lang: string,
+  t: TranslateFn,
   compactPending = false
 ): string {
   const s = (status || '').toLowerCase();
   if (s === 'skipped_duration') {
-    return lang === 'uz' ? 'Avto-tahlil oralig‘ida emas' : 'Вне авто-анализа';
+    return t('qc_status_skipped_duration');
+  }
+  if (s === 'skipped_historical') {
+    return t('qc_status_skipped_historical');
+  }
+  if (s === 'skipped_no_audio') {
+    return t('qc_status_skipped_no_audio');
+  }
+  if (s === 'failed') {
+    return t('qc_status_failed');
   }
   if (s === 'pending' || s === 'processing') {
-    if (compactPending) {
-      return lang === 'uz' ? 'Kutilmoqda' : 'В очереди';
-    }
-    return lang === 'uz' ? 'Tahlil kutilmoqda...' : 'В очереди анализа...';
+    return compactPending ? t('qc_status_pending_short') : t('qc_status_pending_badge');
   }
   if (s === 'missed' || s === 'no_answer' || s === 'skipped_not_answered') {
-    return skipReason || (lang === 'uz' ? 'Javobsiz' : 'Пропущен');
+    return skipReason || t('qc_status_skipped_not_answered');
   }
-  return skipReason || (lang === 'uz' ? "O'tkazib yuborilgan" : 'Пропущен');
+  return skipReason || t('qc_status_skipped_generic');
 }

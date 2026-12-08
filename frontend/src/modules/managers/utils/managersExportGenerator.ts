@@ -171,7 +171,8 @@ function drawManagerDossierCanvas(
   ctx.arc(avatarX, avatarY, 28, 0, Math.PI * 2);
   ctx.fill();
 
-  const initials = (m.managerName || 'М')
+  const fallbackInitial = lang === 'uz' ? 'M' : 'М';
+  const initials = (m.managerName || fallbackInitial)
     .split(/\s+/)
     .map((p) => p[0] || '')
     .slice(0, 2)
@@ -181,7 +182,7 @@ function drawManagerDossierCanvas(
   ctx.font = `700 18px ${FONT_FAMILY}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(initials || 'М', avatarX, avatarY + 1);
+  ctx.fillText(initials || fallbackInitial, avatarX, avatarY + 1);
 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';

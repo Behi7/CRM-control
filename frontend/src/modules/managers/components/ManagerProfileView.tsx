@@ -1,4 +1,3 @@
-import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -26,6 +25,7 @@ interface ManagerProfileViewProps {
   onBack: () => void;
   onSelectManager: (managerId: number) => void;
   onExport: () => void;
+  onOpenQc?: () => void;
 }
 
 function getInitials(name: string): string {
@@ -46,8 +46,9 @@ export default function ManagerProfileView({
   onBack,
   onSelectManager,
   onExport,
+  onOpenQc,
 }: ManagerProfileViewProps) {
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
   const { applied } = useFilterContext();
 
   const detailQuery = useQuery({
@@ -76,35 +77,35 @@ export default function ManagerProfileView({
   const initials = getInitials(manager.managerName);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* Top Bar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-xs">
+      <div className="ui-card p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={onBack}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-200 transition-colors cursor-pointer shrink-0"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-medium border border-slate-200 dark:border-slate-700/80 bg-white hover:bg-slate-50 text-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-200 transition-colors cursor-pointer shrink-0"
             >
               <ArrowLeft size={14} />
-              <span>{lang === 'uz' ? 'Barcha menejerlar' : 'Все менеджеры'}</span>
+              <span>{t('mgr_all_managers')}</span>
             </button>
 
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-xs">
-                {initials || <User size={18} />}
+              <div className="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium text-xs flex items-center justify-center shrink-0">
+                {initials || <User size={16} />}
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white truncate">
+                  <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white truncate">
                     {manager.managerName}
                   </h2>
-                  <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60">
-                    {fmtMoney(manager.revenue)} ({manager.revenueSharePercent}% {lang === 'uz' ? 'bo‘limdan' : 'отдела'})
+                  <span className="px-2 py-0.5 rounded-md text-xs font-medium tabular-nums bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60">
+                    {fmtMoney(manager.revenue)} ({manager.revenueSharePercent}% {t('mgr_of_department')})
                   </span>
                 </div>
                 {manager.email && (
-                  <p className="text-xs text-slate-400 truncate">{manager.email}</p>
+                  <p className="text-xs text-slate-400 truncate mt-0.5">{manager.email}</p>
                 )}
               </div>
             </div>
@@ -115,8 +116,8 @@ export default function ManagerProfileView({
               <select
                 value={manager.managerId}
                 onChange={(e) => onSelectManager(Number(e.target.value))}
-                aria-label={lang === 'uz' ? 'Menejerni tanlash' : 'Переключить менеджера'}
-                className="px-3 py-2 rounded-xl text-xs font-semibold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer max-w-[220px]"
+                aria-label={t('mgr_switch_manager')}
+                className="h-9 px-3 rounded-lg text-[13px] font-medium bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer max-w-[220px]"
               >
                 {managers.map((m) => (
                   <option key={m.managerId} value={m.managerId}>
@@ -129,37 +130,34 @@ export default function ManagerProfileView({
             <button
               type="button"
               onClick={onExport}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg text-[13px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs transition-colors cursor-pointer"
             >
               <Download size={14} />
-              <span>{lang === 'uz' ? 'Eksport (PDF / JPG / PNG)' : 'Экспорт (PDF / JPG / PNG)'}</span>
+              <span>{t('mgr_export_btn')}</span>
             </button>
           </div>
         </div>
       </div>
 
-      {/* 4 Large Readable KPI Sections */}
+      {/* 4 Clean KPI Cards */}
       <ManagerProfileKpis
         manager={manager}
         allManagers={managers}
         qcAvailable={qcAvailable}
         anomalyAvailable={anomalyAvailable}
+        onOpenQc={onOpenQc}
       />
 
       {/* Detail Data: Dynamics Chart & Tabbed Live Lists */}
       {detailQuery.isLoading ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-14 flex flex-col items-center justify-center gap-3 text-slate-400">
-          <Loader2 size={26} className="animate-spin text-blue-600" />
-          <span className="text-xs">
-            {lang === 'uz'
-              ? 'Menejer dinamikasi va ro‘yxatlari yuklanmoqda...'
-              : 'Загрузка динамики и списков по менеджеру...'}
-          </span>
+        <div className="ui-card p-14 flex flex-col items-center justify-center gap-3 text-slate-400">
+          <Loader2 size={24} className="animate-spin text-indigo-600" />
+          <span className="text-[13px]">{t('mgr_detail_loading')}</span>
         </div>
       ) : detailQuery.isError ? (
-        <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm">
-          {lang === 'uz' ? 'Batafsil ma’lumotlarni yuklashda xatolik: ' : 'Ошибка загрузки детальных данных менеджера: '}
-          {(detailQuery.error as Error)?.message || (lang === 'uz' ? 'Noma’lum xato' : 'Неизвестная ошибка')}
+        <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-xl p-6 text-sm">
+          {t('mgr_detail_error')}
+          {(detailQuery.error as Error)?.message || t('unknown_error')}
         </div>
       ) : detailQuery.data ? (
         <>
@@ -170,6 +168,7 @@ export default function ManagerProfileView({
             managerId={manager.managerId}
             rulesCompliance={manager.calls.rulesCompliance}
             topMistakes={manager.calls.topMistakes}
+            onOpenQc={onOpenQc}
           />
         </>
       ) : null}

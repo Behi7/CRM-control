@@ -1,8 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import {
-  Lock,
-  ExternalLink,
-} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Lock, ExternalLink } from 'lucide-react';
 import {
   ManagerCallItem,
   ManagerAnomalyItem,
@@ -11,19 +8,25 @@ import {
   fmtMoney,
 } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
-import ManagerCallCard from './ManagerCallCard';
+import { TranslationKey } from '../../../i18n/translations';
+import ManagerCallsTable from './ManagerCallsTable';
 import ManagerCallDetailModal from './ManagerCallDetailModal';
+import QcSoftUpsellBanner from './QcSoftUpsellBanner';
 
 type ScoreFilter = 'all' | 'low' | 'medium' | 'high';
 
-function getAnomalyMeta(level: string, fault: string, lang: string) {
+function getAnomalyMeta(
+  level: string,
+  fault: string,
+  t: (key: TranslationKey) => string
+) {
   const lvl = (level || '').toLowerCase();
   const levelLabel =
     lvl === 'critical' || lvl === 'high'
-      ? lang === 'uz' ? 'Kritik' : 'Критический'
+      ? t('mgr_anom_critical')
       : lvl === 'warning' || lvl === 'medium'
-      ? lang === 'uz' ? 'Ogohlantirish' : 'Подозрительный'
-      : lang === 'uz' ? 'Past' : 'Низкий';
+      ? t('mgr_anom_warning')
+      : t('mgr_anom_low');
 
   const levelCls =
     lvl === 'critical' || lvl === 'high'
@@ -33,11 +36,11 @@ function getAnomalyMeta(level: string, fault: string, lang: string) {
   const f = (fault || '').toLowerCase();
   const faultLabel =
     f === 'yes' || f === 'true' || f === 'high' || f === 'manager'
-      ? lang === 'uz' ? 'Menejer aybi' : 'Вина менеджера'
+      ? t('mgr_fault_yes')
       : f === 'partial' || f === 'medium'
-      ? lang === 'uz' ? 'Qisman aybi' : 'Частичная вина'
+      ? t('mgr_fault_partial')
       : f === 'no' || f === 'false' || f === 'none'
-      ? lang === 'uz' ? 'Menejer aybi yo‘q' : 'Без вины менеджера'
+      ? t('mgr_fault_no')
       : fault;
 
   return { levelLabel, levelCls, faultLabel };
@@ -50,10 +53,10 @@ export function CrmExternalLink({ url, label }: { url: string; label: string }) 
       target="_blank"
       rel="noopener noreferrer"
       title={label}
-      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/70 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 dark:text-blue-300 dark:border-blue-800/60 transition-colors"
+      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors"
     >
       <span>AmoCRM</span>
-      <ExternalLink size={12} />
+      <ExternalLink size={12} className="text-slate-400" />
     </a>
   );
 }
@@ -65,6 +68,7 @@ export function CallsTabList({
   qcAvailable,
   rulesCompliance,
   topMistakes,
+  onOpenQc,
 }: {
   accountId: number;
   managerId: number;
@@ -72,8 +76,9 @@ export function CallsTabList({
   qcAvailable: boolean;
   rulesCompliance?: ManagerRuleCompliance[];
   topMistakes?: ManagerMistakeCount[];
+  onOpenQc?: () => void;
 }) {
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
   const [scoreFilter, setScoreFilter] = useState<ScoreFilter>('all');
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
 
@@ -116,49 +121,22 @@ export function CallsTabList({
   }, [calls, qcAvailable, scoreFilter]);
 
   const scoreFilterOptions: Array<{ id: ScoreFilter; label: string; count: number }> = [
-    {
-      id: 'all',
-      label: lang === 'uz' ? 'Barchasi' : 'Все',
-      count: filterCounts.all,
-    },
-    {
-      id: 'low',
-      label: lang === 'uz' ? 'Xatolar bilan (< 50)' : 'С ошибками (< 50)',
-      count: filterCounts.low,
-    },
-    {
-      id: 'medium',
-      label: lang === 'uz' ? 'O‘rtacha (50–75)' : 'Средние (50–75)',
-      count: filterCounts.medium,
-    },
-    {
-      id: 'high',
-      label: lang === 'uz' ? 'A’lo (≥ 75)' : 'Отличные (≥ 75)',
-      count: filterCounts.high,
-    },
+    { id: 'all', label: t('all'), count: filterCounts.all },
+    { id: 'low', label: t('qc_score_low'), count: filterCounts.low },
+    { id: 'medium', label: t('qc_score_med'), count: filterCounts.medium },
+    { id: 'high', label: t('qc_score_high'), count: filterCounts.high },
   ];
 
   return (
     <div className="space-y-4">
-      {!qcAvailable && (
-        <div className="rounded-xl p-3.5 bg-slate-50 dark:bg-slate-800/60 border border-dashed border-slate-300 dark:border-slate-700 flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
-          <Lock size={16} className="shrink-0 text-slate-400" />
-          <span>
-            {lang === 'uz'
-              ? 'Qo‘ng‘iroqlarni SI bilan tahlil qilish, ball (0–100) va chek-list «Sifat nazorati» modulida ochiladi'
-              : 'ИИ-оценка звонков (0–100) и чек-лист по скриптам доступны при подключении модуля «Контроль качества»'}
-          </span>
-        </div>
-      )}
+      {!qcAvailable && <QcSoftUpsellBanner onOpenQc={onOpenQc} />}
 
       {qcAvailable && (sortedRules.length > 0 || mistakesList.length > 0) && (
-        <div className="rounded-xl p-4 bg-slate-50/70 dark:bg-slate-800/40 space-y-3.5">
+        <div className="rounded-xl p-4 bg-slate-50/70 dark:bg-slate-800/30 border border-slate-200/70 dark:border-slate-800 space-y-4">
           {sortedRules.length > 0 && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                {lang === 'uz' ? 'Qoidalar bajarilishi' : 'Выполнение правил'}
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-5 gap-y-2.5">
+            <div className="space-y-2.5">
+              <div className="ui-section-label">{t('qc_radar_breakdown_title')}</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3">
                 {sortedRules.map((rule, idx) => {
                   const pct = rule.compliancePercent;
                   const barCls =
@@ -178,13 +156,13 @@ export function CallsTabList({
                     <div
                       key={`${rule.ruleId ?? idx}-${rule.ruleTitle}`}
                       title={`${rule.ruleTitle}: ${rule.passedCount} / ${rule.totalCount}`}
-                      className="space-y-1"
+                      className="space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="truncate text-slate-700 dark:text-slate-200">
+                        <span className="truncate text-slate-700 dark:text-slate-200 font-medium">
                           {rule.ruleTitle}
                         </span>
-                        <span className={`font-bold shrink-0 ${txtCls}`}>{pct}%</span>
+                        <span className={`font-semibold shrink-0 tabular-nums ${txtCls}`}>{pct}%</span>
                       </div>
                       <div className="h-1.5 w-full bg-slate-200/70 dark:bg-slate-700/70 rounded-full overflow-hidden">
                         <div
@@ -200,19 +178,17 @@ export function CallsTabList({
           )}
 
           {mistakesList.length > 0 && (
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                {lang === 'uz' ? 'Ko‘p uchraydigan xatolar' : 'Частые ошибки'}
-              </div>
+            <div className="space-y-2">
+              <div className="ui-section-label">{t('mgr_top_mistakes')}</div>
               <div className="flex flex-wrap gap-1.5">
                 {mistakesList.map((item, idx) => (
                   <span
                     key={idx}
                     title={item.mistake}
-                    className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-lg text-[11px] font-medium bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300"
+                    className="inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 rounded-lg text-xs font-medium bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40"
                   >
                     <span className="truncate">{item.mistake}</span>
-                    <span className="font-bold shrink-0">×{item.count}</span>
+                    <span className="font-semibold shrink-0 tabular-nums">×{item.count}</span>
                   </span>
                 ))}
               </div>
@@ -230,18 +206,18 @@ export function CallsTabList({
                 key={opt.id}
                 type="button"
                 onClick={() => setScoreFilter(opt.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                   active
-                    ? 'bg-blue-600 text-white border-blue-600 shadow-2xs'
-                    : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800/60 dark:hover:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white hover:bg-slate-50 text-slate-600 border-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300 dark:border-slate-700/80'
                 }`}
               >
                 <span>{opt.label}</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-bold ${
+                  className={`px-1.5 py-0.5 rounded-full text-xs font-medium tabular-nums ${
                     active
                       ? 'bg-white/20 text-white'
-                      : 'bg-slate-200/70 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
                   }`}
                 >
                   {opt.count}
@@ -253,26 +229,19 @@ export function CallsTabList({
       )}
 
       {calls.length === 0 ? (
-        <div className="py-10 text-center text-xs text-slate-400">
-          {lang === 'uz' ? 'Qo‘ng‘iroqlar topilmadi' : 'Звонков за выбранный период нет'}
+        <div className="py-10 text-center text-[13px] text-slate-400">
+          {t('mgr_calls_empty')}
         </div>
       ) : filteredCalls.length === 0 ? (
-        <div className="py-10 text-center text-xs text-slate-400">
-          {lang === 'uz'
-            ? 'Tanlangan filtr bo‘yicha qo‘ng‘iroqlar topilmadi'
-            : 'Звонков по выбранному фильтру нет'}
+        <div className="py-10 text-center text-[13px] text-slate-400">
+          {t('mgr_calls_filter_empty')}
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3">
-          {filteredCalls.map((call) => (
-            <ManagerCallCard
-              key={call.id}
-              call={call}
-              qcAvailable={qcAvailable}
-              onOpenDetail={(callId) => setSelectedCallId(callId)}
-            />
-          ))}
-        </div>
+        <ManagerCallsTable
+          calls={filteredCalls}
+          qcAvailable={qcAvailable}
+          onOpenDetail={(callId) => setSelectedCallId(callId)}
+        />
       )}
 
       {selectedCallId !== null && (
@@ -281,6 +250,7 @@ export function CallsTabList({
           managerId={managerId}
           callId={selectedCallId}
           onClose={() => setSelectedCallId(null)}
+          onOpenQc={onOpenQc}
         />
       )}
     </div>
@@ -296,21 +266,19 @@ export function AnomaliesTabList({
   anomalyAvailable: boolean;
   crmLinkLabel: string;
 }) {
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
 
   if (!anomalyAvailable) {
     return (
-      <div className="rounded-xl p-6 bg-slate-50 dark:bg-slate-800/50 border border-dashed border-slate-300 dark:border-slate-700 flex flex-col items-center text-center gap-2.5">
+      <div className="rounded-xl p-6 bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 flex flex-col items-center text-center gap-2.5">
         <div className="w-10 h-10 rounded-full bg-slate-200/70 dark:bg-slate-800 flex items-center justify-center text-slate-500">
           <Lock size={18} />
         </div>
-        <div className="font-bold text-sm text-slate-800 dark:text-slate-100">
-          {lang === 'uz' ? '«Anomal bitimlar» moduli ulanmagan' : 'Модуль «Аномальные сделки» не подключён'}
+        <div className="font-semibold text-sm text-slate-800 dark:text-slate-100">
+          {t('mgr_anom_disabled_title')}
         </div>
-        <p className="text-xs text-slate-500 max-w-md">
-          {lang === 'uz'
-            ? 'Shubhali radlarni tekshirish, haqiqiy sababni aniqlash va menejer aybini baholash ushbu modul ulanganda ko‘rinadi'
-            : 'ИИ-проверка честности отказов, выявление реальной причины и оценка вины менеджера будут доступны после подключения модуля'}
+        <p className="text-[13px] text-slate-500 dark:text-slate-400 max-w-md">
+          {t('mgr_anom_disabled_desc')}
         </p>
       </div>
     );
@@ -318,8 +286,8 @@ export function AnomaliesTabList({
 
   if (anomalies.length === 0) {
     return (
-      <div className="py-10 text-center text-xs text-slate-400">
-        {lang === 'uz' ? 'Anomal bitimlar aniqlanmadi' : 'Аномальных сделок за период не выявлено'}
+      <div className="py-10 text-center text-[13px] text-slate-400">
+        {t('mgr_anom_empty')}
       </div>
     );
   }
@@ -327,46 +295,44 @@ export function AnomaliesTabList({
   return (
     <div className="divide-y divide-slate-100 dark:divide-slate-800">
       {anomalies.map((a) => {
-        const meta = getAnomalyMeta(a.anomalyLevel, a.managerFault, lang);
+        const meta = getAnomalyMeta(a.anomalyLevel, a.managerFault, t);
         return (
           <div key={a.id} className="py-4 flex flex-wrap items-start justify-between gap-4">
             <div className="min-w-0 flex-1 space-y-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold border ${meta.levelCls}`}>
+                <span className={`px-2 py-0.5 rounded-md text-xs font-medium border tabular-nums ${meta.levelCls}`}>
                   {meta.levelLabel} ({a.anomalyScore})
                 </span>
-                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                   {meta.faultLabel}
                 </span>
-                <span className="font-bold text-sm text-slate-900 dark:text-slate-100">{a.leadName}</span>
+                <span className="font-medium text-sm text-slate-900 dark:text-slate-100">{a.leadName}</span>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                <div className="bg-slate-50 dark:bg-slate-800/50 rounded-lg px-3 py-2">
-                  <span className="text-slate-400 block text-[11px]">
-                    {lang === 'uz' ? 'Ko‘rsatilgan sabab:' : 'Заявленная причина:'}
-                  </span>
-                  <span className="font-medium text-slate-700 dark:text-slate-200">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                <div className="bg-slate-50/70 dark:bg-slate-800/40 rounded-lg px-3 py-2 border border-slate-200/60 dark:border-slate-800">
+                  <span className="text-slate-400 block mb-0.5">{t('mgr_anom_stated')}</span>
+                  <span className="font-medium text-[13px] text-slate-700 dark:text-slate-200">
                     {a.statedLossReason || '—'}
                   </span>
                 </div>
-                <div className="bg-rose-50/60 dark:bg-rose-950/20 rounded-lg px-3 py-2 border border-rose-200/50 dark:border-rose-900/40">
-                  <span className="text-rose-500 block text-[11px]">
-                    {lang === 'uz' ? 'Haqiqiy sabab (SI):' : 'Реальная причина (ИИ):'}
-                  </span>
-                  <span className="font-medium text-slate-800 dark:text-slate-100">
+                <div className="bg-rose-50/50 dark:bg-rose-950/20 rounded-lg px-3 py-2 border border-rose-200/50 dark:border-rose-900/40">
+                  <span className="text-rose-500 block mb-0.5">{t('mgr_anom_real')}</span>
+                  <span className="font-medium text-[13px] text-slate-800 dark:text-slate-100">
                     {a.realLossReason || '—'}
                   </span>
                 </div>
               </div>
 
               {a.forensicSummary && (
-                <p className="text-xs text-slate-600 dark:text-slate-300">{a.forensicSummary}</p>
+                <p className="text-[13px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {a.forensicSummary}
+                </p>
               )}
             </div>
 
             <div className="flex items-center gap-4 shrink-0">
-              <span className="font-extrabold text-sm text-rose-600 dark:text-rose-400">
+              <span className="font-semibold text-sm text-rose-600 dark:text-rose-400 tabular-nums">
                 {fmtMoney(a.price)}
               </span>
               <CrmExternalLink url={a.crmUrl} label={crmLinkLabel} />

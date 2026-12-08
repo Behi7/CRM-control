@@ -26,7 +26,7 @@ export default function ExportManagersModal({
   periodLabel,
   onClose,
 }: ExportManagersModalProps) {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const [format, setFormat] = useState<ManagersExportFormat>('pdf');
   const [selectedIds, setSelectedIds] = useState<Set<number>>(
     () => new Set(initialSelectedIds)
@@ -81,17 +81,15 @@ export default function ExportManagersModal({
       >
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/60 dark:bg-slate-800/30">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-blue-600/10 text-blue-600 dark:text-blue-400 flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-center">
               <Download size={18} />
             </div>
             <div>
-              <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100">
-                {lang === 'uz' ? 'Menejerlar hisobotini eksport qilish' : 'Экспорт отчёта по менеджерам'}
+              <h3 className="font-semibold text-sm sm:text-base text-slate-900 dark:text-slate-100">
+                {t('mgr_export_title')}
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {lang === 'uz'
-                  ? 'Rasm (JPG / PNG) yoki PDF hujjat ko‘rinishida yuklab olish'
-                  : 'Выгрузка в изображение (JPG / PNG) или PDF-документ'}
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {t('qc_export_subtitle')}
               </p>
             </div>
           </div>
@@ -108,7 +106,7 @@ export default function ExportManagersModal({
         <div className="p-5 space-y-5 overflow-y-auto">
           <div className="space-y-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
-              {lang === 'uz' ? 'Fayl turi' : 'Формат файла'}
+              {t('qc_export_format')}
             </span>
             <div className="grid grid-cols-3 gap-2.5">
               {(['pdf', 'jpg', 'png'] as ManagersExportFormat[]).map((fmt) => {
@@ -121,11 +119,11 @@ export default function ExportManagersModal({
                     onClick={() => setFormat(fmt)}
                     className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-center gap-2 ${
                       active
-                        ? 'border-blue-500 bg-blue-50/70 dark:bg-blue-950/30 ring-2 ring-blue-500/20 text-blue-700 dark:text-blue-300'
+                        ? 'border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/30 ring-2 ring-indigo-500/20 text-indigo-700 dark:text-indigo-300'
                         : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 text-slate-700 dark:text-slate-300'
                     }`}
                   >
-                    <Icon size={18} className={active ? 'text-blue-600 dark:text-blue-400' : 'text-slate-400'} />
+                    <Icon size={18} className={active ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'} />
                     <span className="text-xs sm:text-sm font-bold uppercase">{fmt}</span>
                   </button>
                 );
@@ -136,17 +134,15 @@ export default function ExportManagersModal({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                {lang === 'uz'
-                  ? `Menejerlar (${selectedIds.size} / ${managers.length})`
-                  : `Менеджеры (${selectedIds.size} из ${managers.length})`}
+                {t('qc_export_managers_count', { selected: selectedIds.size, total: managers.length })}
               </span>
               <div className="flex items-center gap-2 text-xs">
                 <button
                   type="button"
                   onClick={() => setSelectedIds(new Set(managers.map((m) => m.managerId)))}
-                  className="text-blue-600 dark:text-blue-400 hover:underline font-semibold cursor-pointer"
+                  className="text-indigo-600 dark:text-indigo-400 hover:underline font-medium cursor-pointer"
                 >
-                  {lang === 'uz' ? 'Barchasi' : 'Выбрать всех'}
+                  {t('select_all')}
                 </button>
                 <span className="text-slate-300 dark:text-slate-700">|</span>
                 <button
@@ -154,7 +150,7 @@ export default function ExportManagersModal({
                   onClick={() => setSelectedIds(new Set())}
                   className="text-slate-500 hover:underline cursor-pointer"
                 >
-                  {lang === 'uz' ? 'Tozalash' : 'Сбросить'}
+                  {t('reset')}
                 </button>
               </div>
             </div>
@@ -175,7 +171,7 @@ export default function ExportManagersModal({
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {isChecked ? (
-                        <CheckSquare size={16} className="text-blue-600 dark:text-blue-400 shrink-0" />
+                        <CheckSquare size={16} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
                       ) : (
                         <Square size={16} className="text-slate-400 shrink-0" />
                       )}
@@ -183,8 +179,8 @@ export default function ExportManagersModal({
                         {m.managerName}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 text-[11px]">
-                      <span className="text-emerald-600 dark:text-emerald-400 font-bold">
+                    <div className="flex items-center gap-2 shrink-0 text-xs tabular-nums">
+                      <span className="text-emerald-600 dark:text-emerald-400 font-semibold">
                         {fmtMoney(m.revenue)}
                       </span>
                       <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold">
@@ -203,23 +199,21 @@ export default function ExportManagersModal({
             type="button"
             disabled={isExporting}
             onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="h-9 px-4 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
           >
-            {lang === 'uz' ? 'Bekor qilish' : 'Отмена'}
+            {t('cancel')}
           </button>
           <button
             type="button"
             disabled={selectedManagers.length === 0 || isExporting}
             onClick={handleExport}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-xs transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 h-9 px-4 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-xs transition-colors cursor-pointer"
           >
             {isExporting ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}
             <span>
               {isExporting
-                ? (lang === 'uz' ? 'Yaratilmoqda...' : 'Генерация...')
-                : (lang === 'uz'
-                    ? `Yuklab olish (${selectedManagers.length})`
-                    : `Скачать (${selectedManagers.length})`)}
+                ? t('qc_export_generating')
+                : t('qc_export_download_count', { count: selectedManagers.length })}
             </span>
           </button>
         </div>

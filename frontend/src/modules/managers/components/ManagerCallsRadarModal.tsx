@@ -84,7 +84,7 @@ export default function ManagerCallsRadarModal({
   onClose,
   onSelectManager,
 }: ManagerCallsRadarModalProps) {
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
   const [selectedManagerId, setSelectedManagerId] = useState<number>(activeManagerId);
   const [hoveredRuleIdx, setHoveredRuleIdx] = useState<number | null>(null);
   const [showTeamAvg, setShowTeamAvg] = useState<boolean>(managers.length > 1);
@@ -183,22 +183,20 @@ export default function ManagerCallsRadarModal({
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60 dark:bg-slate-800/30">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-xs">
-              <Hexagon size={22} />
+            <div className="w-10 h-10 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-sm flex items-center justify-center shrink-0">
+              <Hexagon size={20} />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="font-bold text-base text-slate-900 dark:text-slate-100 truncate">
+                <h3 className="font-semibold text-base text-slate-900 dark:text-slate-100 truncate">
                   {manager.managerName}
                 </h3>
-                <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${palette.badge}`}>
-                  {lang === 'uz' ? 'Ball' : 'Балл'} {avgScore > 0 ? avgScore : '—'} / 100
+                <span className={`px-2.5 py-0.5 rounded-md text-xs font-semibold border tabular-nums ${palette.badge}`}>
+                  {t('qc_radar_score')} {avgScore > 0 ? avgScore : '—'} / 100
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {lang === 'uz'
-                  ? `Qoidalar bajarilishi radari • ${analyzedCalls} ta tahlil qilingan qo‘ng‘iroq`
-                  : `Радар соблюдения правил • ${analyzedCalls} проанализированных звонков`}
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                {t('mgr_radar_sub').replace('{count}', String(analyzedCalls))}
               </p>
             </div>
           </div>
@@ -215,14 +213,14 @@ export default function ManagerCallsRadarModal({
                 }`}
               >
                 <Users size={13} />
-                {lang === 'uz' ? 'Jamoa o‘rtachasi' : 'Среднее по команде'}
+                {t('qc_team_avg')}
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
               className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
-              aria-label={lang === 'uz' ? 'Yopish' : 'Закрыть'}
+              aria-label={t('qc_close')}
             >
               <X size={20} />
             </button>
@@ -239,15 +237,15 @@ export default function ManagerCallsRadarModal({
                   key={m.managerId}
                   type="button"
                   onClick={() => handleSwitchManager(m.managerId)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer flex items-center gap-1.5 ${
                     isActive
-                      ? 'bg-indigo-600 text-white shadow-xs'
+                      ? 'bg-indigo-600 text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                   }`}
                 >
                   <span>{m.managerName}</span>
                   <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-md ${
+                    className={`text-xs px-1.5 py-0.5 rounded tabular-nums ${
                       isActive
                         ? 'bg-white/20 text-white'
                         : 'bg-white/70 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400'
@@ -267,14 +265,10 @@ export default function ManagerCallsRadarModal({
             <div className="py-16 text-center space-y-2 text-slate-400">
               <AlertCircle size={32} className="mx-auto opacity-70" />
               <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
-                {lang === 'uz'
-                  ? 'Ushbu menejerda qoidalar bo‘yicha ma’lumot yo‘q'
-                  : 'Нет данных по выполнению правил у этого менеджера'}
+                {t('qc_radar_no_data')}
               </div>
               <p className="text-xs max-w-md mx-auto">
-                {lang === 'uz'
-                  ? 'Tanlangan filtrlar bo‘yicha tahlil qilingan qo‘ng‘iroqlar topilmadi.'
-                  : 'Для построения многоугольника нужен хотя бы один завершённый ИИ-анализ звонка по выбранным фильтрам.'}
+                {t('qc_radar_need_calls')}
               </p>
             </div>
           ) : (
@@ -308,7 +302,7 @@ export default function ManagerCallsRadarModal({
                             <text
                               x={cx + 4}
                               y={cy - (radius * lvl) / 100 - 3}
-                              className="fill-slate-400 dark:fill-slate-500 text-[10px] font-medium"
+                              className="fill-slate-400 dark:fill-slate-500 text-xs font-medium tabular-nums"
                             >
                               {lvl}%
                             </text>
@@ -404,21 +398,21 @@ export default function ManagerCallsRadarModal({
                               x={lx}
                               y={ly}
                               textAnchor={textAnchor}
-                              className={`text-[11px] font-semibold transition-colors ${
+                              className={`text-xs font-semibold transition-colors ${
                                 isHovered
                                   ? 'fill-indigo-600 dark:fill-indigo-400'
                                   : 'fill-slate-700 dark:fill-slate-200'
                               }`}
                             >
                               {wrapped.map((line, lineIdx) => (
-                                <tspan key={lineIdx} x={lx} dy={lineIdx === 0 ? 0 : 13}>
+                                <tspan key={lineIdx} x={lx} dy={lineIdx === 0 ? 0 : 14}>
                                   {line}
                                 </tspan>
                               ))}
                               <tspan
                                 x={lx}
-                                dy={14}
-                                className={`text-[11px] font-extrabold ${pctColor}`}
+                                dy={15}
+                                className={`text-xs font-bold tabular-nums ${pctColor}`}
                               >
                                 {r.compliancePercent}%
                               </tspan>
@@ -429,7 +423,7 @@ export default function ManagerCallsRadarModal({
                     </svg>
 
                     {/* Legend */}
-                    <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 mt-1 pb-1">
+                    <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-slate-500 dark:text-slate-400 mt-1 pb-1">
                       <span className="flex items-center gap-1.5">
                         <span
                           className="w-3 h-3 rounded-xs border-2 inline-block"
@@ -440,7 +434,7 @@ export default function ManagerCallsRadarModal({
                       {showTeamAvg && managers.length > 1 && (
                         <span className="flex items-center gap-1.5">
                           <span className="w-4 border-t-2 border-dashed border-slate-500 inline-block" />
-                          {lang === 'uz' ? 'Jamoa o‘rtachasi' : 'Среднее по команде'}
+                          {t('qc_team_avg')}
                         </span>
                       )}
                     </div>
@@ -449,14 +443,10 @@ export default function ManagerCallsRadarModal({
                   <div className="py-10 px-4 text-center space-y-2 text-slate-500 dark:text-slate-400">
                     <Hexagon size={36} className="mx-auto text-indigo-500 opacity-70" />
                     <div className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                      {lang === 'uz'
-                        ? 'Ko‘pburchak uchun kamida 3 ta qoida kerak'
-                        : 'Для многоугольника нужно минимум 3 правила'}
+                      {t('qc_radar_min_rules')}
                     </div>
                     <p className="text-xs max-w-xs mx-auto">
-                      {lang === 'uz'
-                        ? `Hozircha ${count} ta qoida bo‘yicha ma’lumot bor — o‘ng tomonda batafsil ko‘rsatkichlar keltirilgan.`
-                        : `Сейчас проверено ${count} правил(а) — детальные проценты показаны в списке справа.`}
+                      {t('qc_radar_min_rules_hint').replace('{count}', String(count))}
                     </p>
                   </div>
                 )}
@@ -464,9 +454,9 @@ export default function ManagerCallsRadarModal({
 
               {/* Right: Rules Breakdown List */}
               <div className="lg:col-span-5 space-y-2.5">
-                <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
-                  <span>{lang === 'uz' ? 'Qoidalar bo‘yicha bajarilish' : 'Выполнение по правилам'}</span>
-                  <span>{lang === 'uz' ? 'Foiz' : 'Процент'}</span>
+                <div className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
+                  <span>{t('qc_radar_breakdown_title')}</span>
+                  <span>{t('qc_radar_percent')}</span>
                 </div>
 
                 <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
@@ -526,15 +516,15 @@ export default function ManagerCallsRadarModal({
                           />
                         </div>
 
-                        <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
+                        <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400 tabular-nums">
                           <span>
-                            {lang === 'uz'
-                              ? `Bajarildi: ${r.passedCount} / ${r.totalCount}`
-                              : `Выполнено: ${r.passedCount} / ${r.totalCount}`}
+                            {t('qc_radar_passed_of')
+                              .replace('{passed}', String(r.passedCount))
+                              .replace('{total}', String(r.totalCount))}
                           </span>
                           {showTeamAvg && managers.length > 1 && (
                             <span>
-                              {lang === 'uz' ? 'Jamoa:' : 'Команда:'} {teamPct}%
+                              {t('qc_radar_team_short')} {teamPct}%
                             </span>
                           )}
                         </div>
