@@ -4,7 +4,6 @@ import { useLanguage } from './i18n/LanguageContext';
 import LoginPage from './pages/LoginPage';
 import AdminClientsPage from './pages/AdminClientsPage';
 import AdminNotificationsPage from './pages/AdminNotificationsPage';
-import StatsPage from './pages/StatsPage';
 import StageLeadsPage from './pages/StageLeadsPage';
 import LeadDetailPage from './pages/LeadDetailPage';
 import SearchPage from './pages/SearchPage';

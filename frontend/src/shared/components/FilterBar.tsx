@@ -22,7 +22,7 @@ export default function FilterBar({
   onResetExtra,
   isExtraDirty = false,
 }: FilterBarProps) {
-  const { t, lang } = useLanguage();
+  const { t } = useLanguage();
   const {
     pipelineId,
     setPipelineId,
@@ -97,8 +97,8 @@ export default function FilterBar({
 
         {/* Multi-select Managers */}
         <MultiSelectDropdown
-          label={lang === 'uz' ? 'Menejerlar' : 'Менеджеры'}
-          placeholder={lang === 'uz' ? 'Barcha menejerlar' : 'Все менеджеры'}
+          label={t('filter_managers_label')}
+          placeholder={t('filter_managers_all')}
           options={managers}
           selectedIds={selectedManagers}
           icon={<Users size={13} />}
@@ -107,8 +107,8 @@ export default function FilterBar({
 
         {/* Multi-select Tags */}
         <MultiSelectDropdown
-          label={lang === 'uz' ? 'Teglar' : 'Теги'}
-          placeholder={lang === 'uz' ? 'Barcha teglar' : 'Все теги'}
+          label={t('filter_tags_label')}
+          placeholder={t('filter_tags_all')}
           options={tags}
           selectedIds={selectedTags}
           prefix="#"
@@ -170,7 +170,7 @@ export default function FilterBar({
             }`}
           >
             <Check size={14} />
-            <span>{lang === 'uz' ? 'Qo‘llash' : 'Применить'}</span>
+            <span>{t('filter_apply')}</span>
           </button>
           <button
             type="button"

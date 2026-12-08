@@ -1,18 +1,17 @@
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useParams } from 'react-router-dom';
+import { Search, Inbox } from 'lucide-react';
 import { userApi, FilterParams } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
-import ThemeToggle from '../components/ThemeToggle';
-import LanguageSwitcher from '../components/LanguageSwitcher';
 import { ManagerFilter } from '../components/ManagerFilter';
 import { decodeJwt } from '../lib/jwt';
 
 export default function SearchPage() {
-  const { role, logout } = useAuth();
+  const { role } = useAuth();
   const { accountId: paramAccountId } = useParams();
-  const { t, lang } = useLanguage();
+  const { t } = useLanguage();
   const nav = useNavigate();
   const [q, setQ] = useState('');
   const [submitted, setSubmitted] = useState('');
@@ -57,32 +56,37 @@ export default function SearchPage() {
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-6">
       <div className="max-w-5xl mx-auto">
-
-
-        <h1 className="text-2xl font-bold mb-4 text-slate-900 dark:text-slate-100">{t('search_title')}</h1>
+        <h1 className="text-2xl font-bold mb-4 text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+          <Search size={22} className="text-indigo-500 shrink-0" />
+          <span>{t('search_title')}</span>
+        </h1>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-lg shadow-sm mb-4 flex gap-2">
-          <input
-            type="text"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                setSubmitted(q);
-                setPage(1);
-              }
-            }}
-            placeholder={t('search_placeholder')}
-            className="flex-1 p-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded focus:ring-2 focus:ring-blue-500 outline-none"
-          />
+          <div className="relative flex-1">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  setSubmitted(q);
+                  setPage(1);
+                }
+              }}
+              placeholder={t('search_placeholder')}
+              className="w-full pl-9 pr-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 rounded focus:ring-2 focus:ring-blue-500 outline-none"
+            />
+          </div>
           <button
             onClick={() => {
               setSubmitted(q);
               setPage(1);
             }}
-            className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 transition-colors font-medium cursor-pointer"
+            className="inline-flex items-center gap-1.5 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 transition-colors font-medium cursor-pointer"
           >
-            {t('search_btn')}
+            <Search size={15} />
+            <span>{t('search_btn')}</span>
           </button>
         </div>
 
@@ -129,10 +133,10 @@ export default function SearchPage() {
                           }`}
                         >
                           {l.status === 'won'
-                            ? (lang === 'uz' ? 'Muvaffaqiyatli' : 'Успешно')
+                            ? t('status_won')
                             : l.status === 'lost'
-                            ? (lang === 'uz' ? 'Rad etilgan' : 'Отказ')
-                            : (lang === 'uz' ? 'Ishda' : 'В работе')}
+                            ? t('status_lost')
+                            : t('status_open')}
                         </span>
                       </td>
                       <td className="p-3 text-slate-800 dark:text-slate-200">
@@ -153,7 +157,7 @@ export default function SearchPage() {
                 {t('prev_page')}
               </button>
               <span className="text-slate-600 dark:text-slate-400">
-                {t('page_x_of_y', { page, total: totalPages })} · {lang === 'uz' ? 'Jami' : 'Всего'}: {results.data.total}
+                {t('page_x_of_y', { page, total: totalPages })} · {t('total_count_label')} {results.data.total}
               </span>
               <button
                 onClick={() => setPage(Math.min(totalPages, page + 1))}
@@ -167,8 +171,9 @@ export default function SearchPage() {
         )}
 
         {results.data && results.data.items?.length === 0 && submitted.length >= 2 && (
-          <div className="text-center text-slate-500 dark:text-slate-400 py-8">
-            {t('not_found')}
+          <div className="flex flex-col items-center justify-center gap-2 text-slate-500 dark:text-slate-400 py-10">
+            <Inbox size={26} className="opacity-60" />
+            <span>{t('not_found')}</span>
           </div>
         )}
       </div>

@@ -45,8 +45,6 @@ export const analyticsApi = {
     const qs = p.toString();
     return baseApi<any>(`/analytics/${accountId}${qs ? `?${qs}` : ''}`);
   },
-  triggerEnrich: (accountId: number) =>
-    baseApi<{ ok: boolean; message: string }>(`/analytics/${accountId}/enrich`, { method: 'POST' }),
   pipelines: (accountId: number) =>
     baseApi<{ items: any[]; dataFreshness: any }>(`/accounts/${accountId}/pipelines`),
   tags: (accountId: number) =>

@@ -1,4 +1,5 @@
 import React from 'react';
+import { User } from 'lucide-react';
 import { useLanguage } from '../i18n/LanguageContext';
 
 export interface ManagerItem {
@@ -72,14 +73,14 @@ export const ManagerFilter: React.FC<ManagerFilterProps> = ({
               key={m.id}
               type="button"
               onClick={() => handleToggleManager(m.id)}
-              className={`px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium border transition-colors cursor-pointer ${
                 isSelected
                   ? 'bg-purple-600 text-white border-purple-600 shadow-sm'
                   : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-750'
               }`}
             >
-              {showIcon && <span className="mr-1">👤</span>}
-              {m.name}
+              {showIcon && <User size={13} className="shrink-0" />}
+              <span>{m.name}</span>
             </button>
           );
         })}

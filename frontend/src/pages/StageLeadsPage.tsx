@@ -1,21 +1,20 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowLeft, Layers, Inbox } from 'lucide-react';
 import { userApi, FilterParams } from '../api/client';
 import { formatDate } from '../lib/utils';
 import { useAuth } from '../auth/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
-import ThemeToggle from '../components/ThemeToggle';
-import LanguageSwitcher from '../components/LanguageSwitcher';
 
 export default function StageLeadsPage() {
   const { stageId } = useParams();
   const nav = useNavigate();
-  const { role, logout } = useAuth();
-  const { t, lang } = useLanguage();
+  const { role } = useAuth();
+  const { t } = useLanguage();
   const [searchParams] = useSearchParams();
-  const tagIds = (searchParams.get('tags') || '').split(',').filter(Boolean).map(Number).filter(n => !isNaN(n));
-  const managerIds = (searchParams.get('managers') || '').split(',').filter(Boolean).map(Number).filter(n => !isNaN(n) && n > 0);
+  const tagIds = (searchParams.get('tags') || '').split(',').filter(Boolean).map(Number).filter((n) => !isNaN(n));
+  const managerIds = (searchParams.get('managers') || '').split(',').filter(Boolean).map(Number).filter((n) => !isNaN(n) && n > 0);
   const status = searchParams.get('status') || undefined;
   const dateFrom = searchParams.get('dateFrom') || undefined;
   const dateTo = searchParams.get('dateTo') || undefined;
@@ -42,22 +41,25 @@ export default function StageLeadsPage() {
         <div className="flex justify-between items-center mb-6">
           <button
             onClick={() => nav(-1)}
-            className="text-sm text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-sm text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
           >
-            {t('back')}
+            <ArrowLeft size={16} />
+            <span>{t('back_label')}</span>
           </button>
-
         </div>
 
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100">
-            {leads.data?.stage?.name
-              ? `${t('stage_leads_title')}: ${leads.data.stage.name}`
-              : t('stage_leads_title')}
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+            <Layers size={22} className="text-indigo-500 shrink-0" />
+            <span>
+              {leads.data?.stage?.name
+                ? `${t('stage_leads_title')}: ${leads.data.stage.name}`
+                : t('stage_leads_title')}
+            </span>
           </h1>
           {leads.data?.total !== undefined && (
             <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
-              {lang === 'uz' ? 'Jami:' : 'Всего:'} <strong className="text-slate-800 dark:text-slate-200">{leads.data.total}</strong>
+              {t('total_count_label')} <strong className="text-slate-800 dark:text-slate-200">{leads.data.total}</strong>
             </span>
           )}
         </div>
@@ -118,8 +120,11 @@ export default function StageLeadsPage() {
               ))}
               {leads.data && leads.data.items?.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-slate-500 dark:text-slate-400">
-                    {lang === 'uz' ? 'Ushbu bosqichda faol bitimlar yo‘q' : 'На этом этапе сейчас нет активных сделок'}
+                  <td colSpan={6} className="p-10 text-center text-slate-500 dark:text-slate-400">
+                    <div className="flex flex-col items-center gap-2">
+                      <Inbox size={26} className="opacity-60" />
+                      <span>{t('stage_leads_empty')}</span>
+                    </div>
                   </td>
                 </tr>
               )}

@@ -1,22 +1,34 @@
 import { useQuery } from '@tanstack/react-query';
 import { useParams, useNavigate } from 'react-router-dom';
+import {
+  ArrowLeft,
+  Briefcase,
+  Calendar,
+  DollarSign,
+  User,
+  Layers,
+  AlertCircle,
+} from 'lucide-react';
 import { userApi } from '../api/client';
 import { formatDate } from '../lib/utils';
-import { useAuth } from '../auth/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
-import ThemeToggle from '../components/ThemeToggle';
-import LanguageSwitcher from '../components/LanguageSwitcher';
 
 export default function LeadDetailPage() {
   const { leadId } = useParams();
   const nav = useNavigate();
-  const { logout } = useAuth();
-  const { t, formatDuration, lang } = useLanguage();
+  const { t, formatDuration } = useLanguage();
 
   const data = useQuery({
     queryKey: ['lead', leadId],
     queryFn: () => userApi.leadHistory(parseInt(leadId!, 10)),
   });
+
+  const getStatusLabel = (st: string | undefined) => {
+    if (st === 'open') return t('status_open');
+    if (st === 'won') return t('status_won');
+    if (st === 'lost') return t('status_lost');
+    return st || '—';
+  };
 
   if (data.isLoading) {
     return (
@@ -29,12 +41,16 @@ export default function LeadDetailPage() {
   if (data.isError || !data.data) {
     return (
       <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-8 flex flex-col items-center justify-center gap-4">
-        <div className="text-red-500 font-medium">{t('error') || (lang === 'uz' ? 'Bitim ma’lumotlarini yuklab bo‘lmadi' : 'Не удалось загрузить данные по сделке')}</div>
+        <div className="flex items-center gap-2 text-red-500 font-medium">
+          <AlertCircle size={18} />
+          <span>{t('lead_load_error')}</span>
+        </div>
         <button
           onClick={() => nav(-1)}
-          className="text-sm text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+          className="inline-flex items-center gap-1.5 text-sm text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
         >
-          {t('back')}
+          <ArrowLeft size={16} />
+          <span>{t('back_label')}</span>
         </button>
       </div>
     );
@@ -51,16 +67,20 @@ export default function LeadDetailPage() {
         <div className="flex justify-between items-center mb-6">
           <button
             onClick={() => nav(-1)}
-            className="text-sm text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+            className="inline-flex items-center gap-1.5 text-sm text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
           >
-            {t('back')}
+            <ArrowLeft size={16} />
+            <span>{t('back_label')}</span>
           </button>
         </div>
 
         {/* Lead card */}
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-lg shadow-sm mb-6">
-          <h1 className="text-2xl font-bold mb-4 text-slate-900 dark:text-slate-100">{lead.name || '—'}</h1>
-          <div className="grid grid-cols-2 gap-4 text-sm">
+          <h1 className="text-2xl font-bold mb-4 text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
+            <Briefcase size={22} className="text-indigo-500 shrink-0" />
+            <span>{lead.name || '—'}</span>
+          </h1>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-sm">
             <div>
               <span className="text-slate-500 dark:text-slate-400">{t('lead_id')} </span>
               <span className="font-mono text-slate-800 dark:text-slate-200">
@@ -69,21 +89,34 @@ export default function LeadDetailPage() {
             </div>
             <div>
               <span className="text-slate-500 dark:text-slate-400">{t('lead_status')} </span>
-              <span className="font-semibold text-slate-800 dark:text-slate-200">{lead.status || '—'}</span>
+              <span
+                className={`inline-block px-2 py-0.5 rounded text-xs font-semibold ${
+                  lead.status === 'won'
+                    ? 'bg-green-100 dark:bg-green-950/70 text-green-800 dark:text-green-300'
+                    : lead.status === 'lost'
+                    ? 'bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-300'
+                    : 'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300'
+                }`}
+              >
+                {getStatusLabel(lead.status)}
+              </span>
             </div>
-            <div>
+            <div className="flex items-center gap-1.5">
+              <DollarSign size={14} className="text-slate-400 shrink-0" />
               <span className="text-slate-500 dark:text-slate-400">{t('lead_price')} </span>
               <span className="font-medium text-slate-800 dark:text-slate-200">
                 {lead.price ? Number(lead.price).toLocaleString() : '—'}
               </span>
             </div>
-            <div>
+            <div className="flex items-center gap-1.5">
+              <Calendar size={14} className="text-slate-400 shrink-0" />
               <span className="text-slate-500 dark:text-slate-400">{t('lead_created')} </span>
               <span className="text-slate-800 dark:text-slate-200">
                 {formatDate(lead.crm_created_at || lead.crmCreatedAt, 'dd.MM.yyyy HH:mm')}
               </span>
             </div>
-            <div className="col-span-2">
+            <div className="sm:col-span-2 flex items-center gap-1.5">
+              <User size={14} className="text-slate-400 shrink-0" />
               <span className="text-slate-500 dark:text-slate-400">{t('lead_manager')} </span>
               <span className="text-slate-800 dark:text-slate-200">
                 {lead.responsibleUser?.name || lead.managerName || lead.manager_name || lead.responsible_name || '—'}
@@ -109,7 +142,10 @@ export default function LeadDetailPage() {
         </div>
 
         {/* Stage history */}
-        <h2 className="text-lg font-bold mb-3 text-slate-900 dark:text-slate-100">{t('stage_history_title')}</h2>
+        <h2 className="text-lg font-bold mb-3 text-slate-900 dark:text-slate-100 flex items-center gap-2">
+          <Layers size={18} className="text-indigo-500" />
+          <span>{t('stage_history_title')}</span>
+        </h2>
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-x-auto mb-6">
           <table className="w-full text-sm">
             <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200">
@@ -150,17 +186,17 @@ export default function LeadDetailPage() {
         {skips.length > 0 && (
           <>
             <h2 className="text-lg font-bold mb-3 text-slate-900 dark:text-slate-100">
-              {lang === 'uz' ? 'Sakrab o‘tilgan bosqichlar' : 'Перепрыгнутые этапы'}
+              {t('skipped_stages_title')}
             </h2>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200">
                   <tr>
-                    <th className="p-3 text-left">{lang === 'uz' ? 'Qachon' : 'Когда'}</th>
-                    <th className="p-3 text-left">{lang === 'uz' ? 'Qayerdan' : 'Из'}</th>
-                    <th className="p-3 text-left">{lang === 'uz' ? 'Qayerga' : 'В'}</th>
-                    <th className="p-3 text-left">{lang === 'uz' ? 'O‘tkazib yuborilgan' : 'Пропущен'}</th>
-                    <th className="p-3 text-left">{lang === 'uz' ? 'Yo‘nalish' : 'Направление'}</th>
+                    <th className="p-3 text-left">{t('col_when')}</th>
+                    <th className="p-3 text-left">{t('col_from')}</th>
+                    <th className="p-3 text-left">{t('col_to')}</th>
+                    <th className="p-3 text-left">{t('col_skipped')}</th>
+                    <th className="p-3 text-left">{t('col_direction')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -180,9 +216,9 @@ export default function LeadDetailPage() {
                         <td className="p-3 font-semibold text-amber-600 dark:text-amber-400">{skippedStage}</td>
                         <td className="p-3 text-slate-700 dark:text-slate-300">
                           {s.direction === 'forward'
-                            ? (lang === 'uz' ? 'Oldinga' : 'Вперед')
+                            ? t('dir_forward')
                             : s.direction === 'backward'
-                            ? (lang === 'uz' ? 'Orqaga' : 'Назад')
+                            ? t('dir_backward')
                             : s.direction}
                         </td>
                       </tr>

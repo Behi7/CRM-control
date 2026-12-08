@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DollarSign,
@@ -12,6 +12,14 @@ import {
   Sparkles,
   ChevronDown,
   Lock,
+  ChevronsUpDown,
+  ChevronsDownUp,
+  Crosshair,
+  BarChart3,
+  Table2,
+  Loader2,
+  AlertCircle,
+  Inbox,
 } from 'lucide-react';
 import { analyticsApi, FilterParams } from '../api/analytics.api';
 import { userApi } from '@/api/client';
@@ -21,11 +29,10 @@ import AiChatDrawer from '@/modules/ai_chat/components/AiChatDrawer';
 import ModuleUpsellView from '@/components/ModuleUpsellView';
 import { useFilterContext } from '@/shared/context/FilterContext';
 import FilterBar from '@/shared/components/FilterBar';
-import MultiSelectDropdown from '../components/filters/MultiSelectDropdown';
+import MultiSelectDropdown from '@/shared/components/MultiSelectDropdown';
 import StagesStatsTable from '../components/StagesStatsTable';
 import StageTimeBarChart from '../components/charts/StageTimeBarChart';
 import StageOutcomesAnalytics from '../components/charts/StageOutcomesAnalytics';
-
 
 import { AnalyticsTab, MultiSelectOption } from '../types';
 import OverviewTab from '../components/tabs/OverviewTab';
@@ -39,13 +46,13 @@ interface AnalyticsPageProps {
 }
 
 export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPageProps) {
-  const { t, lang, formatDuration } = useLanguage();
+  const { t } = useLanguage();
   const { role } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const qc = useQueryClient();
   const [chatOpen, setChatOpen] = useState(false);
   const [chatUpsellOpen, setChatUpsellOpen] = useState(false);
+  const [stagesViewMode, setStagesViewMode] = useState<'chart' | 'table'>('chart');
   const [isWideScreen, setIsWideScreen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1280 : true,
   );
@@ -77,7 +84,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
   const {
     effectiveAccountId,
     applied,
-    pipelineId,
     setPipelineId,
     applyFilters,
     pipelines,
@@ -192,13 +198,42 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
   const lossesAndLtv = data?.lossesAndLtv || { lossReasons: [], ltv: {}, riskDeals: [] };
 
   const tabLabels: Record<AnalyticsTab, { label: string; icon: any }> = {
-    overview: { label: lang === 'uz' ? 'Umumiy va Moliya' : 'Обзор и Финансы', icon: DollarSign },
-    time_stages: { label: lang === 'uz' ? 'Bosqichlar vaqti' : 'Время на этапах', icon: Clock },
-    marketing: { label: lang === 'uz' ? 'Marketing va UTM' : 'Маркетинг и Теги', icon: TagIcon },
-    losses_ltv: { label: lang === 'uz' ? 'Rad sabablari' : 'Причины отказа', icon: XCircle },
-    custom_fields: { label: lang === 'uz' ? 'AmoCRM maydonlari' : 'Кастомные поля', icon: Filter },
-    risk_audit: { label: lang === 'uz' ? 'Xavfli bitimlar' : 'Сделки в зоне риска', icon: ShieldAlert },
+    overview: { label: t('analytics_tab_overview'), icon: DollarSign },
+    time_stages: { label: t('analytics_tab_time_stages'), icon: Clock },
+    marketing: { label: t('analytics_tab_marketing'), icon: TagIcon },
+    losses_ltv: { label: t('analytics_tab_losses'), icon: XCircle },
+    custom_fields: { label: t('analytics_tab_custom_fields'), icon: Filter },
+    risk_audit: { label: t('analytics_tab_risk_audit'), icon: ShieldAlert },
   };
+
+  const stagesViewSwitcher = (
+    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+      <button
+        type="button"
+        onClick={() => setStagesViewMode('chart')}
+        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+          stagesViewMode === 'chart'
+            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+        }`}
+      >
+        <BarChart3 size={13} />
+        <span>{t('analytics_view_chart')}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setStagesViewMode('table')}
+        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+          stagesViewMode === 'table'
+            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+        }`}
+      >
+        <Table2 size={13} />
+        <span>{t('analytics_view_table')}</span>
+      </button>
+    </div>
+  );
 
   return (
     <div className="p-4 lg:p-6 mx-auto max-w-[1920px]">
@@ -206,11 +241,11 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
         {/* Main Analytics Content */}
         <div className={`space-y-6 ${chatOpen && isWideScreen ? 'flex-1 min-w-0' : 'w-full'}`}>
           {/* Unified Filter Bar with extra Sources filter */}
-          <FilterBar showStatus={true}>
+          <FilterBar showStatus={true} onResetExtra={() => setSelectedSourceIds([])}>
             {sourcesList.length > 0 && (
               <MultiSelectDropdown
-                label={lang === 'uz' ? 'Manbalar' : 'Источники'}
-                placeholder={lang === 'uz' ? 'Barcha manbalar' : 'Все источники'}
+                label={t('analytics_sources')}
+                placeholder={t('analytics_all_sources')}
                 options={sourcesList}
                 selectedIds={selectedSourceIds}
                 icon={<Target size={13} />}
@@ -247,70 +282,85 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
               {applied.pipelineId ? (
                 // Single pipeline view
                 statsQuery.isLoading ? (
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-500">
-                    {lang === 'uz' ? 'Bosqichlar vaqti yuklanmoqda...' : 'Загрузка аналитики времени на этапах...'}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
+                    <Loader2 size={24} className="animate-spin text-indigo-500" />
+                    <span>{t('analytics_stages_loading')}</span>
                   </div>
                 ) : statsQuery.isError ? (
-                  <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm">
-                    {lang === 'uz' ? 'Xatolik yuz berdi: ' : 'Ошибка загрузки этапов: '}
-                    {(statsQuery.error as any)?.message || 'Неизвестная ошибка'}
+                  <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm flex items-center gap-2.5">
+                    <AlertCircle size={18} className="shrink-0" />
+                    <span>
+                      {t('analytics_stages_error')}
+                      {(statsQuery.error as any)?.message || t('unknown_error')}
+                    </span>
                   </div>
                 ) : statsQuery.data ? (
                   <div className="space-y-4 animate-in fade-in-50 duration-200">
-                    <StageTimeBarChart
-                      items={statsQuery.data.items || []}
-                      onStageClick={handleStageClick}
-                    />
+                    <div className="flex justify-end">
+                      {stagesViewSwitcher}
+                    </div>
+                    {stagesViewMode === 'chart' ? (
+                      <StageTimeBarChart
+                        items={statsQuery.data.items || []}
+                        onStageClick={handleStageClick}
+                      />
+                    ) : (
+                      <StagesStatsTable
+                        items={statsQuery.data.items || []}
+                        onStageClick={handleStageClick}
+                      />
+                    )}
                     <StageOutcomesAnalytics
                       wonStats={statsQuery.data.wonStats}
                       lostStats={statsQuery.data.lostStats}
                       onStageClick={handleStageClick}
                     />
-                    <StagesStatsTable
-                      items={statsQuery.data.items || []}
-                      onStageClick={handleStageClick}
-                    />
-
                   </div>
                 ) : (
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-slate-500">
-                    {lang === 'uz' ? 'Tanlangan voronka bo\'yicha ma\'lumot yo\'q' : 'Нет данных по этапам для выбранной воронки'}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
+                    <Inbox size={28} className="opacity-60" />
+                    <span>{t('analytics_no_stage_data')}</span>
                   </div>
                 )
               ) : (
-                // All pipelines view (collapsed by default, expandable with chart & table)
+                // All pipelines view
                 allStatsQuery.isLoading ? (
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-500">
-                    {lang === 'uz' ? 'Barcha voronkalar bo\'yicha bosqichlar vaqti yuklanmoqda...' : 'Загрузка аналитики времени по всем воронкам...'}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
+                    <Loader2 size={24} className="animate-spin text-indigo-500" />
+                    <span>{t('analytics_all_stages_loading')}</span>
                   </div>
                 ) : allStatsQuery.isError ? (
-                  <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm">
-                    {lang === 'uz' ? 'Xatolik yuz berdi: ' : 'Ошибка загрузки этапов: '}
-                    {(allStatsQuery.error as any)?.message || 'Неизвестная ошибка'}
+                  <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm flex items-center gap-2.5">
+                    <AlertCircle size={18} className="shrink-0" />
+                    <span>
+                      {t('analytics_stages_error')}
+                      {(allStatsQuery.error as any)?.message || t('unknown_error')}
+                    </span>
                   </div>
                 ) : allStatsQuery.data?.pipelines?.length ? (
                   <div className="space-y-4">
-                    {/* Control Bar: Expand all / Collapse all */}
+                    {/* Control Bar: Expand all / Collapse all / View Switcher */}
                     <div className="flex flex-wrap items-center justify-between gap-3 px-1">
                       <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                        {lang === 'uz'
-                          ? `Jami ${allStatsQuery.data.pipelines.length} ta voronka (ochish uchun bosing)`
-                          : `Всего воронок: ${allStatsQuery.data.pipelines.length} (нажмите на воронку для просмотра графиков и деталей)`}
+                        {t('analytics_total_pipelines', { count: allStatsQuery.data.pipelines.length })}
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {stagesViewSwitcher}
                         <button
                           type="button"
                           onClick={() => expandAllPipelines(allStatsQuery.data!.pipelines.map((p) => p.pipelineId))}
-                          className="px-2.5 py-1 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 transition-colors cursor-pointer"
                         >
-                          {lang === 'uz' ? 'Barchasini ochish' : 'Развернуть все'}
+                          <ChevronsUpDown size={13} />
+                          <span>{t('analytics_expand_all')}</span>
                         </button>
                         <button
                           type="button"
                           onClick={collapseAllPipelines}
-                          className="px-2.5 py-1 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
                         >
-                          {lang === 'uz' ? 'Barchasini yopish' : 'Свернуть все'}
+                          <ChevronsDownUp size={13} />
+                          <span>{t('analytics_collapse_all')}</span>
                         </button>
                       </div>
                     </div>
@@ -324,7 +374,7 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                             key={p.pipelineId}
                             className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden transition-all"
                           >
-                            {/* Pipeline Card Header (Clickable anywhere to expand/collapse) */}
+                            {/* Pipeline Card Header */}
                             <div
                               onClick={() => togglePipelineExpand(p.pipelineId)}
                               className="px-5 py-4 bg-slate-50/80 dark:bg-slate-800/50 hover:bg-slate-100/70 dark:hover:bg-slate-800/80 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none transition-colors"
@@ -343,12 +393,12 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                                     </h3>
                                   </div>
                                   <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                    <span>{p.items?.length || 0} {lang === 'uz' ? 'bosqich' : 'этапов'}</span>
+                                    <span>{p.items?.length || 0} {t('analytics_stages_count')}</span>
                                     <span>•</span>
-                                    <span>{p.totalPassedLeads || 0} {lang === 'uz' ? 'o\'tgan' : 'прошедших'}</span>
+                                    <span>{p.totalPassedLeads || 0} {t('analytics_passed_count')}</span>
                                     <span>•</span>
                                     <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
-                                      {p.totalActiveLeads || 0} {lang === 'uz' ? 'ishda' : 'в работе'}
+                                      {p.totalActiveLeads || 0} {t('analytics_in_work')}
                                     </span>
                                   </div>
                                 </div>
@@ -362,27 +412,31 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                                     setPipelineId(p.pipelineId);
                                     applyFilters();
                                   }}
-                                  className="px-3 py-1.5 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 transition-colors cursor-pointer"
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 transition-colors cursor-pointer"
                                 >
-                                  {lang === 'uz' ? 'Faqat shu voronkani tanlash' : 'Выбрать только эту воронку'}
+                                  <Crosshair size={13} />
+                                  <span>{t('analytics_select_only_pipeline')}</span>
                                 </button>
                               </div>
                             </div>
 
-                            {/* Pipeline Stages (Chart + Table) */}
+                            {/* Pipeline Stages (Chart or Table + Outcomes) */}
                             {isExpanded && (
                               <div className="p-4 sm:p-5 space-y-4 animate-in fade-in-50 duration-200">
-                                <StageTimeBarChart
-                                  items={p.items || []}
-                                  onStageClick={handleStageClick}
-                                />
+                                {stagesViewMode === 'chart' ? (
+                                  <StageTimeBarChart
+                                    items={p.items || []}
+                                    onStageClick={handleStageClick}
+                                  />
+                                ) : (
+                                  <StagesStatsTable
+                                    items={p.items || []}
+                                    onStageClick={handleStageClick}
+                                  />
+                                )}
                                 <StageOutcomesAnalytics
                                   wonStats={p.wonStats}
                                   lostStats={p.lostStats}
-                                  onStageClick={handleStageClick}
-                                />
-                                <StagesStatsTable
-                                  items={p.items || []}
                                   onStageClick={handleStageClick}
                                 />
                               </div>
@@ -393,20 +447,25 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                     </div>
                   </div>
                 ) : (
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center text-slate-500">
-                    {lang === 'uz' ? 'Voronkalar bo\'yicha ma\'lumot topilmadi' : 'Нет данных по воронкам'}
+                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
+                    <Inbox size={28} className="opacity-60" />
+                    <span>{t('analytics_no_pipelines_data')}</span>
                   </div>
                 )
               )}
             </div>
           ) : biQuery.isLoading ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center text-slate-500">
-              {lang === 'uz' ? 'Chuqur tahlil yuklanmoqda...' : 'Загрузка глубокой аналитики AmoCRM...'}
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
+              <Loader2 size={24} className="animate-spin text-indigo-500" />
+              <span>{t('analytics_loading')}</span>
             </div>
           ) : biQuery.isError ? (
-            <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm">
-              {lang === 'uz' ? 'Xatolik yuz berdi: ' : 'Ошибка загрузки аналитики: '}
-              {(biQuery.error as any)?.message || 'Неизвестная ошибка'}
+            <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm flex items-center gap-2.5">
+              <AlertCircle size={18} className="shrink-0" />
+              <span>
+                {t('analytics_load_error')}
+                {(biQuery.error as any)?.message || t('unknown_error')}
+              </span>
             </div>
           ) : (
             <>
@@ -419,7 +478,7 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                 <CustomFieldsTab customFieldsLists={marketing.customFieldsLists || []} />
               )}
               {activeTab === 'risk_audit' && (
-                <RiskAuditTab kpis={kpis} riskDeals={lossesAndLtv.riskDeals || []} />
+                <RiskAuditTab riskDeals={lossesAndLtv.riskDeals || []} />
               )}
             </>
           )}
@@ -462,7 +521,7 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
               <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-white"></span>
             </span>
             <Sparkles size={18} className="text-yellow-300 fill-yellow-300 group-hover:scale-110 transition-transform" />
-            <span className="text-sm">{lang === 'uz' ? 'AI-Tahlilchi' : 'ИИ-Аналитик'}</span>
+            <span className="text-sm">{t('analytics_ai_btn')}</span>
           </button>
         )}
 
@@ -471,13 +530,13 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
           <button
             type="button"
             onClick={() => setChatUpsellOpen(true)}
-            title={lang === 'uz' ? 'AI-Tahlilchi (PRO Modul)' : 'ИИ-Аналитик (PRO Модуль)'}
+            title={t('analytics_ai_upsell_title')}
             className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 px-4 py-3 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold shadow-md hover:shadow-lg border border-slate-300 dark:border-slate-700 transition-all cursor-pointer group"
           >
             <Lock size={16} className="text-amber-500" />
-            <span className="text-sm opacity-90">{lang === 'uz' ? 'AI-Tahlilchi' : 'ИИ-Аналитик'}</span>
+            <span className="text-sm opacity-90">{t('analytics_ai_btn')}</span>
             <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-              PRO
+              {t('analytics_pro_badge')}
             </span>
           </button>
         )}
@@ -501,15 +560,13 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
               </button>
               <ModuleUpsellView
                 icon={<Sparkles size={36} />}
-                moduleName={lang === 'uz' ? 'AI-Biznes tahlilchi (Chat)' : 'ИИ-Бизнес-Аналитик (Чат)'}
-                tagline={lang === 'uz' ? 'AmoCRM ma’lumotlari bo‘yicha shaxsiy aqlli maslahatchi' : 'Персональный ИИ-консультант РОПа по воронкам и продажам'}
-                description={lang === 'uz'
-                  ? 'Savdo voronkalaringizdagi to‘siqlarni aniqlash, konversiyani oshirish va menejerlar ishini yaxshilash uchun sun’iy intellektga to‘g‘ridan-to‘g‘ri savol bering.'
-                  : 'Задавайте любые вопросы по воронкам, находите точки роста конверсии и получайте мгновенные рекомендации от искусственного интеллекта.'}
+                moduleName={t('analytics_ai_upsell_name')}
+                tagline={t('analytics_ai_upsell_tagline')}
+                description={t('analytics_ai_upsell_desc')}
                 features={[
-                  lang === 'uz' ? 'Voronka bosqichlari va konversiya bo‘yicha chuqur tahlil' : 'Глубокий анализ этапов, времени зависания и причин падения конверсий',
-                  lang === 'uz' ? 'Menejerlar faoliyati bo‘yicha individual tavsiyalar' : 'Персональные рекомендации для РОПа по управлению отделом продаж',
-                  lang === 'uz' ? 'Tabiiy tilda savol berish va tezkor hisobotlar olish' : 'Интерактивный диалог на естественном языке с доступом к реальным цифрам CRM',
+                  t('analytics_ai_upsell_f1'),
+                  t('analytics_ai_upsell_f2'),
+                  t('analytics_ai_upsell_f3'),
                 ]}
               />
             </div>

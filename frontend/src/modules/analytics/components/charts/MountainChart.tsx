@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
+import { TrendingUp } from 'lucide-react';
 import { fmtCount, fmtMoney } from '../../types';
 import { useLanguage } from '../../../../i18n/LanguageContext';
-import { TrendingUp } from 'lucide-react';
 
 interface MountainPoint {
   period: string;
@@ -16,10 +16,11 @@ interface MountainPoint {
 
 interface MountainChartProps {
   timeseries: MountainPoint[];
+  viewSwitcher?: React.ReactNode;
 }
 
-export default function MountainChart({ timeseries = [] }: MountainChartProps) {
-  const { lang } = useLanguage();
+export default function MountainChart({ timeseries = [], viewSwitcher }: MountainChartProps) {
+  const { t } = useLanguage();
   const [mountainZoom, setMountainZoom] = useState<string>('last12');
   const [mountainMode, setMountainMode] = useState<'count' | 'money'>('count');
   const [hoveredPointIdx, setHoveredPointIdx] = useState<number | null>(null);
@@ -36,7 +37,7 @@ export default function MountainChart({ timeseries = [] }: MountainChartProps) {
       const y = String(p.period || '').slice(0, 4);
       if (!y) continue;
       const prev = byYearMap.get(y) || {
-        period: `${y} ${lang === 'uz' ? 'y.' : 'г.'}`,
+        period: `${y} ${t('unit_yr')}`,
         totalLeads: 0,
         wonLeads: 0,
         lostLeads: 0,
@@ -130,12 +131,29 @@ export default function MountainChart({ timeseries = [] }: MountainChartProps) {
 
   const fmtCompact = (v: number) => {
     if (mountainMode === 'money') {
-      if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(1)} ${lang === 'uz' ? 'mlrd' : 'млрд'}`;
-      if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)} ${lang === 'uz' ? 'mln' : 'млн'}`;
-      if (v >= 1_000) return `${Math.round(v / 1_000)} ${lang === 'uz' ? 'ming' : 'тыс'}`;
+      if (v >= 1_000_000_000) return `${(v / 1_000_000_000).toFixed(1)} ${t('unit_mlrd')}`;
+      if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)} ${t('unit_mln')}`;
+      if (v >= 1_000) return `${Math.round(v / 1_000)} ${t('unit_ths')}`;
     }
     return fmtCount(v);
   };
+
+  const isDaily = rawPts.length > 0 && String(rawPts[0]?.period || '').length > 7;
+  const zoomOptions = isDaily
+    ? [
+        { id: 'last6', label: `6 ${t('kpi_days_short')}` },
+        { id: 'last12', label: `12 ${t('kpi_days_short')}` },
+        { id: 'all', label: `${t('all')} (${rawPts.length})` },
+      ]
+    : [
+        { id: 'last6', label: `6 ${t('unit_months_short')}` },
+        { id: 'last12', label: `12 ${t('unit_months_short')}` },
+        { id: 'all', label: `${t('all')} (${rawPts.length})` },
+        ...(availableYears.length > 1
+          ? [{ id: 'by_year', label: t('chart_by_years') }]
+          : []),
+        ...availableYears.map((y) => ({ id: y, label: `${y} ${t('unit_yr')}` })),
+      ];
 
   return (
     <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
@@ -147,12 +165,10 @@ export default function MountainChart({ timeseries = [] }: MountainChartProps) {
           </div>
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white leading-tight">
-              {lang === 'uz' ? 'Sotuvlar grafigi va dinamika' : 'График продаж и динамика сделок'}
+              {t('chart_sales_title')}
             </h3>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {lang === 'uz'
-                ? 'Yutuqlar, rad etilishlar va tushumlar o\'zgarishi dinamikasi'
-                : 'Динамика успешных сделок, отказов и выручки по периодам'}
+              {t('chart_sales_subtitle')}
             </p>
           </div>
         </div>
@@ -160,22 +176,7 @@ export default function MountainChart({ timeseries = [] }: MountainChartProps) {
         <div className="flex flex-wrap items-center gap-2">
           {/* Zoom & Year selector pills */}
           <div className="flex flex-wrap items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-            {(rawPts.length > 0 && String(rawPts[0]?.period || '').length > 7
-              ? [
-                  { id: 'last6', label: lang === 'uz' ? '6 kun' : '6 дн.' },
-                  { id: 'last12', label: lang === 'uz' ? '12 kun' : '12 дн.' },
-                  { id: 'all', label: `${lang === 'uz' ? 'Barchasi' : 'Все'} (${rawPts.length})` },
-                ]
-              : [
-                  { id: 'last6', label: lang === 'uz' ? '6 oy' : '6 мес.' },
-                  { id: 'last12', label: lang === 'uz' ? '12 oy' : '12 мес.' },
-                  { id: 'all', label: `${lang === 'uz' ? 'Barchasi' : 'Все'} (${rawPts.length})` },
-                  ...(availableYears.length > 1
-                    ? [{ id: 'by_year', label: lang === 'uz' ? 'Yillar bo‘yicha' : 'По годам' }]
-                    : []),
-                  ...availableYears.map((y) => ({ id: y, label: `${y} ${lang === 'uz' ? 'y.' : 'г.'}` })),
-                ]
-            ).map((z) => (
+            {zoomOptions.map((z) => (
               <button
                 key={z.id}
                 type="button"
@@ -205,7 +206,7 @@ export default function MountainChart({ timeseries = [] }: MountainChartProps) {
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {lang === 'uz' ? 'Bitimlar (ta)' : 'Сделки (шт.)'}
+              {t('chart_mode_count')}
             </button>
             <button
               type="button"
@@ -216,9 +217,11 @@ export default function MountainChart({ timeseries = [] }: MountainChartProps) {
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              {lang === 'uz' ? 'Byudjet (so‘m)' : 'Бюджет (сум)'}
+              {t('chart_mode_money')}
             </button>
           </div>
+
+          {viewSwitcher}
         </div>
       </div>
 
@@ -227,10 +230,10 @@ export default function MountainChart({ timeseries = [] }: MountainChartProps) {
         <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200/70 dark:border-slate-700/70 text-xs">
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-bold">
-              {lang === 'uz' ? 'Davr:' : 'Период:'} {activePt.period}
+              {t('chart_period')} {activePt.period}
             </span>
             <span className="text-slate-500">
-              {lang === 'uz' ? 'Jami bitimlar:' : 'Всего сделок:'}{' '}
+              {t('chart_total_deals')}{' '}
               <strong className="text-slate-900 dark:text-white">{fmtCount(activePt.totalLeads)}</strong>
             </span>
           </div>
@@ -238,27 +241,27 @@ export default function MountainChart({ timeseries = [] }: MountainChartProps) {
           <div className="flex flex-wrap items-center gap-5">
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-              <span className="text-slate-500">{lang === 'uz' ? 'Muvaffaqiyatli (Won):' : 'Успешно (Won):'}</span>
+              <span className="text-slate-500">{t('chart_won_label')}</span>
               <strong className="text-emerald-600 dark:text-emerald-400 text-sm">
-                {fmtCount(activePt.wonLeads)} {lang === 'uz' ? 'ta' : 'шт.'}
+                {fmtCount(activePt.wonLeads)} {t('unit_pcs')}
               </strong>
-              <span className="text-slate-400">({fmtMoney(activePt.revenue)} {lang === 'uz' ? 'so‘m' : 'сум'})</span>
+              <span className="text-slate-400">({fmtMoney(activePt.revenue)} {t('unit_sum')})</span>
             </div>
 
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-rose-500" />
-              <span className="text-slate-500">{lang === 'uz' ? 'Rad etilgan (Bekor):' : 'Нереализовано (Отказ):'}</span>
+              <span className="text-slate-500">{t('chart_lost_label')}</span>
               <strong className="text-rose-600 dark:text-rose-400 text-sm">
-                {fmtCount(activePt.lostLeads)} {lang === 'uz' ? 'ta' : 'шт.'}
+                {fmtCount(activePt.lostLeads)} {t('unit_pcs')}
               </strong>
-              <span className="text-slate-400">({fmtMoney(activePt.lostValue)} {lang === 'uz' ? 'so‘m' : 'сум'})</span>
+              <span className="text-slate-400">({fmtMoney(activePt.lostValue)} {t('unit_sum')})</span>
             </div>
 
             <div className="flex items-center gap-1.5">
               <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
-              <span className="text-slate-500">{lang === 'uz' ? 'Ishda:' : 'В работе:'}</span>
+              <span className="text-slate-500">{t('chart_open_label')}</span>
               <strong className="text-blue-600 dark:text-blue-400 font-extrabold">
-                {fmtCount(activePt.openLeads)} {lang === 'uz' ? 'ta' : 'шт.'}
+                {fmtCount(activePt.openLeads)} {t('unit_pcs')}
               </strong>
             </div>
           </div>
@@ -475,7 +478,7 @@ export default function MountainChart({ timeseries = [] }: MountainChartProps) {
         </div>
       ) : (
         <div className="h-56 flex items-center justify-center text-xs text-slate-400">
-          {lang === 'uz' ? 'Tanlangan davr uchun ma\'lumot yo\'q' : 'Нет данных за выбранный период'}
+          {t('chart_no_data')}
         </div>
       )}
     </div>

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import {
   CheckCircle2,
   TrendingUp,
@@ -7,6 +8,10 @@ import {
   Clock,
   AlertTriangle,
   Repeat,
+  BarChart3,
+  Table2,
+  CalendarRange,
+  Inbox,
 } from 'lucide-react';
 import MountainChart from '../charts/MountainChart';
 import { fmtCount, fmtMoney } from '../../types';
@@ -44,23 +49,41 @@ interface OverviewTabProps {
 }
 
 export default function OverviewTab({ kpis, timeseries = [], lossesAndLtv }: OverviewTabProps) {
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
+  const [viewMode, setViewMode] = useState<'chart' | 'table'>('chart');
+
   if (!kpis) return null;
 
-  const totalPortfolio = (kpis.totalRevenue || 0) + (kpis.openPipelineValue || 0) + (kpis.lostRevenue || 0);
-  const wonMoneyPct = totalPortfolio > 0 ? Math.round((kpis.totalRevenue / totalPortfolio) * 1000) / 10 : 0;
-  const openMoneyPct = totalPortfolio > 0 ? Math.round((kpis.openPipelineValue / totalPortfolio) * 1000) / 10 : 0;
-  const lostMoneyPct = totalPortfolio > 0 ? Math.max(0, Math.round((100 - wonMoneyPct - openMoneyPct) * 10) / 10) : 0;
+  const isDaily = timeseries.length > 0 && String(timeseries[0]?.period || '').length > 7;
 
-  const totalDealsCount = kpis.totalLeads || 1;
-  const wonCountPct = Math.round(((kpis.wonLeads || 0) / totalDealsCount) * 1000) / 10;
-  const openCountPct = Math.round(((kpis.openLeads || 0) / totalDealsCount) * 1000) / 10;
-  const lostCountPct = Math.max(0, Math.round((100 - wonCountPct - openCountPct) * 10) / 10);
-
-  const C = 2 * Math.PI * 50;
-  const wonDash = (wonMoneyPct / 100) * C;
-  const openDash = (openMoneyPct / 100) * C;
-  const lostDash = (lostMoneyPct / 100) * C;
+  const viewSwitcher = (
+    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+      <button
+        type="button"
+        onClick={() => setViewMode('chart')}
+        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+          viewMode === 'chart'
+            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+        }`}
+      >
+        <BarChart3 size={13} />
+        <span>{t('analytics_view_chart')}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setViewMode('table')}
+        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+          viewMode === 'table'
+            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+        }`}
+      >
+        <Table2 size={13} />
+        <span>{t('analytics_view_table')}</span>
+      </button>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -68,268 +91,175 @@ export default function OverviewTab({ kpis, timeseries = [], lossesAndLtv }: Ove
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2">
-            <span>{lang === 'uz' ? 'Tushum (Muvaffaqiyatli yutilgan)' : 'Выручка (Успешно реализовано)'}</span>
+            <span>{t('kpi_revenue')}</span>
             <CheckCircle2 size={18} className="text-emerald-500" />
           </div>
           <div className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
             {fmtMoney(kpis.totalRevenue)}
           </div>
           <div className="text-xs text-slate-500 mt-1.5">
-            {lang === 'uz' ? (
-              <>Sotuv: <strong>{kpis.wonLeads}</strong> / {kpis.totalLeads} bitim</>
-            ) : (
-              <>Продаж: <strong>{kpis.wonLeads}</strong> из {kpis.totalLeads} сделок</>
-            )}
+            {t('kpi_sales_of_deals', { won: fmtCount(kpis.wonLeads), total: fmtCount(kpis.totalLeads) })}
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2">
-            <span>{lang === 'uz' ? 'Ishdagi potensial (Open Pipeline)' : 'Потенциал в работе (Open Pipeline)'}</span>
+            <span>{t('kpi_open_pipeline')}</span>
             <TrendingUp size={18} className="text-blue-500" />
           </div>
           <div className="text-2xl font-extrabold text-blue-600 dark:text-blue-400">
             {fmtMoney(kpis.openPipelineValue)}
           </div>
           <div className="text-xs text-slate-500 mt-1.5">
-            {lang === 'uz' ? (
-              <>Hozirgi faol bitimlar: <strong>{kpis.openLeads}</strong></>
-            ) : (
-              <>Активных сделок сейчас: <strong>{kpis.openLeads}</strong></>
-            )}
+            {t('kpi_active_deals', { count: fmtCount(kpis.openLeads) })}
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2">
-            <span>{lang === 'uz' ? 'Boy berilgan tushum (Rad etilgan)' : 'Упущенная выручка (Закрыто в отказ)'}</span>
+            <span>{t('kpi_lost_revenue')}</span>
             <XCircle size={18} className="text-rose-500" />
           </div>
           <div className="text-2xl font-extrabold text-rose-600 dark:text-rose-400">
             {fmtMoney(kpis.lostRevenue)}
           </div>
           <div className="text-xs text-slate-500 mt-1.5">
-            {lang === 'uz' ? (
-              <>Boy berilgan bitimlar: <strong>{kpis.lostLeads}</strong></>
-            ) : (
-              <>Потерянных сделок: <strong>{kpis.lostLeads}</strong></>
-            )}
+            {t('kpi_lost_deals', { count: fmtCount(kpis.lostLeads) })}
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2">
-            <span>{lang === 'uz' ? 'O‘rtacha va Mediana cheki (AOV)' : 'Средний и Медианный чек (AOV)'}</span>
+            <span>{t('kpi_avg_median_check')}</span>
             <DollarSign size={18} className="text-indigo-500" />
           </div>
           <div className="text-2xl font-extrabold text-slate-900 dark:text-white">
             {fmtMoney(kpis.avgCheck)}
           </div>
           <div className="text-xs text-slate-500 mt-1.5">
-            {lang === 'uz' ? (
-              <>Mediana chek: <strong>{fmtMoney(kpis.medianCheck)}</strong></>
-            ) : (
-              <>Медианный чек: <strong>{fmtMoney(kpis.medianCheck)}</strong></>
-            )}
+            {t('kpi_median_check')} <strong>{fmtMoney(kpis.medianCheck)}</strong>
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2">
-            <span>{lang === 'uz' ? 'Sotuvga konversiya (Win Rate)' : 'Конверсия в продажу (Win Rate)'}</span>
+            <span>{t('kpi_win_rate')}</span>
             <Target size={18} className="text-purple-500" />
           </div>
           <div className="text-2xl font-extrabold text-purple-600 dark:text-purple-400">
             {kpis.winRateClosed}%
           </div>
           <div className="text-xs text-slate-500 mt-1.5">
-            {lang === 'uz' ? (
-              <>Jami yaratilgan lidlardan: <strong>{kpis.winRateTotal}%</strong></>
-            ) : (
-              <>От всех созданных лидов: <strong>{kpis.winRateTotal}%</strong></>
-            )}
+            {t('kpi_from_all_leads', { rate: kpis.winRateTotal })}
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2">
-            <span>{lang === 'uz' ? 'O‘rtacha bitim sikli (Tezlik)' : 'Средний цикл сделки (Скорость)'}</span>
+            <span>{t('kpi_avg_cycle')}</span>
             <Clock size={18} className="text-amber-500" />
           </div>
           <div className="text-2xl font-extrabold text-slate-900 dark:text-white">
-            {kpis.avgCycleDays} {lang === 'uz' ? 'kun' : 'дн.'}
+            {kpis.avgCycleDays} {t('kpi_days_short')}
           </div>
           <div className="text-xs text-slate-500 mt-1.5">
-            {lang === 'uz' ? (
-              <>Rad etilishgacha o‘rtacha vaqt: <strong>{kpis.avgLossDays} kun</strong></>
-            ) : (
-              <>Среднее время до отказа: <strong>{kpis.avgLossDays} дн.</strong></>
-            )}
+            {t('kpi_avg_loss_days')} <strong>{kpis.avgLossDays} {t('kpi_days_short')}</strong>
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2">
-            <span>{lang === 'uz' ? 'CRM intizomi (Ochiq bitimlar)' : 'Дисциплина CRM (Открытые сделки)'}</span>
+            <span>{t('kpi_crm_discipline')}</span>
             <AlertTriangle size={18} className="text-orange-500" />
           </div>
           <div className="text-2xl font-extrabold text-orange-600 dark:text-orange-400">
-            {kpis.noTaskLeads} {lang === 'uz' ? 'vazifasiz' : 'без задач'}
+            {kpis.noTaskLeads} {t('kpi_no_task')}
           </div>
           <div className="text-xs text-slate-500 mt-1.5">
-            {lang === 'uz' ? (
-              <>Muddati o‘tgan vazifa bilan: <strong className="text-rose-500">{kpis.overdueTasksLeads}</strong></>
-            ) : (
-              <>С просроченной задачей: <strong className="text-rose-500">{kpis.overdueTasksLeads}</strong></>
-            )}
+            {t('kpi_overdue_task')} <strong className="text-rose-500">{kpis.overdueTasksLeads}</strong>
           </div>
         </div>
 
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
           <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 mb-2">
-            <span>{lang === 'uz' ? 'Mijozlar bazasi va LTV' : 'Клиентская база и LTV'}</span>
+            <span>{t('kpi_repeat_sales')}</span>
             <Repeat size={18} className="text-teal-500" />
           </div>
           <div className="text-2xl font-extrabold text-teal-600 dark:text-teal-400">
-            {fmtCount(lossesAndLtv?.ltv?.repeatContacts || 0)} {lang === 'uz' ? 'takroriy' : 'повторных'}
+            {fmtCount(lossesAndLtv?.ltv?.repeatContacts || 0)} {t('kpi_repeat_short')}
           </div>
           <div className="text-xs text-slate-500 mt-1.5">
-            {lang === 'uz' ? (
-              <>Jami kontaktlar: <strong>{fmtCount(lossesAndLtv?.ltv?.uniqueContacts || 0)}</strong> ({lossesAndLtv?.ltv?.repeatRatePercent || 0}% Repeat)</>
-            ) : (
-              <>Всего контактов: <strong>{fmtCount(lossesAndLtv?.ltv?.uniqueContacts || 0)}</strong> ({lossesAndLtv?.ltv?.repeatRatePercent || 0}% Repeat)</>
-            )}
+            {t('kpi_total_contacts', {
+              total: fmtCount(lossesAndLtv?.ltv?.uniqueContacts || 0),
+              rate: lossesAndLtv?.ltv?.repeatRatePercent || 0,
+            })}
           </div>
         </div>
       </div>
 
-      {/* Analytical Mountain Chart */}
-      <MountainChart timeseries={timeseries} />
-
-      {/* PORTFOLIO STRUCTURE DONUT & STACKED BAR BANNER */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
-          <div className="flex items-center gap-5">
-            <div className="relative w-28 h-28 shrink-0 flex items-center justify-center">
-              <svg viewBox="0 0 120 120" className="w-28 h-28 -rotate-90">
-                <circle cx="60" cy="60" r="50" fill="none" stroke="currentColor" className="text-slate-100 dark:text-slate-800" strokeWidth="14" />
-                <circle cx="60" cy="60" r="50" fill="none" stroke="#10b981" strokeWidth="14" strokeDasharray={`${wonDash} ${C}`} strokeDashoffset={0} />
-                <circle cx="60" cy="60" r="50" fill="none" stroke="#3b82f6" strokeWidth="14" strokeDasharray={`${openDash} ${C}`} strokeDashoffset={-wonDash} />
-                <circle cx="60" cy="60" r="50" fill="none" stroke="#f43f5e" strokeWidth="14" strokeDasharray={`${lostDash} ${C}`} strokeDashoffset={-(wonDash + openDash)} />
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                <span className="text-[9px] uppercase text-slate-400 font-semibold">Win Rate</span>
-                <span className="text-base font-extrabold text-emerald-600 dark:text-emerald-400">
-                  {kpis.winRateClosed}%
-                </span>
+      {/* Dynamics: Chart or Table view */}
+      {viewMode === 'chart' ? (
+        <MountainChart timeseries={timeseries} viewSwitcher={viewSwitcher} />
+      ) : (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+                <CalendarRange size={18} />
               </div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                {isDaily ? t('timeseries_title_days') : t('timeseries_title_months')}
+              </h2>
             </div>
-
-            <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                {lang === 'uz' ? 'Portfel va bitimlar tarkibi (%)' : 'Структура портфеля и сделок (%)'}
-              </h3>
-              <p className="text-xs text-slate-500 mt-1">
-                {lang === 'uz'
-                  ? 'Yutilgan byudjet, faol payplayn va rad etishlar nisbati'
-                  : 'Соотношение выигранного бюджета, активного пайплайна и отказов'}
-              </p>
-            </div>
+            {viewSwitcher}
           </div>
 
-          <div className="grid grid-cols-3 gap-3 text-xs">
-            <div className="p-3 rounded-xl bg-emerald-500/5 border border-emerald-500/20">
-              <div className="text-emerald-600 dark:text-emerald-400 font-bold">
-                {lang === 'uz' ? 'Muvaffaqiyatli' : 'Успешно'} ({wonMoneyPct}%)
-              </div>
-              <div className="text-sm font-extrabold text-slate-900 dark:text-white mt-0.5">{fmtMoney(kpis.totalRevenue)}</div>
-              <div className="text-[11px] text-slate-500">
-                {fmtCount(kpis.wonLeads)} {lang === 'uz' ? 'bitim' : 'сделок'} ({wonCountPct}%)
-              </div>
+          {timeseries.length === 0 ? (
+            <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
+              <Inbox size={28} className="opacity-60" />
+              <span>{t('chart_no_data')}</span>
             </div>
-            <div className="p-3 rounded-xl bg-blue-500/5 border border-blue-500/20">
-              <div className="text-blue-600 dark:text-blue-400 font-bold">
-                {lang === 'uz' ? 'Ish jarayonida' : 'В работе'} ({openMoneyPct}%)
-              </div>
-              <div className="text-sm font-extrabold text-slate-900 dark:text-white mt-0.5">{fmtMoney(kpis.openPipelineValue)}</div>
-              <div className="text-[11px] text-slate-500">
-                {fmtCount(kpis.openLeads)} {lang === 'uz' ? 'bitim' : 'сделок'} ({openCountPct}%)
-              </div>
-            </div>
-            <div className="p-3 rounded-xl bg-rose-500/5 border border-rose-500/20">
-              <div className="text-rose-600 dark:text-rose-400 font-bold">
-                {lang === 'uz' ? 'Rad etilgan' : 'В отказе'} ({lostMoneyPct}%)
-              </div>
-              <div className="text-sm font-extrabold text-slate-900 dark:text-white mt-0.5">{fmtMoney(kpis.lostRevenue)}</div>
-              <div className="text-[11px] text-slate-500">
-                {fmtCount(kpis.lostLeads)} {lang === 'uz' ? 'bitim' : 'сделок'} ({lostCountPct}%)
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex justify-between text-xs font-medium text-slate-600 dark:text-slate-300">
-              <span>
-                {lang === 'uz' ? 'Barcha bitimlar taqsimoti' : 'Распределение всех сделок'} ({fmtCount(kpis.totalLeads)} {lang === 'uz' ? 'ta' : 'шт.'}):
-              </span>
-              <span>{wonCountPct}% / {openCountPct}% / {lostCountPct}%</span>
-            </div>
-            <div className="w-full h-3.5 rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800">
-              <div style={{ width: `${wonCountPct}%` }} className="bg-emerald-500 h-full" />
-              <div style={{ width: `${openCountPct}%` }} className="bg-blue-500 h-full" />
-              <div style={{ width: `${lostCountPct}%` }} className="bg-rose-500 h-full" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Monthly / Daily Timeseries Table */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs">
-        <h2 className="text-base font-bold mb-4 text-slate-900 dark:text-white">
-          {lang === 'uz'
-            ? `Lidlar, sotuvlar va tushum dinamikasi (${timeseries[0]?.period?.length > 7 ? 'kunlar bo‘yicha' : 'oylar bo‘yicha'})`
-            : `Динамика лидов, продаж и выручки ${timeseries[0]?.period?.length > 7 ? 'по дням' : 'по месяцам'}`}
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
-              <tr>
-                <th className="p-3 text-left rounded-l-lg">
-                  {lang === 'uz'
-                    ? (timeseries[0]?.period?.length > 7 ? 'Davr (Kun)' : 'Davr (Oy)')
-                    : (timeseries[0]?.period?.length > 7 ? 'Период (День)' : 'Период (Месяц)')}
-                </th>
-                <th className="p-3 text-right">{lang === 'uz' ? 'Yangi bitimlar' : 'Новых сделок'}</th>
-                <th className="p-3 text-right">{lang === 'uz' ? 'Yutilgan (Won)' : 'Успешно (Won)'}</th>
-                <th className="p-3 text-right">{lang === 'uz' ? 'Rad (Lost)' : 'Отказ (Lost)'}</th>
-                <th className="p-3 text-right">{lang === 'uz' ? 'Ishda (Open)' : 'В работе (Open)'}</th>
-                <th className="p-3 text-right">Win Rate</th>
-                <th className="p-3 text-right rounded-r-lg">{lang === 'uz' ? 'Tushum (Won)' : 'Выручка (Won)'}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {timeseries.map((row: any) => {
-                const wr = row.totalLeads > 0 ? ((row.wonLeads / row.totalLeads) * 100).toFixed(1) : '0.0';
-                return (
-                  <tr key={row.period} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="p-3 font-semibold">{row.period}</td>
-                    <td className="p-3 text-right font-medium">{row.totalLeads}</td>
-                    <td className="p-3 text-right text-emerald-600 dark:text-emerald-400 font-semibold">
-                      {row.wonLeads}
-                    </td>
-                    <td className="p-3 text-right text-rose-500">{row.lostLeads}</td>
-                    <td className="p-3 text-right text-blue-500">{row.openLeads}</td>
-                    <td className="p-3 text-right">{wr}%</td>
-                    <td className="p-3 text-right font-bold text-slate-900 dark:text-white">
-                      {fmtMoney(row.revenue)}
-                    </td>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
+                  <tr>
+                    <th className="p-3 text-left rounded-l-lg">
+                      {isDaily ? t('col_period_day') : t('col_period_month')}
+                    </th>
+                    <th className="p-3 text-right">{t('col_new_deals')}</th>
+                    <th className="p-3 text-right">{t('col_won')}</th>
+                    <th className="p-3 text-right">{t('col_lost')}</th>
+                    <th className="p-3 text-right">{t('col_open')}</th>
+                    <th className="p-3 text-right">{t('col_conversion_pct')}</th>
+                    <th className="p-3 text-right rounded-r-lg">{t('col_revenue')}</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {timeseries.map((row: any) => {
+                    const wr = row.totalLeads > 0 ? ((row.wonLeads / row.totalLeads) * 100).toFixed(1) : '0.0';
+                    return (
+                      <tr key={row.period} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                        <td className="p-3 font-semibold">{row.period}</td>
+                        <td className="p-3 text-right font-medium">{fmtCount(row.totalLeads)}</td>
+                        <td className="p-3 text-right text-emerald-600 dark:text-emerald-400 font-semibold">
+                          {fmtCount(row.wonLeads)}
+                        </td>
+                        <td className="p-3 text-right text-rose-500">{fmtCount(row.lostLeads)}</td>
+                        <td className="p-3 text-right text-blue-500">{fmtCount(row.openLeads)}</td>
+                        <td className="p-3 text-right">{wr}%</td>
+                        <td className="p-3 text-right font-bold text-slate-900 dark:text-white">
+                          {fmtMoney(row.revenue)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
-      </div>
+      )}
     </div>
   );
 }

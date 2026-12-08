@@ -1,174 +1,188 @@
 import { useNavigate } from 'react-router-dom';
-import { AlertTriangle, ExternalLink } from 'lucide-react';
+import {
+  ShieldAlert,
+  AlertCircle,
+  Clock,
+  PauseCircle,
+  ExternalLink,
+  Inbox,
+} from 'lucide-react';
 import { useAuth } from '../../../../auth/AuthContext';
 import { useLanguage } from '../../../../i18n/LanguageContext';
-import { fmtMoney } from '../../types';
+import { fmtCount, fmtMoney } from '../../types';
 
 interface RiskAuditTabProps {
-  kpis: any;
   riskDeals: any[];
 }
 
-export default function RiskAuditTab({ kpis, riskDeals = [] }: RiskAuditTabProps) {
+export default function RiskAuditTab({ riskDeals = [] }: RiskAuditTabProps) {
   const { role } = useAuth();
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
   const navigate = useNavigate();
 
-  const riskBudget = riskDeals.reduce((acc: number, d: any) => acc + (d.price || 0), 0);
-  const openPipe = Math.max(kpis?.openPipelineValue || 0, riskBudget, 1);
-  const riskSharePct = Math.min(100, Math.round((riskBudget / openPipe) * 1000) / 10);
-  const safeSharePct = Math.max(0, Math.round((100 - riskSharePct) * 10) / 10);
+  const noTaskDeals = riskDeals.filter((d: any) => d.riskType === 'no_task');
+  const overdueDeals = riskDeals.filter((d: any) => d.riskType === 'overdue_task');
+  const staleDeals = riskDeals.filter((d: any) => d.riskType === 'stale_deal');
 
-  const noTaskBudget = riskDeals.filter((d: any) => d.riskType === 'no_task').reduce((a: number, d: any) => a + (d.price || 0), 0);
-  const overdueBudget = riskDeals.filter((d: any) => d.riskType === 'overdue_task').reduce((a: number, d: any) => a + (d.price || 0), 0);
-  const staleBudget = riskDeals.filter((d: any) => d.riskType === 'stale_deal').reduce((a: number, d: any) => a + (d.price || 0), 0);
+  const noTaskBudget = noTaskDeals.reduce((a: number, d: any) => a + (d.price || 0), 0);
+  const overdueBudget = overdueDeals.reduce((a: number, d: any) => a + (d.price || 0), 0);
+  const staleBudget = staleDeals.reduce((a: number, d: any) => a + (d.price || 0), 0);
 
   return (
-    <div className="space-y-6">
-      {/* Pipeline Risk Thermometer Card */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              {lang === 'uz'
-                ? 'Ochiq payplayn xavf termometri (xavf ostidagi byudjet %)'
-                : 'Термометр риска открытого пайплайна (% бюджета под угрозой)'}
-            </h3>
-            <p className="text-[11px] text-slate-500">
-              {lang === 'uz'
-                ? `TOP-25 muammoli bitimlardagi byudjetning barcha ochiq payplaynga nisbati (${fmtMoney(kpis?.openPipelineValue || 0)})`
-                : `Доля бюджета в ТОП-25 проблемных сделках относительно всего открытого пайплайна (${fmtMoney(kpis?.openPipelineValue || 0)})`}
-            </p>
+    <div className="space-y-5">
+      {/* 3 Compact Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-orange-200/70 dark:border-orange-900/40 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-orange-500/10 text-orange-600 dark:text-orange-400 flex items-center justify-center shrink-0">
+              <AlertCircle size={18} />
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-orange-600 dark:text-orange-400">
+                {t('risk_no_task')}
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                {fmtCount(noTaskDeals.length)} {t('unit_deals_short')}
+              </div>
+            </div>
           </div>
-          <div className="flex items-center gap-3 text-xs">
-            <span className="px-3 py-1 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold">
-              {lang === 'uz' ? 'Xavfsiz:' : 'В безопасности:'} {safeSharePct}%
-            </span>
-            <span className="px-3 py-1 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 font-bold">
-              {lang === 'uz' ? 'Xavf zonasida:' : 'В зоне риска:'} {fmtMoney(riskBudget)} ({riskSharePct}%)
-            </span>
+          <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+            {fmtMoney(noTaskBudget)}
           </div>
         </div>
 
-        <div className="w-full h-4 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-          <div
-            style={{ width: `${safeSharePct}%` }}
-            className="bg-emerald-500 h-full"
-            title={lang === 'uz' ? `Xavfsiz: ${safeSharePct}%` : `В порядке: ${safeSharePct}%`}
-          />
-          <div
-            style={{ width: `${riskSharePct}%` }}
-            className="bg-gradient-to-r from-amber-500 to-rose-600 h-full"
-            title={lang === 'uz' ? `Xavf ostida: ${riskSharePct}%` : `Под угрозой: ${riskSharePct}%`}
-          />
+        <div className="bg-white dark:bg-slate-900 border border-rose-200/70 dark:border-rose-900/40 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+              <Clock size={18} />
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-rose-600 dark:text-rose-400">
+                {t('risk_overdue_task')}
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                {fmtCount(overdueDeals.length)} {t('unit_deals_short')}
+              </div>
+            </div>
+          </div>
+          <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+            {fmtMoney(overdueBudget)}
+          </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-          <div className="p-3 rounded-xl bg-orange-500/5 border border-orange-500/20 flex items-center justify-between text-xs">
-            <span className="text-orange-600 dark:text-orange-400 font-semibold">
-              {lang === 'uz' ? 'Vazifa qo‘yilmagan:' : 'Без поставленной задачи:'}
-            </span>
-            <span className="font-bold text-slate-900 dark:text-white">{fmtMoney(noTaskBudget)}</span>
+        <div className="bg-white dark:bg-slate-900 border border-amber-200/70 dark:border-amber-900/40 rounded-2xl p-4 shadow-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+              <PauseCircle size={18} />
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                {t('risk_stale_deal')}
+              </div>
+              <div className="text-xs text-slate-500 mt-0.5">
+                {fmtCount(staleDeals.length)} {t('unit_deals_short')}
+              </div>
+            </div>
           </div>
-          <div className="p-3 rounded-xl bg-rose-500/5 border border-rose-500/20 flex items-center justify-between text-xs">
-            <span className="text-rose-600 dark:text-rose-400 font-semibold">
-              {lang === 'uz' ? 'Vazifa muddati o‘tgan:' : 'С просроченной задачей:'}
-            </span>
-            <span className="font-bold text-slate-900 dark:text-white">{fmtMoney(overdueBudget)}</span>
-          </div>
-          <div className="p-3 rounded-xl bg-amber-500/5 border border-amber-500/20 flex items-center justify-between text-xs">
-            <span className="text-amber-600 dark:text-amber-400 font-semibold">
-              {lang === 'uz' ? '14 kundan ortiq harakatsiz:' : 'Без движения > 14 дней:'}
-            </span>
-            <span className="font-bold text-slate-900 dark:text-white">{fmtMoney(staleBudget)}</span>
+          <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+            {fmtMoney(staleBudget)}
           </div>
         </div>
       </div>
 
+      {/* TOP-25 Risk Deals Table */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
-        <div>
-          <h3 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <AlertTriangle size={18} className="text-amber-500" />
-            <span>
-              {lang === 'uz'
-                ? 'Audit: Xavf zonasidagi yuqori byudjetli TOP-25 ochiq bitimlar'
-                : 'Аудит: ТОП-25 открытых сделок с высоким бюджетом в зоне риска'}
-            </span>
-          </h3>
-          <p className="text-xs text-slate-500">
-            {lang === 'uz'
-              ? 'ROP zudlik bilan nazorat qilishi kerak bo‘lgan faol bitimlar (vazifa qo‘yilmagan, vazifa muddati o‘tgan yoki 14 kundan ortiq harakat yo‘q)'
-              : 'Активные сделки, требующие немедленного контроля РОПа (нет поставленной задачи, задача просрочена или нет движения более 14 дней)'}
-          </p>
+        <div className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+            <ShieldAlert size={18} />
+          </div>
+          <div>
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+              {t('risk_table_title')}
+            </h3>
+            <p className="text-xs text-slate-500">
+              {t('risk_table_subtitle')}
+            </p>
+          </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs">
-            <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
-              <tr>
-                <th className="p-3 text-left">{lang === 'uz' ? 'Bitim' : 'Сделка'}</th>
-                <th className="p-3 text-left">{lang === 'uz' ? 'Bosqich' : 'Этап'}</th>
-                <th className="p-3 text-left">{lang === 'uz' ? 'Mas’ul' : 'Ответственный'}</th>
-                <th className="p-3 text-right">{lang === 'uz' ? 'Byudjet' : 'Бюджет'}</th>
-                <th className="p-3 text-right">{lang === 'uz' ? 'Harakatsiz' : 'Без движения'}</th>
-                <th className="p-3 text-left">{lang === 'uz' ? 'Xavf sababi' : 'Причина риска'}</th>
-                <th className="p-3 text-right">{lang === 'uz' ? 'Amal' : 'Действие'}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {riskDeals.map((deal: any) => (
-                <tr key={deal.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                  <td className="p-3 font-semibold text-slate-900 dark:text-white">
-                    <button
-                      onClick={() =>
-                        navigate(role === 'admin' ? `/admin/lead/${deal.id}` : `/lead/${deal.id}`)
-                      }
-                      className="hover:text-blue-500 text-left cursor-pointer"
-                    >
-                      {deal.name}
-                    </button>
-                  </td>
-                  <td className="p-3 text-slate-600 dark:text-slate-300">{deal.stageName}</td>
-                  <td className="p-3 font-medium">{deal.managerName}</td>
-                  <td className="p-3 text-right font-bold text-slate-900 dark:text-white">
-                    {fmtMoney(deal.price)}
-                  </td>
-                  <td className="p-3 text-right text-slate-500">
-                    {deal.idleDays} {lang === 'uz' ? 'kun' : 'дн.'}
-                  </td>
-                  <td className="p-3">
-                    {deal.riskType === 'no_task' && (
-                      <span className="px-2 py-0.5 rounded-md bg-orange-500/10 text-orange-600 dark:text-orange-400 font-semibold">
-                        {lang === 'uz' ? 'Vazifa qo‘yilmagan' : 'Нет поставленной задачи'}
-                      </span>
-                    )}
-                    {deal.riskType === 'overdue_task' && (
-                      <span className="px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 font-semibold">
-                        {lang === 'uz' ? 'Vazifa muddati o‘tgan' : 'Задача просрочена'}
-                      </span>
-                    )}
-                    {deal.riskType === 'stale_deal' && (
-                      <span className="px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold">
-                        {lang === 'uz' ? '14 kundan ortiq to‘xtab qolgan' : 'Зависла > 14 дней'}
-                      </span>
-                    )}
-                  </td>
-                  <td className="p-3 text-right">
-                    <a
-                      href={deal.crmUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
-                    >
-                      <span>AmoCRM</span>
-                      <ExternalLink size={12} />
-                    </a>
-                  </td>
+        {riskDeals.length === 0 ? (
+          <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
+            <Inbox size={28} className="opacity-60" />
+            <span>{t('risk_empty')}</span>
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
+                <tr>
+                  <th className="p-3 text-left rounded-l-lg">{t('risk_col_deal')}</th>
+                  <th className="p-3 text-left">{t('col_stage')}</th>
+                  <th className="p-3 text-left">{t('risk_col_manager')}</th>
+                  <th className="p-3 text-right">{t('risk_col_budget')}</th>
+                  <th className="p-3 text-right">{t('risk_col_idle')}</th>
+                  <th className="p-3 text-left">{t('risk_col_reason')}</th>
+                  <th className="p-3 text-right rounded-r-lg">{t('risk_col_action')}</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {riskDeals.map((deal: any) => (
+                  <tr key={deal.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
+                    <td className="p-3 font-semibold text-slate-900 dark:text-white">
+                      <button
+                        onClick={() =>
+                          navigate(role === 'admin' ? `/admin/lead/${deal.id}` : `/lead/${deal.id}`)
+                        }
+                        className="hover:text-blue-500 text-left cursor-pointer"
+                      >
+                        {deal.name}
+                      </button>
+                    </td>
+                    <td className="p-3 text-slate-600 dark:text-slate-300">{deal.stageName}</td>
+                    <td className="p-3 font-medium">{deal.managerName}</td>
+                    <td className="p-3 text-right font-bold text-slate-900 dark:text-white">
+                      {fmtMoney(deal.price)}
+                    </td>
+                    <td className="p-3 text-right text-slate-500">
+                      {deal.idleDays} {t('kpi_days_short')}
+                    </td>
+                    <td className="p-3">
+                      {deal.riskType === 'no_task' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-orange-500/10 text-orange-600 dark:text-orange-400 font-semibold">
+                          <AlertCircle size={12} />
+                          <span>{t('risk_no_task')}</span>
+                        </span>
+                      )}
+                      {deal.riskType === 'overdue_task' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-600 dark:text-rose-400 font-semibold">
+                          <Clock size={12} />
+                          <span>{t('risk_overdue_task')}</span>
+                        </span>
+                      )}
+                      {deal.riskType === 'stale_deal' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold">
+                          <PauseCircle size={12} />
+                          <span>{t('risk_stale_deal')}</span>
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3 text-right">
+                      <a
+                        href={deal.crmUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                      >
+                        <span>AmoCRM</span>
+                        <ExternalLink size={12} />
+                      </a>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

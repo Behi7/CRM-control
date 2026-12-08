@@ -1,4 +1,3 @@
-import React from 'react';
 import { Clock, ChevronRight, Zap } from 'lucide-react';
 import { useLanguage } from '../../../../i18n/LanguageContext';
 import { StageStatItem } from '../StagesStatsTable';
@@ -9,7 +8,7 @@ interface StageTimeBarChartProps {
 }
 
 export default function StageTimeBarChart({ items = [], onStageClick }: StageTimeBarChartProps) {
-  const { lang, formatDuration } = useLanguage();
+  const { t, formatDuration } = useLanguage();
 
   const workingStages = items.filter(
     (s) => s.externalId !== '142' && s.externalId !== '143',
@@ -25,7 +24,6 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
     0,
   );
 
-
   if (workingStages.length === 0) {
     return null;
   }
@@ -40,12 +38,10 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
           </div>
           <div>
             <h4 className="font-bold text-sm text-slate-900 dark:text-white leading-tight">
-              {lang === 'uz' ? 'Bosqichlar tezligi' : 'Скорость прохождения этапов'}
+              {t('stage_speed_title')}
             </h4>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {lang === 'uz'
-                ? 'Bosqichlar bo\'yicha o\'rtacha vaqt va ayni paytdagi yuklama'
-                : 'Среднее время нахождения сделки на этапах и текущая нагрузка'}
+              {t('stage_speed_subtitle')}
             </p>
           </div>
         </div>
@@ -56,7 +52,7 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
             <div className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 flex items-center gap-1.5">
               <Zap size={13} className="text-indigo-500" />
               <span>
-                {lang === 'uz' ? 'Jami sikl: ' : 'Суммарный цикл: '}
+                {t('stage_total_cycle')}{' '}
                 <strong className="font-bold">{formatDuration(totalCycleSeconds)}</strong>
               </span>
             </div>
@@ -75,7 +71,7 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
               key={stage.stageId}
               onClick={() => onStageClick && onStageClick(stage.stageId)}
               className="group p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-indigo-400/60 dark:hover:border-indigo-500/60 transition-all cursor-pointer shadow-2xs hover:shadow-xs"
-              title={`${stage.name}: ${formatDuration(stage.avgSecondsActual)} (${stage.activeLeadsCount} ${lang === 'uz' ? 'ishda' : 'в работе'}, ${stage.leadsCount} ${lang === 'uz' ? 'o‘tdi' : 'прошло'})`}
+              title={`${stage.name}: ${formatDuration(stage.avgSecondsActual)} (${stage.activeLeadsCount} ${t('analytics_in_work')}, ${stage.leadsCount} ${t('stage_passed')})`}
             >
               {/* Stage Title and Badges Row */}
               <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -91,16 +87,16 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
                 <div className="flex items-center gap-2 shrink-0 text-xs">
                   {stage.activeLeadsCount > 0 ? (
                     <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
-                      {stage.activeLeadsCount} {lang === 'uz' ? 'ishda' : 'в работе'}
+                      {stage.activeLeadsCount} {t('analytics_in_work')}
                     </span>
                   ) : (
                     <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                      0 {lang === 'uz' ? 'ishda' : 'в работе'}
+                      0 {t('analytics_in_work')}
                     </span>
                   )}
                   <span className="text-[11px] text-slate-400">•</span>
                   <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {stage.leadsCount} {lang === 'uz' ? 'o\'tdi' : 'прошло'}
+                    {stage.leadsCount} {t('stage_passed')}
                   </span>
                   <ChevronRight size={14} className="text-slate-400 group-hover:translate-x-0.5 transition-transform" />
                 </div>
@@ -124,7 +120,7 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
                 {/* Duration label outside if bar is too narrow */}
                 {(durSeconds === 0 || widthPct < 20) && (
                   <span className="ml-2 text-[11px] font-semibold text-slate-600 dark:text-slate-400 select-none">
-                    {durSeconds > 0 ? formatDuration(stage.avgSecondsActual) : (lang === 'uz' ? '0 soniya' : '0 сек')}
+                    {durSeconds > 0 ? formatDuration(stage.avgSecondsActual) : t('stage_zero_sec')}
                   </span>
                 )}
               </div>
@@ -135,4 +131,3 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
     </div>
   );
 }
-
