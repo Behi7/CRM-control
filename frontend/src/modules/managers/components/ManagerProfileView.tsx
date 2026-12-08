@@ -108,9 +108,24 @@ export default function ManagerProfileView({
               </div>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white truncate">
-                    {manager.managerName}
-                  </h2>
+                  {managers.length > 1 ? (
+                    <select
+                      value={manager.managerId}
+                      onChange={(e) => onSelectManager(Number(e.target.value))}
+                      aria-label={t('mgr_switch_manager')}
+                      className="h-9 px-3 rounded-lg text-sm sm:text-base font-semibold tracking-tight bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 text-slate-900 dark:text-white focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer max-w-[240px]"
+                    >
+                      {managers.map((m) => (
+                        <option key={m.managerId} value={m.managerId}>
+                          {m.managerName}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <h2 className="text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white truncate">
+                      {manager.managerName}
+                    </h2>
+                  )}
                   <span className="px-2 py-0.5 rounded-md text-xs font-medium tabular-nums bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60">
                     {fmtMoney(manager.revenue)} ({manager.revenueSharePercent}% {t('mgr_of_department')})
                   </span>
@@ -123,21 +138,6 @@ export default function ManagerProfileView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {managers.length > 1 && (
-              <select
-                value={manager.managerId}
-                onChange={(e) => onSelectManager(Number(e.target.value))}
-                aria-label={t('mgr_switch_manager')}
-                className="h-9 px-3 rounded-lg text-[13px] font-medium bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer max-w-[220px]"
-              >
-                {managers.map((m) => (
-                  <option key={m.managerId} value={m.managerId}>
-                    {m.managerName}
-                  </option>
-                ))}
-              </select>
-            )}
-
             <button
               type="button"
               onClick={onExport}
