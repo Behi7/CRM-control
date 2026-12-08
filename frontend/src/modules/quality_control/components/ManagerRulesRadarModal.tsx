@@ -88,7 +88,7 @@ export default function ManagerRulesRadarModal({
   onClose,
   onExportManager,
 }: ManagerRulesRadarModalProps) {
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
   const safeInitial = initialManagerIndex >= 0 && initialManagerIndex < managers.length ? initialManagerIndex : 0;
   const [activeIndex, setActiveIndex] = useState<number>(safeInitial);
   const [hoveredRuleIdx, setHoveredRuleIdx] = useState<number | null>(null);
@@ -182,13 +182,11 @@ export default function ManagerRulesRadarModal({
                   {manager.managerName}
                 </h3>
                 <span className={`px-2.5 py-0.5 rounded-lg text-xs font-bold border ${palette.badge}`}>
-                  {lang === 'uz' ? 'Ball' : 'Балл'} {manager.avgScore > 0 ? manager.avgScore : '—'} / 100
+                  {t('qc_radar_score')} {manager.avgScore > 0 ? manager.avgScore : '—'} / 100
                 </span>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                {lang === 'uz'
-                  ? `Qoidalar bajarilishi profili • ${manager.analyzedCalls} ta tahlil qilingan qo‘ng‘iroq`
-                  : `Профиль соблюдения правил • ${manager.analyzedCalls} проанализированных звонков`}
+                {t('qc_radar_profile_sub', { count: manager.analyzedCalls })}
               </p>
             </div>
           </div>
@@ -201,7 +199,7 @@ export default function ManagerRulesRadarModal({
                 className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-blue-200 dark:border-blue-800/60 bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 dark:text-blue-300 transition-colors flex items-center gap-1.5 cursor-pointer"
               >
                 <Download size={13} />
-                {lang === 'uz' ? 'Eksport' : 'Экспорт'}
+                {t('qc_export_btn')}
               </button>
             )}
             {managers.length > 1 && count >= 3 && (
@@ -215,14 +213,14 @@ export default function ManagerRulesRadarModal({
                 }`}
               >
                 <Users size={13} />
-                {lang === 'uz' ? 'Jamoa o‘rtachasi' : 'Среднее по команде'}
+                {t('qc_team_avg')}
               </button>
             )}
             <button
               type="button"
               onClick={onClose}
               className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg cursor-pointer"
-              aria-label="Close"
+              aria-label={t('qc_close')}
             >
               <X size={20} />
             </button>
@@ -268,14 +266,10 @@ export default function ManagerRulesRadarModal({
             <div className="py-16 text-center space-y-2 text-slate-400">
               <AlertCircle size={32} className="mx-auto opacity-70" />
               <div className="text-sm font-semibold text-slate-600 dark:text-slate-300">
-                {lang === 'uz'
-                  ? 'Ushbu menejerda qoidalar bo‘yicha ma’lumot yo‘q'
-                  : 'Нет данных по выполнению правил у этого менеджера'}
+                {t('qc_radar_no_data')}
               </div>
               <p className="text-xs max-w-md mx-auto">
-                {lang === 'uz'
-                  ? 'Tanlangan filtrlar bo‘yicha tahlil qilingan qo‘ng‘iroqlar topilmadi.'
-                  : 'Для построения многоугольника нужен хотя бы один завершённый ИИ-анализ звонка по выбранным фильтрам.'}
+                {t('qc_radar_need_calls')}
               </p>
             </div>
           ) : (
@@ -448,7 +442,7 @@ export default function ManagerRulesRadarModal({
                       {showTeamAvg && managers.length > 1 && (
                         <span className="flex items-center gap-1.5">
                           <span className="w-4 border-t-2 border-dashed border-slate-500 inline-block" />
-                          {lang === 'uz' ? 'Jamoa o‘rtachasi' : 'Среднее по команде'}
+                          {t('qc_team_avg')}
                         </span>
                       )}
                     </div>
@@ -457,14 +451,10 @@ export default function ManagerRulesRadarModal({
                   <div className="py-10 px-4 text-center space-y-2 text-slate-500 dark:text-slate-400">
                     <Hexagon size={36} className="mx-auto text-indigo-500 opacity-70" />
                     <div className="text-sm font-semibold text-slate-700 dark:text-slate-200">
-                      {lang === 'uz'
-                        ? 'Ko‘pburchak uchun kamida 3 ta qoida kerak'
-                        : 'Для многоугольника нужно минимум 3 правила'}
+                      {t('qc_radar_min_rules')}
                     </div>
                     <p className="text-xs max-w-xs mx-auto">
-                      {lang === 'uz'
-                        ? `Hozircha ${count} ta qoida bo‘yicha ma’lumot bor — o‘ng tomonda batafsil ko‘rsatkichlar keltirilgan.`
-                        : `Сейчас проверено ${count} правил(а) — детальные проценты показаны в списке справа.`}
+                      {t('qc_radar_min_rules_hint', { count })}
                     </p>
                   </div>
                 )}
@@ -473,8 +463,8 @@ export default function ManagerRulesRadarModal({
               {/* Right: Rules Breakdown Table */}
               <div className="lg:col-span-5 space-y-2.5">
                 <div className="flex items-center justify-between text-xs font-bold uppercase tracking-wider text-slate-400 px-1">
-                  <span>{lang === 'uz' ? 'Qoidalar bo‘yicha bajarilish' : 'Выполнение по правилам'}</span>
-                  <span>{lang === 'uz' ? 'Foiz' : 'Процент'}</span>
+                  <span>{t('qc_radar_breakdown_title')}</span>
+                  <span>{t('qc_radar_percent')}</span>
                 </div>
 
                 <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
@@ -536,13 +526,11 @@ export default function ManagerRulesRadarModal({
 
                         <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
                           <span>
-                            {lang === 'uz'
-                              ? `Bajarildi: ${r.passedCount} / ${r.totalCount}`
-                              : `Выполнено: ${r.passedCount} из ${r.totalCount} звонков`}
+                            {t('qc_radar_passed_of', { passed: r.passedCount, total: r.totalCount })}
                           </span>
                           {showTeamAvg && managers.length > 1 && (
                             <span>
-                              {lang === 'uz' ? 'Jamoa:' : 'Команда:'} {teamPct}%
+                              {t('qc_radar_team_short')} {teamPct}%
                             </span>
                           )}
                         </div>

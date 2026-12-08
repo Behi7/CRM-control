@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Headphones, Clock, AlertTriangle, CheckCircle2, User, Hexagon, Download, FileText, Image as ImageIcon } from 'lucide-react';
+import { useState } from 'react';
+import { Headphones, Clock, AlertTriangle, CheckCircle2, User, Hexagon, Download } from 'lucide-react';
 import { QcManagerStat } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ManagerRulesRadarModal from './ManagerRulesRadarModal';
@@ -12,16 +12,6 @@ interface QcManagerCardsProps {
   isLoading?: boolean;
   accountName?: string;
   periodLabel?: string;
-}
-
-function formatDuration(seconds: number): string {
-  if (!seconds || seconds <= 0) return '0 мин';
-  const hours = Math.floor(seconds / 3600);
-  const mins = Math.floor((seconds % 3600) / 60);
-  if (hours > 0) {
-    return `${hours} ч ${mins} мин`;
-  }
-  return `${mins} мин`;
 }
 
 function formatAvgCall(seconds: number): string {
@@ -39,9 +29,19 @@ export default function QcManagerCards({
   accountName,
   periodLabel,
 }: QcManagerCardsProps) {
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
   const [radarManagerIndex, setRadarManagerIndex] = useState<number | null>(null);
   const [exportInitialIndices, setExportInitialIndices] = useState<number[] | null>(null);
+
+  const formatDuration = (seconds: number): string => {
+    if (!seconds || seconds <= 0) return t('qc_dur_zero');
+    const hours = Math.floor(seconds / 3600);
+    const mins = Math.floor((seconds % 3600) / 60);
+    if (hours > 0) {
+      return `${hours} ${t('qc_dur_h')} ${mins} ${t('qc_dur_m')}`;
+    }
+    return `${mins} ${t('qc_dur_m')}`;
+  };
 
   if (isLoading) {
     return (
@@ -59,9 +59,7 @@ export default function QcManagerCards({
   if (managers.length === 0) {
     return (
       <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 text-center text-slate-400 text-xs mb-6">
-        {lang === 'uz'
-          ? 'Menejerlar bo‘yicha qo‘ng‘iroqlar statistikasi topilmadi'
-          : 'По выбранным фильтрам нет статистики звонков по менеджерам'}
+        {t('qc_managers_empty')}
       </div>
     );
   }
@@ -76,7 +74,7 @@ export default function QcManagerCards({
       {/* Section Header with quick Radar & Export buttons */}
       <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
         <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-          {lang === 'uz' ? 'Menejerlar reytingi' : 'Показатели менеджеров'}
+          {t('qc_managers_rating')}
         </span>
         <div className="flex items-center gap-2">
           <button
@@ -85,7 +83,7 @@ export default function QcManagerCards({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 dark:border-indigo-800/60 transition-colors cursor-pointer"
           >
             <Hexagon size={14} />
-            {lang === 'uz' ? 'Qoidalar ko‘pburchagi' : 'Радар правил'}
+            <span>{t('qc_radar_btn')}</span>
           </button>
           <button
             type="button"
@@ -94,13 +92,11 @@ export default function QcManagerCards({
                 selectedIdx >= 0 ? [selectedIdx] : managers.map((_, i) => i)
               )
             }
-            title={lang === 'uz' ? 'Hisobotni eksport qilish' : 'Экспорт отчёта'}
+            title={t('qc_export_tooltip')}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 dark:text-blue-300 dark:border-blue-800/60 transition-colors cursor-pointer"
           >
             <Download size={14} />
-            <span>{lang === 'uz' ? 'Eksport' : 'Экспорт'}</span>
-            <ImageIcon size={12} className="opacity-70" />
-            <FileText size={12} className="opacity-70" />
+            <span>{t('qc_export_btn')}</span>
           </button>
         </div>
       </div>
@@ -130,7 +126,7 @@ export default function QcManagerCards({
               }`}
             >
               {/* Header: Name, Avatar & QC Score */}
-              <div className="flex items-start justify-between gap-2.5">
+              <div className="flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
                     {m.managerName
@@ -146,9 +142,6 @@ export default function QcManagerCards({
                     <h3 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate" title={m.managerName}>
                       {m.managerName}
                     </h3>
-                    <span className="text-[10px] text-slate-400 block">
-                      {lang === 'uz' ? 'Qo‘ng‘iroqlar nazorati' : 'Контроль качества'}
-                    </span>
                   </div>
                 </div>
 
@@ -160,53 +153,53 @@ export default function QcManagerCards({
 
               {/* Metrics Grid */}
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
-                {/* 1. Разговоры */}
+                {/* 1. Calls */}
                 <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2 rounded-xl">
-                  <span className="text-slate-400 block text-[10px] flex items-center gap-1">
+                  <span className="text-slate-400 text-[10px] flex items-center gap-1">
                     <Headphones size={11} className="text-blue-500" />
-                    {lang === 'uz' ? 'Suhbatlar' : 'Разговоры'}
+                    {t('qc_metric_calls')}
                   </span>
                   <div className="font-bold text-slate-800 dark:text-slate-200 text-xs mt-0.5">
                     {m.totalCalls}{' '}
                     <span className="text-[10px] font-normal text-slate-400">
-                      ({m.analyzedCalls} {lang === 'uz' ? 'tahlil' : 'ИИ'})
+                      ({m.analyzedCalls} {t('qc_metric_ai_short')})
                     </span>
                   </div>
                 </div>
 
-                {/* 2. Время на линии */}
+                {/* 2. Line duration */}
                 <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2 rounded-xl">
-                  <span className="text-slate-400 block text-[10px] flex items-center gap-1">
+                  <span className="text-slate-400 text-[10px] flex items-center gap-1">
                     <Clock size={11} className="text-purple-500" />
-                    {lang === 'uz' ? 'Liniyadagi vaqt' : 'На линии'}
+                    {t('qc_metric_line_time')}
                   </span>
                   <div className="font-bold text-slate-800 dark:text-slate-200 text-xs mt-0.5 truncate" title={formatDuration(m.totalDurationSec)}>
                     {formatDuration(m.totalDurationSec)}
                   </div>
                   <span className="text-[9px] text-slate-400 block">
-                    {lang === 'uz' ? 'o‘rtacha' : 'ср.'} {formatAvgCall(m.avgDurationSec)}
+                    {t('qc_metric_avg_short')} {formatAvgCall(m.avgDurationSec)}
                   </span>
                 </div>
 
-                {/* 3. Соблюдение регламента */}
+                {/* 3. Compliance */}
                 <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2 rounded-xl">
-                  <span className="text-slate-400 block text-[10px] flex items-center gap-1">
+                  <span className="text-slate-400 text-[10px] flex items-center gap-1">
                     <CheckCircle2 size={11} className="text-emerald-500" />
-                    {lang === 'uz' ? 'Reglament' : 'Регламент'}
+                    {t('qc_metric_rules')}
                   </span>
                   <div className="font-bold text-emerald-600 dark:text-emerald-400 text-xs mt-0.5">
                     {m.compliancePercent}%
                   </div>
                 </div>
 
-                {/* 4. Ошибки (< 50) */}
+                {/* 4. Low score calls */}
                 <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2 rounded-xl">
-                  <span className="text-slate-400 block text-[10px] flex items-center gap-1">
+                  <span className="text-slate-400 text-[10px] flex items-center gap-1">
                     <AlertTriangle size={11} className="text-rose-500" />
-                    {lang === 'uz' ? 'Xatolar (< 50)' : 'С ошибками'}
+                    {t('qc_metric_errors')}
                   </span>
                   <div className={`font-bold text-xs mt-0.5 ${m.lowScoreCalls > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}`}>
-                    {m.lowScoreCalls} {lang === 'uz' ? 'ta' : 'звонков'}
+                    {m.lowScoreCalls} {t('qc_calls_short')}
                   </div>
                 </div>
               </div>
@@ -220,7 +213,7 @@ export default function QcManagerCards({
                       e.stopPropagation();
                       setRadarManagerIndex(idx);
                     }}
-                    title={lang === 'uz' ? 'Qoidalar ko‘pburchagi' : 'Радар правил'}
+                    title={t('qc_radar_btn')}
                     className="inline-flex items-center justify-center p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/60 dark:border-indigo-800/50 transition-colors cursor-pointer"
                   >
                     <Hexagon size={14} />
@@ -231,18 +224,14 @@ export default function QcManagerCards({
                       e.stopPropagation();
                       setExportInitialIndices([idx]);
                     }}
-                    title={lang === 'uz' ? 'Hisobotni eksport qilish' : 'Экспорт отчёта'}
-                    className="inline-flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-blue-600 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200/60 dark:border-blue-800/50 transition-colors cursor-pointer"
+                    title={t('qc_export_tooltip')}
+                    className="inline-flex items-center justify-center p-1.5 rounded-lg text-blue-600 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200/60 dark:border-blue-800/50 transition-colors cursor-pointer"
                   >
                     <Download size={13} />
-                    <ImageIcon size={12} className="opacity-75" />
-                    <FileText size={12} className="opacity-75" />
                   </button>
                 </div>
                 <span className={`truncate ${isSelected ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''}`}>
-                  {isSelected
-                    ? (lang === 'uz' ? '✓ Tanlangan' : '✓ Выбран')
-                    : (lang === 'uz' ? 'Qo‘ng‘iroqlar →' : 'Звонки →')}
+                  {isSelected ? t('qc_selected') : t('qc_view_calls')}
                 </span>
               </div>
             </div>
@@ -274,4 +263,3 @@ export default function QcManagerCards({
     </div>
   );
 }
-

@@ -19,7 +19,7 @@ export default function ExportQcModal({
   periodLabel,
   onClose,
 }: ExportQcModalProps) {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const [format, setFormat] = useState<QcExportFormat>('pdf');
   const [selectedSet, setSelectedSet] = useState<Set<number>>(
     () => new Set(initialSelectedIndices.filter((i) => i >= 0 && i < managers.length))
@@ -89,12 +89,10 @@ export default function ExportQcModal({
             </div>
             <div>
               <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100">
-                {lang === 'uz' ? 'Hisobotni eksport qilish' : 'Экспорт отчёта по правилам'}
+                {t('qc_export_title')}
               </h3>
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {lang === 'uz'
-                  ? 'Rasm (JPG / PNG) yoki PDF hujjat ko‘rinishida yuklab olish'
-                  : 'Выгрузка в изображение (JPG / PNG) или PDF-документ'}
+                {t('qc_export_subtitle')}
               </p>
             </div>
           </div>
@@ -113,7 +111,7 @@ export default function ExportQcModal({
           {/* Format Selection */}
           <div className="space-y-2">
             <span className="text-xs font-bold uppercase tracking-wider text-slate-400 block">
-              {lang === 'uz' ? 'Fayl turi' : 'Формат файла'}
+              {t('qc_export_format')}
             </span>
             <div className="grid grid-cols-3 gap-2.5">
               <button
@@ -170,9 +168,7 @@ export default function ExportQcModal({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                {lang === 'uz'
-                  ? `Menejerlar (${selectedSet.size} / ${managers.length})`
-                  : `Менеджеры (${selectedSet.size} из ${managers.length})`}
+                {t('qc_export_managers_count', { selected: selectedSet.size, total: managers.length })}
               </span>
               <div className="flex items-center gap-2 text-xs">
                 <button
@@ -180,7 +176,7 @@ export default function ExportQcModal({
                   onClick={selectAll}
                   className="text-blue-600 dark:text-blue-400 hover:underline font-semibold cursor-pointer"
                 >
-                  {lang === 'uz' ? 'Barchasini tanlash' : 'Выбрать всех'}
+                  {t('select_all')}
                 </button>
                 <span className="text-slate-300 dark:text-slate-700">|</span>
                 <button
@@ -188,7 +184,7 @@ export default function ExportQcModal({
                   onClick={clearAll}
                   className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:underline cursor-pointer"
                 >
-                  {lang === 'uz' ? 'Bekor qilish' : 'Сбросить'}
+                  {t('reset')}
                 </button>
               </div>
             </div>
@@ -219,7 +215,7 @@ export default function ExportQcModal({
                     </div>
                     <div className="flex items-center gap-2 shrink-0 text-[11px]">
                       <span className="text-slate-400">
-                        {m.analyzedCalls} {lang === 'uz' ? 'tahlil' : 'ИИ'}
+                        {m.analyzedCalls} {t('qc_metric_ai_short')}
                       </span>
                       <span className="px-2 py-0.5 rounded-md font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
                         {m.avgScore > 0 ? m.avgScore : '—'}
@@ -242,9 +238,7 @@ export default function ExportQcModal({
               />
               <Users size={14} className="text-slate-400" />
               <span>
-                {lang === 'uz'
-                  ? 'Radarda jamoa o‘rtacha ko‘rsatkichini ko‘rsatish'
-                  : 'Показывать среднее по команде на радаре'}
+                {t('qc_export_include_team')}
               </span>
             </label>
           )}
@@ -252,35 +246,33 @@ export default function ExportQcModal({
 
         {/* Footer */}
         <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-end gap-2.5">
-          <button
-            type="button"
-            disabled={isExporting}
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-          >
-            {lang === 'uz' ? 'Bekor qilish' : 'Отмена'}
-          </button>
-          <button
-            type="button"
-            disabled={selectedManagers.length === 0 || isExporting}
-            onClick={handleExport}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-xs transition-colors cursor-pointer"
-          >
-            {isExporting ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : format === 'pdf' ? (
-              <FileText size={14} />
-            ) : (
-              <ImageIcon size={14} />
-            )}
-            <span>
-              {isExporting
-                ? (lang === 'uz' ? 'Yaratilmoqda...' : 'Генерация...')
-                : (lang === 'uz'
-                    ? `Yuklab olish (${selectedManagers.length})`
-                    : `Скачать (${selectedManagers.length})`)}
-            </span>
-          </button>
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {t('cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={selectedManagers.length === 0 || isExporting}
+              onClick={handleExport}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-xs transition-colors cursor-pointer"
+            >
+              {isExporting ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : format === 'pdf' ? (
+                <FileText size={14} />
+              ) : (
+                <ImageIcon size={14} />
+              )}
+              <span>
+                {isExporting
+                  ? t('qc_export_generating')
+                  : t('qc_export_download_count', { count: selectedManagers.length })}
+              </span>
+            </button>
         </div>
       </div>
     </div>

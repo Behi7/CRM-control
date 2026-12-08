@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -8,6 +8,8 @@ import {
   Loader2,
   Search,
   X,
+  PhoneCall,
+  ArrowLeft,
 } from 'lucide-react';
 import { qcApi } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
@@ -21,7 +23,7 @@ import CallDetailModal from '../components/CallDetailModal';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 
 export default function QualityControlPage() {
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
   const params = useParams<{ accountId?: string }>();
 
   const {
@@ -162,21 +164,23 @@ export default function QualityControlPage() {
   });
 
   const totalPages = Math.ceil((callsQuery.data?.total || 0) / 15) || 1;
+  const selectedManagerName =
+    selectedManagerId != null
+      ? statsQuery.data?.managersStats?.find((m) => m.managerId === selectedManagerId)?.managerName
+      : undefined;
 
   if (isQcLocked) {
     return (
       <ModuleUpsellView
         icon={<Headphones size={36} />}
-        moduleName={lang === 'uz' ? 'Qo‘ng‘iroqlar sifat nazorati (AI Speech Analytics)' : 'Контроль качества звонков (AI Речевая аналитика)'}
-        tagline={lang === 'uz' ? '100% qo‘ng‘iroqlarni neyron tarmoq orqali avtomatik tekshirish' : 'Автоматический аудит 100% звонков менеджеров нейросетью'}
-        description={lang === 'uz'
-          ? 'Menejerlaringiz savdo skriptlariga qanchalik rioya qilayotganini aniqlang, nizolarni tezda bartaraf eting va yo‘qotilayotgan mijozlarni qutqaring.'
-          : 'Выявляйте критические ошибки менеджеров, несоблюдение регламентов продаж и спасайте сделки до того, как клиент уйдёт к конкурентам.'}
+        moduleName={t('qc_upsell_name')}
+        tagline={t('qc_upsell_tagline')}
+        description={t('qc_upsell_desc')}
         features={[
-          lang === 'uz' ? '100% qo‘ng‘iroqlarni avtomatik transkripsiya qilish va tekshirish' : 'Автоматическая транскрипция и проверка 100% аудиозаписей звонков',
-          lang === 'uz' ? 'Kompaniya reglamenti va qoidalari bo‘yicha aniq ballash tizimi (0–100)' : 'Оценка звонков по чек-листам и регламенту компании (0–100 баллов)',
-          lang === 'uz' ? 'Xavfli qo‘ng‘iroqlarni aniqlash va bitimlarni qutqarish doskasi' : 'Выявление конфликтных звонков и доска спасения рискованных сделок',
-          lang === 'uz' ? 'Menejerlar reytingi va xatolar dinamikasi tahlili' : 'Рейтинг менеджеров отдела продаж и детальная аналитика ошибок',
+          t('qc_upsell_f1'),
+          t('qc_upsell_f2'),
+          t('qc_upsell_f3'),
+          t('qc_upsell_f4'),
         ]}
       />
     );
@@ -190,18 +194,17 @@ export default function QualityControlPage() {
             <Headphones size={32} />
           </div>
           <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
-            {lang === 'uz' ? 'Modul mavjud emas' : 'Модуль недоступен'}
+            {t('qc_hidden_title')}
           </h2>
           <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
-            {lang === 'uz'
-              ? 'Ushbu modul sizning hisobingiz uchun ulanmagan.'
-              : 'Этот модуль в данный момент не подключен для вашего аккаунта.'}
+            {t('qc_hidden_desc')}
           </p>
           <button
             onClick={() => navigate('/bi')}
-            className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
+            className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
           >
-            {lang === 'uz' ? 'Tahlil bo‘limiga qaytish' : 'Перейти в Аналитику продаж'}
+            <ArrowLeft size={16} />
+            <span>{t('qc_hidden_back')}</span>
           </button>
         </div>
       </div>
@@ -223,23 +226,23 @@ export default function QualityControlPage() {
           onChange={(e) => setDraftScoreFilter(e.target.value)}
           className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200"
         >
-          <option value="all">{lang === 'uz' ? 'Barcha baholar' : 'Все оценки'}</option>
-          <option value="low">{lang === 'uz' ? 'Xatolar (< 50)' : 'С ошибками (< 50)'}</option>
-          <option value="med">{lang === 'uz' ? 'O‘rtacha (50-75)' : 'Средние (50-75)'}</option>
-          <option value="high">{lang === 'uz' ? 'A’lo (> 75)' : 'Отличные (> 75)'}</option>
+          <option value="all">{t('qc_score_all')}</option>
+          <option value="low">{t('qc_score_low')}</option>
+          <option value="med">{t('qc_score_med')}</option>
+          <option value="high">{t('qc_score_high')}</option>
         </select>
 
         {/* Call status dropdown */}
         <select
           value={draftStatusFilter}
           onChange={(e) => setDraftStatusFilter(e.target.value)}
+          title={t('qc_call_status_title')}
+          aria-label={t('qc_call_status_title')}
           className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200"
         >
-          <option value="completed">{lang === 'uz' ? 'Faqat tahlil qilingan' : 'Только проанализированные'}</option>
-          <option value="pending">{lang === 'uz' ? 'Navbatda' : 'В очереди анализа'}</option>
-          <option value="all">{lang === 'uz' ? 'Barcha holatlar' : 'Все статусы звонков'}</option>
-          <option value="skipped_duration">{lang === 'uz' ? 'O‘tkazib yuborilgan (vaqt)' : 'Пропущенные по времени'}</option>
-          <option value="skipped_not_answered">{lang === 'uz' ? 'Javob berilmagan' : 'Не состоявшиеся'}</option>
+          <option value="completed">{t('qc_call_status_completed')}</option>
+          <option value="pending">{t('qc_call_status_pending')}</option>
+          <option value="all">{t('qc_call_status_all')}</option>
         </select>
 
         {/* Search input by phone or lead */}
@@ -255,17 +258,18 @@ export default function QualityControlPage() {
                 handleApplyExtra();
               }
             }}
-            placeholder={lang === 'uz' ? 'Telefon yoki bitim (Enter)...' : 'Телефон или сделка (Enter)...'}
+            placeholder={t('qc_search_placeholder')}
             className="w-full pl-8 pr-7 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium"
           />
           {draftSearch && (
             <button
+              type="button"
               onClick={() => {
                 setDraftSearch('');
                 setAppliedSearch('');
                 setPage(1);
               }}
-              className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600"
+              className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
             >
               <X size={14} />
             </button>
@@ -292,10 +296,47 @@ export default function QualityControlPage() {
 
       {/* 3. Calls Feed */}
       <div className="space-y-4">
+        {/* Feed Header with Title, Count Badge & Active Manager Filter Chip */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              <PhoneCall size={16} className="text-blue-600 dark:text-blue-400" />
+              <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                {t('qc_feed_title')}
+              </h2>
+            </div>
+            {callsQuery.data?.total !== undefined && (
+              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                {callsQuery.data.total}
+              </span>
+            )}
+            {selectedManagerId != null && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20 text-xs font-semibold">
+                <span>
+                  {t('qc_feed_manager_chip', {
+                    name: selectedManagerName || String(selectedManagerId),
+                  })}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedManagerId(null);
+                    setPage(1);
+                  }}
+                  className="hover:text-rose-500 cursor-pointer"
+                  aria-label={t('reset')}
+                >
+                  <X size={13} />
+                </button>
+              </span>
+            )}
+          </div>
+        </div>
+
         {callsQuery.isLoading ? (
           <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-400">
             <Loader2 size={28} className="animate-spin text-blue-600" />
-            <span className="text-xs">{lang === 'uz' ? 'Qo‘ng‘iroqlar yuklanmoqda...' : 'Загрузка списка звонков...'}</span>
+            <span className="text-xs">{t('qc_calls_loading')}</span>
           </div>
         ) : callsQuery.data?.items && callsQuery.data.items.length > 0 ? (
           <div className="space-y-3">
@@ -309,7 +350,7 @@ export default function QualityControlPage() {
             {totalPages > 1 && (
               <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500">
                 <span>
-                  {lang === 'uz' ? 'Jami:' : 'Всего:'} {callsQuery.data.total}
+                  {t('total_count_label')} {callsQuery.data.total}
                 </span>
                 <div className="flex items-center gap-2">
                   <button
@@ -339,12 +380,10 @@ export default function QualityControlPage() {
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 text-center text-slate-400 space-y-2">
             <Headphones size={36} className="mx-auto text-slate-300 dark:text-slate-600 mb-2" />
             <h3 className="font-bold text-slate-800 dark:text-slate-200 text-base">
-              {lang === 'uz' ? 'Qo‘ng‘iroqlar topilmadi' : 'Звонков пока нет'}
+              {t('qc_calls_empty_title')}
             </h3>
             <p className="text-xs max-w-md mx-auto">
-              {lang === 'uz'
-                ? 'Tanlangan filtrlar bo‘yicha qo‘ng‘iroqlar topilmadi yoki hali yuklanmagan.'
-                : 'По выбранным фильтрам звонков не найдено, либо воркер еще не подтянул новые звонки.'}
+              {t('qc_calls_empty_desc')}
             </p>
           </div>
         )}

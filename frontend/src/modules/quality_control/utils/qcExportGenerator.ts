@@ -252,7 +252,9 @@ function drawManagerCardOnCanvas(
   ctx.arc(avatarX, avatarY, 30, 0, Math.PI * 2);
   ctx.fill();
 
-  const initials = (manager.managerName || 'MN')
+  const fallbackInitials = lang === 'uz' ? 'MN' : 'МН';
+  const fallbackSingle = lang === 'uz' ? 'M' : 'М';
+  const initials = (manager.managerName || fallbackInitials)
     .split(/\s+/)
     .map((p) => p[0] || '')
     .slice(0, 2)
@@ -262,7 +264,7 @@ function drawManagerCardOnCanvas(
   ctx.font = `700 20px ${FONT_FAMILY}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(initials || 'M', avatarX, avatarY + 1);
+  ctx.fillText(initials || fallbackSingle, avatarX, avatarY + 1);
 
   // Manager Name & Subtitle
   ctx.textAlign = 'left';
@@ -737,7 +739,7 @@ function renderSummaryPageCanvas(opts: {
   const kpiH = 74;
   const summaryKpis = [
     { label: lang === 'uz' ? 'MENEJERLAR' : 'МЕНЕДЖЕРОВ', val: `${managers.length}`, col: '#1e293b' },
-    { label: lang === 'uz' ? 'JAMI SUHBATLAR' : 'ВСЕГО ЗВОНКОВ', val: `${totalCalls} (${totalAnalyzed} ${lang === 'uz' ? 'tahlil' : 'ИИ'})`, col: '#1e293b' },
+    { label: lang === 'uz' ? 'JAMI SUHBATLAR' : 'ВСЕГО ЗВОНКОВ', val: `${totalCalls} (${totalAnalyzed} ${lang === 'uz' ? 'SI' : 'ИИ'})`, col: '#1e293b' },
     { label: lang === 'uz' ? 'O‘RTACHA BALL' : 'СРЕДНИЙ БАЛЛ', val: `${avgScore} / 100`, col: avgScore >= 75 ? '#059669' : avgScore >= 50 ? '#d97706' : '#e11d48' },
     { label: lang === 'uz' ? 'XATOLAR (< 50)' : 'С ОШИБКАМИ (< 50)', val: `${totalLow}`, col: totalLow > 0 ? '#e11d48' : '#64748b' },
   ];
@@ -776,7 +778,7 @@ function renderSummaryPageCanvas(opts: {
   const tableW = width - padX * 2;
   const cols = [
     { title: lang === 'uz' ? 'Menejer' : 'Менеджер', x: padX + 16, align: 'left' as const },
-    { title: lang === 'uz' ? 'Suhbatlar (tahlil)' : 'Звонки (ИИ)', x: padX + 380, align: 'right' as const },
+    { title: lang === 'uz' ? 'Suhbatlar (SI)' : 'Звонки (ИИ)', x: padX + 380, align: 'right' as const },
     { title: lang === 'uz' ? 'Liniyada' : 'На линии', x: padX + 530, align: 'right' as const },
     { title: lang === 'uz' ? 'O‘rt. ball' : 'Ср. балл', x: padX + 680, align: 'right' as const },
     { title: lang === 'uz' ? 'Reglament' : 'Регламент', x: padX + 835, align: 'right' as const },

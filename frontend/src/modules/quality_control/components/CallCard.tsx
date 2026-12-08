@@ -1,5 +1,4 @@
-import React from 'react';
-import { PhoneIncoming, PhoneOutgoing, Clock, User, Play, FileText, AlertCircle, CheckCircle } from 'lucide-react';
+import { PhoneIncoming, PhoneOutgoing, Clock, User, FileText, AlertCircle, CheckCircle, Ban } from 'lucide-react';
 import { CallEvaluationItem } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 
@@ -9,7 +8,7 @@ interface CallCardProps {
 }
 
 export default function CallCard({ call, onOpenDetail }: CallCardProps) {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
 
   const formatDuration = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -29,6 +28,15 @@ export default function CallCard({ call, onOpenDetail }: CallCardProps) {
     } catch {
       return iso;
     }
+  };
+
+  const getSkippedBadgeLabel = () => {
+    if (call.status === 'skipped_duration') return t('qc_status_skipped_duration');
+    if (call.status === 'skipped_historical') return t('qc_status_skipped_historical');
+    if (call.status === 'skipped_no_audio') return t('qc_status_skipped_no_audio');
+    if (call.status === 'skipped_not_answered') return t('qc_status_skipped_not_answered');
+    if (call.status === 'failed') return t('qc_status_failed');
+    return call.skipReason || t('qc_status_skipped_generic');
   };
 
   const isCompleted = call.status === 'completed';
@@ -55,7 +63,7 @@ export default function CallCard({ call, onOpenDetail }: CallCardProps) {
                 ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/40 dark:text-blue-400'
                 : 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/40 dark:text-indigo-400'
             }`}
-            title={call.callDirection === 'in' ? (lang === 'uz' ? 'Kiruvchi' : 'Входящий') : (lang === 'uz' ? 'Chiquvchi' : 'Исходящий')}
+            title={call.callDirection === 'in' ? t('qc_dir_in') : t('qc_dir_out')}
           >
             {call.callDirection === 'in' ? <PhoneIncoming size={17} /> : <PhoneOutgoing size={17} />}
           </div>
@@ -63,7 +71,7 @@ export default function CallCard({ call, onOpenDetail }: CallCardProps) {
           <div>
             <div className="flex items-center gap-2">
               <span className="font-semibold text-sm text-slate-900 dark:text-slate-100">
-                {call.phone || (lang === 'uz' ? 'Raqam ko\'rsatilmagan' : 'Номер не указан')}
+                {call.phone || t('qc_phone_unknown')}
               </span>
               {call.pipelineName && (
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
@@ -106,14 +114,14 @@ export default function CallCard({ call, onOpenDetail }: CallCardProps) {
               {score}
             </div>
           ) : call.status === 'pending' ? (
-            <div className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800 animate-pulse">
-              {lang === 'uz' ? 'Tahlil kutilmoqda...' : 'В очереди анализа...'}
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-blue-50 dark:bg-blue-950/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800 animate-pulse">
+              <Clock size={12} className="shrink-0" />
+              <span>{t('qc_status_pending_badge')}</span>
             </div>
           ) : (
-            <div className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700">
-              {call.status === 'skipped_duration'
-                ? (lang === 'uz' ? 'Avto-tahlil oralig‘ida emas' : 'Вне авто-анализа')
-                : call.skipReason || (lang === 'uz' ? 'O\'tkazib yuborilgan' : 'Пропущен')}
+            <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-500 border border-slate-200 dark:border-slate-700">
+              <Ban size={12} className="shrink-0" />
+              <span>{getSkippedBadgeLabel()}</span>
             </div>
           )}
         </div>
@@ -143,7 +151,7 @@ export default function CallCard({ call, onOpenDetail }: CallCardProps) {
           ) : (
             <div className="flex items-center gap-1 text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
               <CheckCircle size={12} />
-              {lang === 'uz' ? 'Xatolar topilmadi, qoidalar bajarildi' : 'Грубых нарушений регламента не зафиксировано'}
+              <span>{t('qc_no_violations')}</span>
             </div>
           )}
 
@@ -151,7 +159,7 @@ export default function CallCard({ call, onOpenDetail }: CallCardProps) {
           {call.bottleneck && (
             <div className="text-xs text-slate-600 dark:text-slate-300 line-clamp-1 italic bg-slate-50 dark:bg-slate-800/40 px-2 py-1 rounded">
               <span className="font-semibold text-amber-600 dark:text-amber-400 not-italic mr-1">
-                {lang === 'uz' ? 'Zaif nuqta:' : 'Узкое место:'}
+                {t('qc_bottleneck')}
               </span>
               {call.bottleneck}
             </div>
@@ -163,10 +171,9 @@ export default function CallCard({ call, onOpenDetail }: CallCardProps) {
       <div className="mt-2.5 flex justify-end items-center gap-2 pt-1 text-xs text-blue-600 dark:text-blue-400 group-hover:opacity-100 transition-opacity">
         <span className="flex items-center gap-1 hover:underline font-medium">
           <FileText size={13} />
-          {lang === 'uz' ? 'Batafsil tahlil va audio' : 'Подробный анализ и аудио'}
+          <span>{t('qc_open_detail')}</span>
         </span>
       </div>
     </div>
   );
 }
-

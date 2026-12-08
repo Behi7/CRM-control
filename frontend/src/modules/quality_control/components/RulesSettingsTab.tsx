@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Trash2, Edit2, Check, X, ShieldAlert, Sparkles, Loader2 } from 'lucide-react';
+import { Plus, Trash2, Edit2, X, Sparkles, Loader2, SlidersHorizontal, Inbox } from 'lucide-react';
 import { qcApi, QcRule } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 
@@ -11,7 +11,7 @@ interface RulesSettingsTabProps {
 }
 
 export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: RulesSettingsTabProps) {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const queryClient = useQueryClient();
 
   const [selectedPipelineId, setSelectedPipelineId] = useState<number | undefined>(
@@ -107,10 +107,11 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
   return (
     <div className="space-y-6 max-w-4xl">
       {/* Pipeline Selector Bar */}
-      <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shadow-xs">
+      <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4 shadow-xs">
         <div>
-          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 block mb-1">
-            {lang === 'uz' ? 'Tekshirish qoidalari uchun voronka:' : 'Воронка для законов проверки:'}
+          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mb-1.5">
+            <SlidersHorizontal size={13} className="text-blue-500" />
+            <span>{t('qc_rules_pipeline_label')}</span>
           </span>
           <div className="flex items-center gap-2 flex-wrap">
             <button
@@ -122,7 +123,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
                   : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 hover:bg-slate-200'
               }`}
             >
-              {lang === 'uz' ? 'Barcha voronkalar (Umumiy)' : 'Все воронки (Общие правила)'}
+              {t('qc_rules_all_pipelines')}
             </button>
             {pipelines.map((p) => (
               <button
@@ -147,14 +148,14 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
             disabled={seedDefaultMut.isPending}
             onClick={() => seedDefaultMut.mutate()}
             className="px-3.5 py-2 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/40 dark:hover:bg-purple-900/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 text-xs font-semibold rounded-xl flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
-            title={lang === 'uz' ? 'Standart universal qoidalarni qo\'shish' : 'Вставить эталонные универсальные законы'}
+            title={t('qc_rules_seed_tooltip')}
           >
             {seedDefaultMut.isPending ? (
               <Loader2 size={15} className="animate-spin text-purple-600 dark:text-purple-400" />
             ) : (
               <Sparkles size={15} className="text-purple-600 dark:text-purple-400" />
             )}
-            <span>{lang === 'uz' ? 'Standart qoidalar' : 'Базовые законы'}</span>
+            <span>{t('qc_rules_seed_btn')}</span>
           </button>
 
           <button
@@ -163,7 +164,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
             className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer shrink-0"
           >
             <Plus size={16} />
-            <span>{lang === 'uz' ? 'Yangi qoida qo\'shish' : 'Добавить закон проверки'}</span>
+            <span>{t('qc_rules_add_btn')}</span>
           </button>
         </div>
       </div>
@@ -175,12 +176,12 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
         >
           <div className="flex items-center justify-between">
             <span className="font-bold text-xs text-blue-900 dark:text-blue-200">
-              {lang === 'uz' ? 'Yangi reglament qoidasi' : 'Новое правило регламента звонков'}
+              {t('qc_rules_new_title')}
             </span>
             <button
               type="button"
               onClick={() => setIsAdding(false)}
-              className="text-slate-400 hover:text-slate-600"
+              className="text-slate-400 hover:text-slate-600 cursor-pointer"
             >
               <X size={16} />
             </button>
@@ -189,7 +190,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="md:col-span-2">
               <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                {lang === 'uz' ? 'Qoida nomi (masalan, Narxni aniq aytdi)' : 'Название закона (например, Озвучил стоимость)'}
+                {t('qc_rules_name_label')}
               </label>
               <input
                 type="text"
@@ -202,13 +203,13 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
                     handleCreate();
                   }
                 }}
-                placeholder={lang === 'uz' ? 'Masalan: Mijoz bilan salomlashdi' : 'Например: Поздоровался и представился'}
+                placeholder={t('qc_rules_name_ph')}
                 className="w-full p-2 border border-slate-300 dark:border-slate-700 rounded-lg text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100"
               />
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                {lang === 'uz' ? 'Qoida vazni / ball' : 'Вес правила (баллы)'}
+                {t('qc_rules_weight_label')}
               </label>
               <input
                 type="number"
@@ -229,13 +230,13 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
 
           <div>
             <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              {lang === 'uz' ? 'AI uchun tekshiruv mezonlari (nima tekshirilishi kerak)' : 'Критерии проверки для ИИ (что проверить в диалоге)'}
+              {t('qc_rules_criteria_label')}
             </label>
             <textarea
               rows={2}
               value={newDesc}
               onChange={(e) => setNewDesc(e.target.value)}
-              placeholder={lang === 'uz' ? 'Masalan: Menejer o\'z ismini va kompaniya nomini aytdimi. Agar aytmagan bo\'lsa — qoida buzilgan deb hisoblansin...' : 'Например: Проверить, назвал ли менеджер имя и компанию. Если не назвал — считать нарушением...'}
+              placeholder={t('qc_rules_criteria_ph')}
               className="w-full p-2 border border-slate-300 dark:border-slate-700 rounded-lg text-xs bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 resize-y"
             />
           </div>
@@ -246,7 +247,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
               onClick={() => setIsAdding(false)}
               className="px-3 py-1.5 text-xs text-slate-500 hover:text-slate-700 cursor-pointer"
             >
-              {lang === 'uz' ? 'Bekor qilish' : 'Отмена'}
+              {t('cancel')}
             </button>
             <button
               type="button"
@@ -254,7 +255,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
               disabled={createMut.isPending}
               className="px-4 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold rounded-lg shadow-xs cursor-pointer disabled:opacity-50"
             >
-              {createMut.isPending ? '...' : (lang === 'uz' ? 'Qo\'shish' : 'Сохранить закон')}
+              {createMut.isPending ? '...' : t('qc_rules_save_btn')}
             </button>
           </div>
         </div>
@@ -264,7 +265,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
       {isLoading ? (
         <div className="py-12 flex items-center justify-center gap-2 text-slate-400">
           <Loader2 size={20} className="animate-spin" />
-          <span>{lang === 'uz' ? 'Yuklanmoqda...' : 'Загрузка законов...'}</span>
+          <span>{t('qc_rules_loading')}</span>
         </div>
       ) : rules && rules.length > 0 ? (
         <div className="space-y-2.5">
@@ -302,23 +303,23 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
                       rows={2}
                       value={editDesc}
                       onChange={(e) => setEditDesc(e.target.value)}
-                      placeholder={lang === 'uz' ? 'AI uchun tekshiruv mezonlari...' : 'Критерии проверки для ИИ...'}
+                      placeholder={t('qc_rules_criteria_short_ph')}
                       className="w-full p-1.5 border border-slate-300 dark:border-slate-700 rounded text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 resize-y"
                     />
                     <div className="flex justify-end gap-2 pt-1">
                       <button
                         type="button"
                         onClick={() => setEditingRuleId(null)}
-                        className="text-xs text-slate-400 hover:text-slate-600"
+                        className="text-xs text-slate-400 hover:text-slate-600 cursor-pointer"
                       >
-                        {lang === 'uz' ? 'Bekor' : 'Отмена'}
+                        {t('cancel')}
                       </button>
                       <button
                         type="button"
                         onClick={() => handleSaveEdit(rule.id)}
-                        className="text-xs px-3 py-1 bg-blue-600 text-white rounded font-medium"
+                        className="text-xs px-3 py-1 bg-blue-600 text-white rounded font-medium cursor-pointer"
                       >
-                        {lang === 'uz' ? 'Saqlash' : 'Сохранить'}
+                        {t('save')}
                       </button>
                     </div>
                   </div>
@@ -334,7 +335,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
                             {rule.title}
                           </span>
                           <span className="text-[11px] px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 font-medium border border-slate-200 dark:border-slate-700">
-                            {lang === 'uz' ? 'Vazni:' : 'Вес:'} {rule.penaltyPoints} {lang === 'uz' ? 'ball' : 'б.'}
+                            {t('qc_rules_weight_prefix')} {rule.penaltyPoints} {t('qc_rules_points_short')}
                           </span>
                         </div>
                         {rule.description && (
@@ -350,7 +351,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
                         type="button"
                         onClick={() => handleStartEdit(rule)}
                         className="p-1.5 text-slate-400 hover:text-blue-600 dark:hover:text-blue-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                        title={lang === 'uz' ? 'Tahrirlash' : 'Редактировать'}
+                        title={t('edit')}
                       >
                         <Edit2 size={15} />
                       </button>
@@ -358,7 +359,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
                         type="button"
                         onClick={() => deleteMut.mutate(rule.id)}
                         className="p-1.5 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-                        title={lang === 'uz' ? 'O\'chirish' : 'Удалить'}
+                        title={t('delete')}
                       >
                         <Trash2 size={15} />
                       </button>
@@ -371,11 +372,8 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
         </div>
       ) : (
         <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-8 text-center text-slate-400 space-y-3">
-          <p>
-            {lang === 'uz'
-              ? 'Ushbu voronka uchun qoidalar hali yo\'q.'
-              : 'Для этой воронки пока нет законов проверки.'}
-          </p>
+          <Inbox size={28} className="mx-auto opacity-60" />
+          <p>{t('qc_rules_empty')}</p>
           <div className="flex items-center justify-center gap-2 pt-1">
             <button
               type="button"
@@ -384,7 +382,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
               className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition-colors cursor-pointer disabled:opacity-50"
             >
               {seedDefaultMut.isPending ? <Loader2 size={15} className="animate-spin" /> : <Sparkles size={15} />}
-              <span>{lang === 'uz' ? 'Standart qoidalarni yuklash' : 'Вставить базовые законы'}</span>
+              <span>{t('qc_rules_seed_empty_btn')}</span>
             </button>
             <button
               type="button"
@@ -392,7 +390,7 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
               className="px-4 py-2 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Plus size={15} />
-              <span>{lang === 'uz' ? 'O\'z qoidangizni qo\'shish' : 'Добавить свой закон'}</span>
+              <span>{t('qc_rules_add_custom_btn')}</span>
             </button>
           </div>
         </div>
@@ -400,4 +398,3 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
     </div>
   );
 }
-
