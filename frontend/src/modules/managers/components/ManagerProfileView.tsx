@@ -168,7 +168,6 @@ export default function ManagerProfileView({
             managerId={manager.managerId}
             rulesCompliance={manager.calls.rulesCompliance}
             topMistakes={manager.calls.topMistakes}
-            onOpenQc={onOpenQc}
           />
         </>
       ) : null}

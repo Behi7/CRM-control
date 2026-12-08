@@ -35,7 +35,6 @@ interface ManagerProfileListsProps {
   managerId: number;
   rulesCompliance?: ManagerRuleCompliance[];
   topMistakes?: ManagerMistakeCount[];
-  onOpenQc?: () => void;
 }
 
 function getRiskLabel(
@@ -66,7 +65,6 @@ export default function ManagerProfileLists({
   managerId,
   rulesCompliance,
   topMistakes,
-  onOpenQc,
 }: ManagerProfileListsProps) {
   const { lang, t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -314,7 +312,6 @@ export default function ManagerProfileLists({
             qcAvailable={detail.qcAvailable}
             rulesCompliance={rulesCompliance}
             topMistakes={topMistakes}
-            onOpenQc={onOpenQc}
           />
         )}
 

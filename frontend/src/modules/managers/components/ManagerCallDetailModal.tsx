@@ -26,14 +26,12 @@ import {
   getNonQcStatusLabel,
   getQcSkipStatusLabel,
 } from '../utils/callDisplayUtils';
-import QcSoftUpsellBanner from './QcSoftUpsellBanner';
 
 interface ManagerCallDetailModalProps {
   accountId: number;
   managerId: number;
   callId: number;
   onClose: () => void;
-  onOpenQc?: () => void;
 }
 
 const SPEED_STEPS = [1, 1.5, 2] as const;
@@ -43,7 +41,6 @@ export default function ManagerCallDetailModal({
   managerId,
   callId,
   onClose,
-  onOpenQc,
 }: ManagerCallDetailModalProps) {
   const { lang, t } = useLanguage();
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -391,8 +388,6 @@ export default function ManagerCallDetailModal({
                 )}
               </div>
             </div>
-
-            <QcSoftUpsellBanner onOpenQc={onOpenQc} />
           </div>
         ) : (
           <>

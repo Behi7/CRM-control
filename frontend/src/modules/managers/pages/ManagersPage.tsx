@@ -22,7 +22,6 @@ import ManagersTeamTable from '../components/ManagersTeamTable';
 import ManagersTeamCharts from '../components/ManagersTeamCharts';
 import ManagerProfileView from '../components/ManagerProfileView';
 import ExportManagersModal from '../components/ExportManagersModal';
-import QcSoftUpsellBanner from '../components/QcSoftUpsellBanner';
 
 export default function ManagersPage() {
   const { t } = useLanguage();
@@ -304,11 +303,6 @@ export default function ManagersPage() {
                 </span>
               </div>
             </div>
-          )}
-
-          {/* Soft-upsell callout when QC is not enabled */}
-          {data && !data.qcAvailable && (
-            <QcSoftUpsellBanner onOpenQc={handleOpenQc} />
           )}
 
           {/* Full-width Team Table */}

@@ -11,7 +11,6 @@ import { useLanguage } from '../../../i18n/LanguageContext';
 import { TranslationKey } from '../../../i18n/translations';
 import ManagerCallsTable from './ManagerCallsTable';
 import ManagerCallDetailModal from './ManagerCallDetailModal';
-import QcSoftUpsellBanner from './QcSoftUpsellBanner';
 
 type ScoreFilter = 'all' | 'low' | 'medium' | 'high';
 
@@ -68,7 +67,6 @@ export function CallsTabList({
   qcAvailable,
   rulesCompliance,
   topMistakes,
-  onOpenQc,
 }: {
   accountId: number;
   managerId: number;
@@ -76,7 +74,6 @@ export function CallsTabList({
   qcAvailable: boolean;
   rulesCompliance?: ManagerRuleCompliance[];
   topMistakes?: ManagerMistakeCount[];
-  onOpenQc?: () => void;
 }) {
   const { t } = useLanguage();
   const [scoreFilter, setScoreFilter] = useState<ScoreFilter>('all');
@@ -129,8 +126,6 @@ export function CallsTabList({
 
   return (
     <div className="space-y-4">
-      {!qcAvailable && <QcSoftUpsellBanner onOpenQc={onOpenQc} />}
-
       {qcAvailable && (sortedRules.length > 0 || mistakesList.length > 0) && (
         <div className="rounded-xl p-4 bg-slate-50/70 dark:bg-slate-800/30 border border-slate-200/70 dark:border-slate-800 space-y-4">
           {sortedRules.length > 0 && (
@@ -250,7 +245,6 @@ export function CallsTabList({
           managerId={managerId}
           callId={selectedCallId}
           onClose={() => setSelectedCallId(null)}
-          onOpenQc={onOpenQc}
         />
       )}
     </div>
