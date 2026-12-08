@@ -30,92 +30,93 @@ export default function CustomFieldsTab({ customFieldsLists = [] }: CustomFields
   return (
     <div className="space-y-5">
       {/* Field selector header */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-3">
+      <div className="ui-card p-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-              <SlidersHorizontal size={18} />
-            </div>
-            <h3 className="text-base font-bold text-slate-900 dark:text-white">
+          <div className="flex items-center gap-2">
+            <SlidersHorizontal size={16} className="text-slate-400 shrink-0" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               {t('cf_title')}
             </h3>
           </div>
-          <span className="text-xs px-3 py-1 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-semibold border border-indigo-500/20 whitespace-nowrap">
-            {t('cf_fields_count', { count: listGroups.length })}
+          <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium tabular-nums whitespace-nowrap">
+            {t('cf_fields_count', { count: fmtCount(listGroups.length) })}
           </span>
         </div>
 
         {listGroups.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-            {listGroups.map((g: any) => (
-              <button
-                key={g.fieldName}
-                type="button"
-                onClick={() => setSelectedFieldName(g.fieldName)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                  activeGroup?.fieldName === g.fieldName
-                    ? 'bg-indigo-600 text-white shadow-xs font-semibold'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                {g.fieldName} <span className="opacity-75">({fmtCount(g.totalFilled)})</span>
-              </button>
-            ))}
+          <div className="flex flex-wrap gap-1.5 pt-3 border-t border-slate-100 dark:border-slate-800/80">
+            {listGroups.map((g: any) => {
+              const active = activeGroup?.fieldName === g.fieldName;
+              return (
+                <button
+                  key={g.fieldName}
+                  type="button"
+                  onClick={() => setSelectedFieldName(g.fieldName)}
+                  className={`h-8 px-3 rounded-lg text-[13px] font-medium border transition-colors cursor-pointer tabular-nums ${
+                    active
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-900 dark:hover:bg-slate-800 dark:text-slate-300 dark:border-slate-700/80'
+                  }`}
+                >
+                  {g.fieldName} <span className="opacity-75">({fmtCount(g.totalFilled)})</span>
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
 
       {/* Selected field table */}
       {activeGroup ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden">
-          <div className="px-5 py-3.5 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <List size={16} className="text-indigo-600 dark:text-indigo-400 shrink-0" />
-              <span className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-xs font-bold">
+        <div className="ui-card overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <List size={16} className="text-slate-400 shrink-0" />
+              <h4 className="text-sm font-semibold text-slate-900 dark:text-white">
                 {activeGroup.fieldName}
-              </span>
+              </h4>
             </div>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
+            <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               {t('cf_options_count')}{' '}
-              <strong className="text-slate-800 dark:text-slate-200">{activeGroup.optionsCount}</strong>
+              <strong className="font-medium text-slate-800 dark:text-slate-200">{fmtCount(activeGroup.optionsCount)}</strong>
             </span>
           </div>
 
           <div className="overflow-x-auto max-h-[520px]">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-100 dark:bg-slate-800/90 text-slate-600 dark:text-slate-300 sticky top-0 z-10">
+            <table className="w-full text-left border-collapse">
+              <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900 border-b border-slate-200/80 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
                 <tr>
-                  <th className="p-3 text-left">{t('cf_col_option')}</th>
-                  <th className="p-3 text-right">{t('cf_col_deals')}</th>
-                  <th className="p-3 text-right">{t('cf_col_sales')}</th>
-                  <th className="p-3 text-right">{t('col_lost')}</th>
-                  <th className="p-3 text-right">{t('col_conversion_pct')}</th>
-                  <th className="p-3 text-right">{t('col_revenue')}</th>
+                  <th className="px-4 py-3 text-left">{t('cf_col_option')}</th>
+                  <th className="px-4 py-3 text-right">{t('cf_col_deals')}</th>
+                  <th className="px-4 py-3 text-right">{t('cf_col_sales')}</th>
+                  <th className="px-4 py-3 text-right">{t('col_lost')}</th>
+                  <th className="px-4 py-3 text-right">{t('col_conversion_pct')}</th>
+                  <th className="px-4 py-3 text-right">{t('col_revenue')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-[13px] tabular-nums">
                 {(activeGroup.options || []).map((opt: any, idx: number) => (
-                  <tr key={`${activeGroup.fieldName}-${opt.fieldValue}-${idx}`} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="p-3 font-semibold text-slate-900 dark:text-white">{opt.fieldValue}</td>
-                    <td className="p-3 text-right font-bold">{fmtCount(opt.totalLeads)}</td>
-                    <td className="p-3 text-right text-emerald-600 dark:text-emerald-400 font-semibold">
+                  <tr key={`${activeGroup.fieldName}-${opt.fieldValue}-${idx}`} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                    <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{opt.fieldValue}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-slate-800 dark:text-slate-200">{fmtCount(opt.totalLeads)}</td>
+                    <td className="px-4 py-3 text-right text-emerald-600 dark:text-emerald-400 font-medium">
                       {fmtCount(opt.wonLeads)}
                     </td>
-                    <td className="p-3 text-right text-rose-500">{fmtCount(opt.lostLeads)}</td>
-                    <td className="p-3 text-right">
+                    <td className="px-4 py-3 text-right text-rose-500">{fmtCount(opt.lostLeads)}</td>
+                    <td className="px-4 py-3 text-right">
                       <span
-                        className={`px-2 py-0.5 rounded font-bold ${
+                        className={`inline-flex px-2 py-0.5 rounded-md text-xs font-medium ${
                           opt.winRate >= 20
-                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
                             : opt.winRate >= 10
-                            ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                            : 'bg-slate-200/70 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                            ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
                         }`}
                       >
                         {opt.winRate}%
                       </span>
                     </td>
-                    <td className="p-3 text-right font-bold text-emerald-600 dark:text-emerald-400">
+                    <td className="px-4 py-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
                       {fmtMoney(opt.revenue ?? opt.wonValue ?? 0)}
                     </td>
                   </tr>
@@ -125,8 +126,8 @@ export default function CustomFieldsTab({ customFieldsLists = [] }: CustomFields
           </div>
         </div>
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
-          <Inbox size={28} className="opacity-60" />
+        <div className="ui-card p-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-[13px]">
+          <Inbox size={26} className="opacity-60" />
           <span>{t('cf_empty')}</span>
         </div>
       )}

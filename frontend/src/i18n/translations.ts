@@ -244,6 +244,8 @@ export const translations = {
     ai_anomalies_ignored_empty: 'В выбранном поле нет предустановленных вариантов (списков).',
 
     // Analytics
+    analytics_page_title: 'Аналитика продаж',
+    analytics_page_subtitle: 'Воронки, финансы, источники и сделки в зоне риска',
     analytics_tab_overview: 'Обзор и финансы',
     analytics_tab_time_stages: 'Время на этапах',
     analytics_tab_marketing: 'Источники и теги',
@@ -312,7 +314,7 @@ export const translations = {
     chart_sales_title: 'График продаж и динамика сделок',
     chart_sales_subtitle: 'Динамика успешных сделок, отказов и выручки по периодам',
     chart_mode_count: 'Сделки (шт.)',
-    chart_mode_money: 'Бюджет (сум)',
+    chart_mode_money: 'Бюджет (сумма)',
     chart_period: 'Период:',
     chart_total_deals: 'Всего сделок:',
     chart_won_label: 'Успешно:',
@@ -394,6 +396,7 @@ export const translations = {
     risk_stale_deal: 'Без движения > 14 дн.',
     risk_table_title: 'ТОП-25 активных сделок в зоне риска',
     risk_table_subtitle: 'Активные сделки, требующие внимания руководителя отдела продаж',
+    risk_budget_label: 'Сумма:',
     risk_col_deal: 'Сделка',
     risk_col_manager: 'Ответственный',
     risk_col_budget: 'Бюджет',
@@ -935,6 +938,8 @@ export const translations = {
     ai_anomalies_ignored_empty: 'Tanlangan maydonda oldindan belgilangan variantlar (ro‘yxat) mavjud emas.',
 
     // Analytics
+    analytics_page_title: 'Savdo tahlili',
+    analytics_page_subtitle: 'Voronkalar, moliya, manbalar va xavf ostidagi bitimlar',
     analytics_tab_overview: 'Umumiy va moliya',
     analytics_tab_time_stages: 'Bosqichlar vaqti',
     analytics_tab_marketing: 'Manbalar va teglar',
@@ -1003,7 +1008,7 @@ export const translations = {
     chart_sales_title: 'Sotuvlar grafigi va dinamika',
     chart_sales_subtitle: 'Muvaffaqiyatli bitimlar, rad etishlar va tushum dinamikasi',
     chart_mode_count: 'Bitimlar (ta)',
-    chart_mode_money: 'Byudjet (so‘m)',
+    chart_mode_money: 'Byudjet (summa)',
     chart_period: 'Davr:',
     chart_total_deals: 'Jami bitimlar:',
     chart_won_label: 'Muvaffaqiyatli:',
@@ -1085,6 +1090,7 @@ export const translations = {
     risk_stale_deal: '14 kundan ortiq harakatsiz',
     risk_table_title: 'Xavf zonasidagi eng muhim 25 ta faol bitim',
     risk_table_subtitle: 'Sotuv bo‘limi rahbari eʼtiborini talab qiladigan faol bitimlar',
+    risk_budget_label: 'Summa:',
     risk_col_deal: 'Bitim',
     risk_col_manager: 'Masʼul',
     risk_col_budget: 'Byudjet',

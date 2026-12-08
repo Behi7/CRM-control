@@ -18,55 +18,48 @@ export default function MarketingTab({ marketing }: MarketingTabProps) {
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
       {/* Lead Sources */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-              <Globe size={18} />
-            </div>
-            <div>
-              <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {t('marketing_sources_title')}
-              </h3>
-              <p className="text-[11px] text-slate-500">
-                {t('marketing_sources_subtitle')}
-              </p>
-            </div>
+      <div className="ui-card overflow-hidden flex flex-col">
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Globe size={16} className="text-slate-400 shrink-0" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              {t('marketing_sources_title')}
+            </h3>
           </div>
-          <span className="text-xs px-2.5 py-1 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 font-semibold shrink-0">
-            {t('marketing_sources_count', { count: sourcesArr.length })}
+          <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium tabular-nums shrink-0">
+            {t('marketing_sources_count', { count: fmtCount(sourcesArr.length) })}
           </span>
         </div>
 
         {sourcesArr.length === 0 ? (
-          <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
-            <Inbox size={28} className="opacity-60" />
+          <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-[13px]">
+            <Inbox size={26} className="opacity-60" />
             <span>{t('marketing_no_sources')}</span>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
-                <tr>
-                  <th className="p-2.5 text-left rounded-l-lg">{t('marketing_col_source')}</th>
-                  <th className="p-2.5 text-right">{t('marketing_col_leads')}</th>
-                  <th className="p-2.5 text-right">{t('marketing_col_share')}</th>
-                  <th className="p-2.5 text-right">{t('marketing_col_sales')}</th>
-                  <th className="p-2.5 text-right">{t('col_lost')}</th>
-                  <th className="p-2.5 text-right">{t('col_conversion_pct')}</th>
-                  <th className="p-2.5 text-right rounded-r-lg">{t('col_revenue')}</th>
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50/60 dark:bg-slate-900/40 border-b border-slate-200/80 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  <th className="px-4 py-3 text-left">{t('marketing_col_source')}</th>
+                  <th className="px-4 py-3 text-right">{t('marketing_col_leads')}</th>
+                  <th className="px-4 py-3 text-right">{t('marketing_col_share')}</th>
+                  <th className="px-4 py-3 text-right">{t('marketing_col_sales')}</th>
+                  <th className="px-4 py-3 text-right">{t('col_lost')}</th>
+                  <th className="px-4 py-3 text-right">{t('col_conversion_pct')}</th>
+                  <th className="px-4 py-3 text-right">{t('col_revenue')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-[13px] tabular-nums">
                 {sourcesArr.map((u: any) => (
-                  <tr key={u.source} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="p-2.5 font-semibold text-slate-900 dark:text-white">{u.source}</td>
-                    <td className="p-2.5 text-right font-bold">{fmtCount(u.totalLeads)}</td>
-                    <td className="p-2.5 text-right text-slate-500">{u.sharePercent ?? 0}%</td>
-                    <td className="p-2.5 text-right text-emerald-600 font-semibold">{fmtCount(u.wonLeads)}</td>
-                    <td className="p-2.5 text-right text-rose-500">{fmtCount(u.lostLeads)}</td>
-                    <td className="p-2.5 text-right font-semibold">{u.winRate}%</td>
-                    <td className="p-2.5 text-right font-bold text-emerald-600 dark:text-emerald-400">
+                  <tr key={u.source} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                    <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{u.source}</td>
+                    <td className="px-4 py-3 text-right font-semibold text-slate-800 dark:text-slate-200">{fmtCount(u.totalLeads)}</td>
+                    <td className="px-4 py-3 text-right text-slate-500">{u.sharePercent ?? 0}%</td>
+                    <td className="px-4 py-3 text-right text-emerald-600 dark:text-emerald-400 font-medium">{fmtCount(u.wonLeads)}</td>
+                    <td className="px-4 py-3 text-right text-rose-500">{fmtCount(u.lostLeads)}</td>
+                    <td className="px-4 py-3 text-right font-medium text-slate-700 dark:text-slate-300">{u.winRate}%</td>
+                    <td className="px-4 py-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
                       {fmtMoney(u.revenue)}
                     </td>
                   </tr>
@@ -78,41 +71,44 @@ export default function MarketingTab({ marketing }: MarketingTabProps) {
       </div>
 
       {/* Tags Breakdown */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs space-y-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
-            <Tag size={18} />
+      <div className="ui-card overflow-hidden flex flex-col">
+        <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Tag size={16} className="text-slate-400 shrink-0" />
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+              {t('marketing_tags_title')}
+            </h3>
           </div>
-          <h3 className="text-base font-bold text-slate-900 dark:text-white">
-            {t('marketing_tags_title')}
-          </h3>
+          <span className="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-medium tabular-nums shrink-0">
+            {fmtCount(tagsArr.length)}
+          </span>
         </div>
 
         {tagsArr.length === 0 ? (
-          <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-xs">
-            <Inbox size={28} className="opacity-60" />
+          <div className="py-12 flex flex-col items-center justify-center gap-2 text-slate-400 text-[13px]">
+            <Inbox size={26} className="opacity-60" />
             <span>{t('marketing_no_tags')}</span>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300">
-                <tr>
-                  <th className="p-2.5 text-left rounded-l-lg">{t('marketing_col_tag')}</th>
-                  <th className="p-2.5 text-right">{t('marketing_col_leads')}</th>
-                  <th className="p-2.5 text-right">{t('marketing_col_sales')}</th>
-                  <th className="p-2.5 text-right">{t('col_conversion_pct')}</th>
-                  <th className="p-2.5 text-right rounded-r-lg">{t('col_revenue')}</th>
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-50/60 dark:bg-slate-900/40 border-b border-slate-200/80 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                  <th className="px-4 py-3 text-left">{t('marketing_col_tag')}</th>
+                  <th className="px-4 py-3 text-right">{t('marketing_col_leads')}</th>
+                  <th className="px-4 py-3 text-right">{t('marketing_col_sales')}</th>
+                  <th className="px-4 py-3 text-right">{t('col_conversion_pct')}</th>
+                  <th className="px-4 py-3 text-right">{t('col_revenue')}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-[13px] tabular-nums">
                 {tagsArr.map((tag: any) => (
-                  <tr key={tag.tagId} className="hover:bg-slate-50 dark:hover:bg-slate-800/40">
-                    <td className="p-2.5 font-semibold">#{tag.tagName}</td>
-                    <td className="p-2.5 text-right">{fmtCount(tag.totalLeads)}</td>
-                    <td className="p-2.5 text-right text-emerald-600 font-semibold">{fmtCount(tag.wonLeads)}</td>
-                    <td className="p-2.5 text-right">{tag.winRate}%</td>
-                    <td className="p-2.5 text-right font-bold">{fmtMoney(tag.revenue)}</td>
+                  <tr key={tag.tagId} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                    <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">#{tag.tagName}</td>
+                    <td className="px-4 py-3 text-right text-slate-700 dark:text-slate-300">{fmtCount(tag.totalLeads)}</td>
+                    <td className="px-4 py-3 text-right text-emerald-600 dark:text-emerald-400 font-medium">{fmtCount(tag.wonLeads)}</td>
+                    <td className="px-4 py-3 text-right text-slate-700 dark:text-slate-300">{tag.winRate}%</td>
+                    <td className="px-4 py-3 text-right font-semibold text-slate-900 dark:text-white">{fmtMoney(tag.revenue)}</td>
                   </tr>
                 ))}
               </tbody>

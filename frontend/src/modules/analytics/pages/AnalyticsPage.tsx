@@ -35,7 +35,7 @@ import StagesStatsTable from '../components/StagesStatsTable';
 import StageTimeBarChart from '../components/charts/StageTimeBarChart';
 import StageOutcomesAnalytics from '../components/charts/StageOutcomesAnalytics';
 
-import { AnalyticsTab, MultiSelectOption } from '../types';
+import { AnalyticsTab, MultiSelectOption, fmtCount } from '../types';
 import OverviewTab from '../components/tabs/OverviewTab';
 import MarketingTab from '../components/tabs/MarketingTab';
 import LossesTab from '../components/tabs/LossesTab';
@@ -226,13 +226,13 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
   };
 
   const stagesViewSwitcher = (
-    <div className="flex items-center gap-1 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
+    <div className="inline-flex items-center gap-0.5 bg-slate-100/80 dark:bg-slate-800/70 p-0.5 rounded-lg">
       <button
         type="button"
         onClick={() => setStagesViewMode('chart')}
-        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+        className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
           stagesViewMode === 'chart'
-            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
         }`}
       >
@@ -242,9 +242,9 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
       <button
         type="button"
         onClick={() => setStagesViewMode('table')}
-        className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+        className={`flex items-center gap-1.5 h-7 px-2.5 rounded-md text-xs font-medium transition-colors cursor-pointer ${
           stagesViewMode === 'table'
-            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-xs'
+            ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-2xs'
             : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
         }`}
       >
@@ -255,10 +255,48 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
   );
 
   return (
-    <div className="p-4 lg:p-6 mx-auto max-w-[1920px]">
+    <div className="ui-page space-y-6">
       <div className="flex gap-6 items-start">
         {/* Main Analytics Content */}
         <div className={`space-y-6 ${chatOpen && isWideScreen ? 'flex-1 min-w-0' : 'w-full'}`}>
+          {/* Clean Linear Page Header */}
+          <header className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+                {t('analytics_page_title')}
+              </h1>
+              <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {t('analytics_page_subtitle')}
+              </p>
+            </div>
+
+            {chatVis === 3 && aiStatus.data?.enabled && !chatOpen && (
+              <button
+                type="button"
+                onClick={() => setChatOpen(true)}
+                className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[13px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
+              >
+                <Sparkles size={15} />
+                <span>{t('analytics_ai_btn')}</span>
+              </button>
+            )}
+
+            {chatVis === 2 && !chatOpen && (
+              <button
+                type="button"
+                onClick={() => setChatUpsellOpen(true)}
+                title={t('analytics_ai_upsell_title')}
+                className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
+              >
+                <Lock size={14} className="text-slate-400" />
+                <span>{t('analytics_ai_btn')}</span>
+                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-medium">
+                  {t('analytics_pro_badge')}
+                </span>
+              </button>
+            )}
+          </header>
+
           {/* Unified Filter Bar with extra Sources filter */}
           <FilterBar
             showStatus={true}
@@ -310,22 +348,23 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
             )}
           </FilterBar>
 
-          {/* Navigation Tabs */}
-          <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-2">
+          {/* Linear Underline Navigation Tabs */}
+          <div className="flex items-center gap-1 border-b border-slate-200/80 dark:border-slate-800 overflow-x-auto">
             {(Object.keys(tabLabels) as AnalyticsTab[]).map((tabId) => {
               const { label, icon: Icon } = tabLabels[tabId];
               const active = activeTab === tabId;
               return (
                 <button
                   key={tabId}
+                  type="button"
                   onClick={() => handleTabChange(tabId)}
-                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                  className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                     active
-                      ? 'bg-indigo-600 text-white shadow-sm'
-                      : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800'
+                      ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
+                      : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                   }`}
                 >
-                  <Icon size={15} />
+                  <Icon size={15} className={active ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'} />
                   <span>{label}</span>
                 </button>
               );
@@ -338,12 +377,12 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
               {applied.pipelineId ? (
                 // Single pipeline view
                 statsQuery.isLoading ? (
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
-                    <Loader2 size={24} className="animate-spin text-indigo-500" />
+                  <div className="ui-card p-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-[13px]">
+                    <Loader2 size={24} className="animate-spin text-indigo-600" />
                     <span>{t('analytics_stages_loading')}</span>
                   </div>
                 ) : statsQuery.isError ? (
-                  <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm flex items-center gap-2.5">
+                  <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-xl p-6 text-sm flex items-center gap-2.5">
                     <AlertCircle size={18} className="shrink-0" />
                     <span>
                       {t('analytics_stages_error')}
@@ -373,20 +412,20 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                     />
                   </div>
                 ) : (
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
-                    <Inbox size={28} className="opacity-60" />
+                  <div className="ui-card p-10 flex flex-col items-center justify-center gap-2 text-slate-500 text-[13px]">
+                    <Inbox size={26} className="opacity-60" />
                     <span>{t('analytics_no_stage_data')}</span>
                   </div>
                 )
               ) : (
                 // All pipelines view
                 allStatsQuery.isLoading ? (
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
-                    <Loader2 size={24} className="animate-spin text-indigo-500" />
+                  <div className="ui-card p-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-[13px]">
+                    <Loader2 size={24} className="animate-spin text-indigo-600" />
                     <span>{t('analytics_all_stages_loading')}</span>
                   </div>
                 ) : allStatsQuery.isError ? (
-                  <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm flex items-center gap-2.5">
+                  <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-xl p-6 text-sm flex items-center gap-2.5">
                     <AlertCircle size={18} className="shrink-0" />
                     <span>
                       {t('analytics_stages_error')}
@@ -396,8 +435,8 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                 ) : allStatsQuery.data?.pipelines?.length ? (
                   <div className="space-y-4">
                     {/* Control Bar: Expand all / Collapse all / View Switcher */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-                      <div className="text-xs text-slate-500 dark:text-slate-400 font-medium">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs text-slate-500 dark:text-slate-400 font-medium tabular-nums">
                         {t('analytics_total_pipelines', { count: allStatsQuery.data.pipelines.length })}
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -405,17 +444,17 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                         <button
                           type="button"
                           onClick={() => expandAllPipelines(allStatsQuery.data!.pipelines.map((p) => p.pipelineId))}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800/60 transition-colors cursor-pointer"
+                          className="ui-control px-3 inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                         >
-                          <ChevronsUpDown size={13} />
+                          <ChevronsUpDown size={13} className="text-slate-400" />
                           <span>{t('analytics_expand_all')}</span>
                         </button>
                         <button
                           type="button"
                           onClick={collapseAllPipelines}
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition-colors cursor-pointer"
+                          className="ui-control px-3 inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                         >
-                          <ChevronsDownUp size={13} />
+                          <ChevronsDownUp size={13} className="text-slate-400" />
                           <span>{t('analytics_collapse_all')}</span>
                         </button>
                       </div>
@@ -428,33 +467,31 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                         return (
                           <div
                             key={p.pipelineId}
-                            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xs overflow-hidden transition-all"
+                            className="ui-card overflow-hidden transition-all"
                           >
                             {/* Pipeline Card Header */}
                             <div
                               onClick={() => togglePipelineExpand(p.pipelineId)}
-                              className="px-5 py-4 bg-slate-50/80 dark:bg-slate-800/50 hover:bg-slate-100/70 dark:hover:bg-slate-800/80 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none transition-colors"
+                              className="px-5 py-4 bg-slate-50/60 dark:bg-slate-900/40 hover:bg-slate-100/70 dark:hover:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none transition-colors"
                             >
                               <div className="flex items-center gap-3 min-w-0">
-                                <div className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors">
+                                <div className="p-1 rounded-lg text-slate-400 transition-colors">
                                   <ChevronDown
-                                    size={18}
+                                    size={17}
                                     className={`transition-transform duration-200 ${isExpanded ? 'rotate-0' : '-rotate-90'}`}
                                   />
                                 </div>
                                 <div className="min-w-0">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <h3 className="text-base font-bold text-slate-900 dark:text-white truncate">
-                                      {p.pipelineName}
-                                    </h3>
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                                    <span>{p.items?.length || 0} {t('analytics_stages_count')}</span>
+                                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                    {p.pipelineName}
+                                  </h3>
+                                  <div className="flex flex-wrap items-center gap-2 mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                                    <span>{fmtCount(p.items?.length || 0)} {t('analytics_stages_count')}</span>
                                     <span>•</span>
-                                    <span>{p.totalPassedLeads || 0} {t('analytics_passed_count')}</span>
+                                    <span>{fmtCount(p.totalPassedLeads || 0)} {t('analytics_passed_count')}</span>
                                     <span>•</span>
-                                    <span className="text-indigo-600 dark:text-indigo-400 font-semibold">
-                                      {p.totalActiveLeads || 0} {t('analytics_in_work')}
+                                    <span className="text-indigo-600 dark:text-indigo-400 font-medium">
+                                      {fmtCount(p.totalActiveLeads || 0)} {t('analytics_in_work')}
                                     </span>
                                   </div>
                                 </div>
@@ -468,9 +505,9 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                                     setPipelineId(p.pipelineId);
                                     applyFilters();
                                   }}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 transition-colors cursor-pointer"
+                                  className="h-7 px-2.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                                 >
-                                  <Crosshair size={13} />
+                                  <Crosshair size={13} className="text-slate-400" />
                                   <span>{t('analytics_select_only_pipeline')}</span>
                                 </button>
                               </div>
@@ -478,7 +515,7 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
 
                             {/* Pipeline Stages (Chart or Table + Outcomes) */}
                             {isExpanded && (
-                              <div className="p-4 sm:p-5 space-y-4 animate-in fade-in-50 duration-200">
+                              <div className="p-5 space-y-5 animate-in fade-in-50 duration-200">
                                 {stagesViewMode === 'chart' ? (
                                   <StageTimeBarChart
                                     items={p.items || []}
@@ -503,20 +540,20 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                     </div>
                   </div>
                 ) : (
-                  <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-10 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
-                    <Inbox size={28} className="opacity-60" />
+                  <div className="ui-card p-10 flex flex-col items-center justify-center gap-2 text-slate-500 text-[13px]">
+                    <Inbox size={26} className="opacity-60" />
                     <span>{t('analytics_no_pipelines_data')}</span>
                   </div>
                 )
               )}
             </div>
           ) : biQuery.isLoading ? (
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-sm">
-              <Loader2 size={24} className="animate-spin text-indigo-500" />
+            <div className="ui-card p-12 flex flex-col items-center justify-center gap-2 text-slate-500 text-[13px]">
+              <Loader2 size={24} className="animate-spin text-indigo-600" />
               <span>{t('analytics_loading')}</span>
             </div>
           ) : biQuery.isError ? (
-            <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-2xl p-6 text-sm flex items-center gap-2.5">
+            <div className="bg-red-500/10 border border-red-500/30 text-red-600 dark:text-red-400 rounded-xl p-6 text-sm flex items-center gap-2.5">
               <AlertCircle size={18} className="shrink-0" />
               <span>
                 {t('analytics_load_error')}
@@ -526,7 +563,12 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
           ) : (
             <>
               {activeTab === 'overview' && (
-                <OverviewTab kpis={kpis} timeseries={timeseries} lossesAndLtv={lossesAndLtv} />
+                <OverviewTab
+                  kpis={kpis}
+                  timeseries={timeseries}
+                  lossesAndLtv={lossesAndLtv}
+                  onOpenTab={handleTabChange}
+                />
               )}
               {activeTab === 'marketing' && <MarketingTab marketing={marketing} />}
               {activeTab === 'losses_ltv' && <LossesTab lossReasons={lossesAndLtv.lossReasons || []} />}
@@ -542,7 +584,7 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
 
         {/* Docked AI Chat for Desktop (>= 1280px) - Only if Active (Level 3) */}
         {chatVis === 3 && aiStatus.data?.enabled && effectiveAccountId && isWideScreen && chatOpen && (
-          <aside className="w-[420px] 2xl:w-[460px] shrink-0 sticky top-0 h-screen -my-4 lg:-my-6 -mr-4 lg:-mr-6 flex flex-col border-l border-slate-200 dark:border-slate-800 z-30 transition-all bg-white dark:bg-slate-900 overflow-hidden">
+          <aside className="w-[420px] 2xl:w-[460px] shrink-0 sticky top-0 h-screen -my-6 lg:-my-8 -mr-4 sm:-mr-6 lg:-mr-8 flex flex-col border-l border-slate-200 dark:border-slate-800 z-30 transition-all bg-white dark:bg-slate-900 overflow-hidden">
             <AiChatDrawer
               accountId={effectiveAccountId}
               isOpen={chatOpen}
@@ -563,38 +605,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
               pipelines={pipelines}
             />
           </aside>
-        )}
-
-        {/* Floating AI Button - Active (Level 3) */}
-        {chatVis === 3 && aiStatus.data?.enabled && !chatOpen && (
-          <button
-            type="button"
-            onClick={() => setChatOpen(true)}
-            className="fixed bottom-6 right-6 z-40 flex items-center gap-2 px-4 py-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-lg hover:shadow-xl transition-all cursor-pointer group"
-          >
-            <span className="relative flex h-2.5 w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-white opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-white"></span>
-            </span>
-            <Sparkles size={18} className="text-yellow-300 fill-yellow-300 group-hover:scale-110 transition-transform" />
-            <span className="text-sm">{t('analytics_ai_btn')}</span>
-          </button>
-        )}
-
-        {/* Floating AI Button - Gray Teaser (Level 2) */}
-        {chatVis === 2 && !chatOpen && (
-          <button
-            type="button"
-            onClick={() => setChatUpsellOpen(true)}
-            title={t('analytics_ai_upsell_title')}
-            className="fixed bottom-6 right-6 z-40 flex items-center gap-2.5 px-4 py-3 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold shadow-md hover:shadow-lg border border-slate-300 dark:border-slate-700 transition-all cursor-pointer group"
-          >
-            <Lock size={16} className="text-amber-500" />
-            <span className="text-sm opacity-90">{t('analytics_ai_btn')}</span>
-            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
-              {t('analytics_pro_badge')}
-            </span>
-          </button>
         )}
 
         {/* AI Chat Upsell Modal (when Level 2 teaser is clicked) */}

@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Layers, Inbox } from 'lucide-react';
+import { ArrowLeft, Layers, Inbox, ChevronLeft, ChevronRight } from 'lucide-react';
 import { userApi, FilterParams } from '../api/client';
 import { formatDate } from '../lib/utils';
 import { useAuth } from '../auth/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
+import { fmtCount, fmtMoney } from '../modules/analytics/types';
 
 export default function StageLeadsPage() {
   const { stageId } = useParams();
@@ -35,82 +36,94 @@ export default function StageLeadsPage() {
     return st;
   };
 
-  return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 p-6">
-      <div className="max-w-5xl mx-auto">
-        <div className="flex justify-between items-center mb-6">
-          <button
-            onClick={() => nav(-1)}
-            className="inline-flex items-center gap-1.5 text-sm text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
-          >
-            <ArrowLeft size={16} />
-            <span>{t('back_label')}</span>
-          </button>
-        </div>
+  const totalPages = Math.max(1, Math.ceil((leads.data?.total || 0) / perPage));
 
-        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2.5">
-            <Layers size={22} className="text-indigo-500 shrink-0" />
-            <span>
-              {leads.data?.stage?.name
-                ? `${t('stage_leads_title')}: ${leads.data.stage.name}`
-                : t('stage_leads_title')}
+  return (
+    <div className="ui-page max-w-5xl space-y-6">
+      <div className="flex items-center justify-between">
+        <button
+          type="button"
+          onClick={() => nav(-1)}
+          className="ui-control px-3.5 inline-flex items-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+        >
+          <ArrowLeft size={15} className="text-slate-400" />
+          <span>{t('back_label')}</span>
+        </button>
+      </div>
+
+      <header className="flex flex-wrap items-baseline justify-between gap-2">
+        <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50 flex items-center gap-2.5">
+          <Layers size={20} className="text-slate-400 shrink-0" />
+          <span>
+            {leads.data?.stage?.name
+              ? `${t('stage_leads_title')}: ${leads.data.stage.name}`
+              : t('stage_leads_title')}
+          </span>
+        </h1>
+        {leads.data?.total !== undefined && (
+          <span className="text-[13px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+            {t('total_count_label')}{' '}
+            <strong className="font-semibold text-slate-800 dark:text-slate-200">
+              {fmtCount(leads.data.total)} {t('unit_pcs')}
+            </strong>
+          </span>
+        )}
+      </header>
+
+      {(managerIds.length > 0 || dateFrom || dateTo) && (
+        <div className="flex flex-wrap gap-2">
+          {managerIds.length > 0 && (
+            <span className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 px-2.5 py-1 rounded-md font-medium">
+              {t('filter_managers_count', { count: managerIds.length })}
             </span>
-          </h1>
-          {leads.data?.total !== undefined && (
-            <span className="text-sm font-medium text-slate-500 dark:text-slate-400">
-              {t('total_count_label')} <strong className="text-slate-800 dark:text-slate-200">{leads.data.total}</strong>
+          )}
+          {(dateFrom || dateTo) && (
+            <span className="text-xs bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 px-2.5 py-1 rounded-md font-medium tabular-nums">
+              {t('filter_period', { from: dateFrom || '...', to: dateTo || '...' })}
             </span>
           )}
         </div>
+      )}
 
-        {(managerIds.length > 0 || dateFrom || dateTo) && (
-          <div className="flex flex-wrap gap-2 mb-4">
-            {managerIds.length > 0 && (
-              <span className="text-xs bg-purple-100 dark:bg-purple-950/70 text-purple-800 dark:text-purple-300 border border-transparent dark:border-purple-800/50 px-2 py-1 rounded">
-                {t('filter_managers_count', { count: managerIds.length })}
-              </span>
-            )}
-            {(dateFrom || dateTo) && (
-              <span className="text-xs bg-green-100 dark:bg-green-950/70 text-green-800 dark:text-green-300 border border-transparent dark:border-green-800/50 px-2 py-1 rounded">
-                {t('filter_period', { from: dateFrom || '...', to: dateTo || '...' })}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg shadow-sm overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200">
-              <tr>
-                <th className="p-3 text-left">{t('col_id')}</th>
-                <th className="p-3 text-left">{t('col_name')}</th>
-                <th className="p-3 text-left">{t('col_price')}</th>
-                <th className="p-3 text-left">{t('col_entered_at')}</th>
-                <th className="p-3 text-left">{t('col_manager')}</th>
-                <th className="p-3 text-left">{t('col_status')}</th>
+      <div className="ui-card overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="bg-slate-50/60 dark:bg-slate-900/40 border-b border-slate-200/80 dark:border-slate-800 text-xs font-medium text-slate-500 dark:text-slate-400">
+                <th className="px-4 py-3 text-left">{t('col_id')}</th>
+                <th className="px-4 py-3 text-left">{t('col_name')}</th>
+                <th className="px-4 py-3 text-right">{t('col_price')}</th>
+                <th className="px-4 py-3 text-left">{t('col_entered_at')}</th>
+                <th className="px-4 py-3 text-left">{t('col_manager')}</th>
+                <th className="px-4 py-3 text-left">{t('col_status')}</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800/80 text-[13px] tabular-nums">
               {leads.data?.items?.map((l: any) => (
                 <tr
                   key={l.id}
-                  className="border-t border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition-colors"
+                  className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 cursor-pointer transition-colors"
                   onClick={() => nav(role === 'admin' ? `/admin/lead/${l.id}` : `/lead/${l.id}`)}
                 >
-                  <td className="p-3">{l.external_id || l.externalId}</td>
-                  <td className="p-3 font-medium text-slate-900 dark:text-slate-100">{l.name || '—'}</td>
-                  <td className="p-3">{l.price ? Number(l.price).toLocaleString() : '—'}</td>
-                  <td className="p-3">{formatDate(l.entered_at || l.enteredAt, 'dd.MM.yyyy HH:mm')}</td>
-                  <td className="p-3 text-slate-600 dark:text-slate-400">{l.responsible_name || l.managerName || l.manager_name || '—'}</td>
-                  <td className="p-3">
+                  <td className="px-4 py-3 font-mono text-xs text-slate-500">{l.external_id || l.externalId}</td>
+                  <td className="px-4 py-3 font-medium text-slate-900 dark:text-slate-100">{l.name || '—'}</td>
+                  <td className="px-4 py-3 text-right font-medium text-slate-800 dark:text-slate-200">
+                    {l.price ? fmtMoney(Number(l.price)) : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
+                    {formatDate(l.entered_at || l.enteredAt, 'dd.MM.yyyy HH:mm')}
+                  </td>
+                  <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
+                    {l.responsible_name || l.managerName || l.manager_name || '—'}
+                  </td>
+                  <td className="px-4 py-3">
                     <span
-                      className={`px-2 py-1 rounded text-xs font-medium ${
+                      className={`inline-flex px-2 py-0.5 rounded-md text-xs font-medium ${
                         l.status === 'open'
-                          ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-800 dark:text-blue-300 border border-transparent dark:border-blue-800/50'
+                          ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300'
                           : l.status === 'won'
-                          ? 'bg-green-100 dark:bg-green-950/70 text-green-800 dark:text-green-300 border border-transparent dark:border-green-800/50'
-                          : 'bg-red-100 dark:bg-red-950/70 text-red-800 dark:text-red-300 border border-transparent dark:border-red-800/50'
+                          ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
                       }`}
                     >
                       {getStatusLabel(l.status)}
@@ -120,7 +133,7 @@ export default function StageLeadsPage() {
               ))}
               {leads.data && leads.data.items?.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="p-10 text-center text-slate-500 dark:text-slate-400">
+                  <td colSpan={6} className="py-12 text-center text-slate-500 dark:text-slate-400">
                     <div className="flex flex-col items-center gap-2">
                       <Inbox size={26} className="opacity-60" />
                       <span>{t('stage_leads_empty')}</span>
@@ -133,24 +146,33 @@ export default function StageLeadsPage() {
         </div>
 
         {leads.data && (leads.data.total || 0) > perPage && (
-          <div className="flex justify-between items-center mt-4 text-sm">
-            <button
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1}
-              className="px-4 py-2 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded disabled:opacity-50 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-            >
-              {t('prev_page')}
-            </button>
-            <span className="text-slate-600 dark:text-slate-400">
-              {t('page_x_of_y', { page, total: Math.ceil((leads.data.total || 1) / perPage) })}
+          <div className="px-5 py-3.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span className="tabular-nums">
+              {t('total_count_label')} {fmtCount(leads.data.total)}
             </span>
-            <button
-              onClick={() => setPage((p) => p + 1)}
-              disabled={page * perPage >= (leads.data.total || 0)}
-              className="px-4 py-2 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 rounded disabled:opacity-50 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors cursor-pointer"
-            >
-              {t('next_page')}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                disabled={page === 1}
+                aria-label={t('prev_page')}
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <span className="font-medium text-slate-800 dark:text-slate-200 tabular-nums px-1">
+                {page} / {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage((p) => p + 1)}
+                disabled={page * perPage >= (leads.data.total || 0)}
+                aria-label={t('next_page')}
+                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
           </div>
         )}
       </div>

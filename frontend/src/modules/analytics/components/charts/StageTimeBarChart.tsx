@@ -1,5 +1,6 @@
-import { Clock, ChevronRight, Zap } from 'lucide-react';
+import { Clock, ChevronRight } from 'lucide-react';
 import { useLanguage } from '../../../../i18n/LanguageContext';
+import { fmtCount } from '../../types';
 import { StageStatItem } from '../StagesStatsTable';
 
 interface StageTimeBarChartProps {
@@ -29,35 +30,24 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
   }
 
   return (
-    <div className="bg-slate-50/80 dark:bg-slate-800/40 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-5 transition-all">
-      {/* Chart Top Header & Summary */}
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-200/70 dark:border-slate-800">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-            <Clock size={18} />
-          </div>
-          <div>
-            <h4 className="font-bold text-sm text-slate-900 dark:text-white leading-tight">
-              {t('stage_speed_title')}
-            </h4>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {t('stage_speed_subtitle')}
-            </p>
-          </div>
+    <div className="space-y-4">
+      {/* Header & Summary */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800/80">
+        <div className="flex items-center gap-2">
+          <Clock size={16} className="text-slate-400 shrink-0" />
+          <h4 className="font-semibold text-sm text-slate-900 dark:text-white">
+            {t('stage_speed_title')}
+          </h4>
         </div>
 
-        {/* Quick KPI Badges */}
-        <div className="flex flex-wrap items-center gap-2">
-          {totalCycleSeconds > 0 && (
-            <div className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border border-indigo-500/20 flex items-center gap-1.5">
-              <Zap size={13} className="text-indigo-500" />
-              <span>
-                {t('stage_total_cycle')}{' '}
-                <strong className="font-bold">{formatDuration(totalCycleSeconds)}</strong>
-              </span>
-            </div>
-          )}
-        </div>
+        {totalCycleSeconds > 0 && (
+          <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+            {t('stage_total_cycle')}{' '}
+            <strong className="font-semibold text-slate-800 dark:text-slate-200">
+              {formatDuration(totalCycleSeconds)}
+            </strong>
+          </div>
+        )}
       </div>
 
       {/* Horizontal Stage Bars List */}
@@ -70,44 +60,44 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
             <div
               key={stage.stageId}
               onClick={() => onStageClick && onStageClick(stage.stageId)}
-              className="group p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-indigo-400/60 dark:hover:border-indigo-500/60 transition-all cursor-pointer shadow-2xs hover:shadow-xs"
-              title={`${stage.name}: ${formatDuration(stage.avgSecondsActual)} (${stage.activeLeadsCount} ${t('analytics_in_work')}, ${stage.leadsCount} ${t('stage_passed')})`}
+              className="group p-3 rounded-lg border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-slate-50/50 dark:hover:bg-slate-800/30 transition-colors cursor-pointer"
+              title={`${stage.name}: ${formatDuration(stage.avgSecondsActual)} (${fmtCount(stage.activeLeadsCount)} ${t('analytics_in_work')}, ${fmtCount(stage.leadsCount)} ${t('stage_passed')})`}
             >
-              {/* Stage Title and Badges Row */}
-              <div className="flex items-center justify-between gap-2 mb-1.5">
+              {/* Stage Title and Meta Row */}
+              <div className="flex items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[10px] font-bold flex items-center justify-center shrink-0">
+                  <span className="w-5 h-5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-xs font-medium flex items-center justify-center shrink-0 tabular-nums">
                     {idx + 1}
                   </span>
-                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                  <span className="text-[13px] font-medium text-slate-900 dark:text-slate-100 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
                     {stage.name}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0 text-xs">
+                <div className="flex items-center gap-2 shrink-0 text-xs tabular-nums">
                   {stage.activeLeadsCount > 0 ? (
-                    <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20">
-                      {stage.activeLeadsCount} {t('analytics_in_work')}
+                    <span className="px-2 py-0.5 rounded-md font-medium bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                      {fmtCount(stage.activeLeadsCount)} {t('analytics_in_work')}
                     </span>
                   ) : (
-                    <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                    <span className="text-slate-400 dark:text-slate-500">
                       0 {t('analytics_in_work')}
                     </span>
                   )}
-                  <span className="text-[11px] text-slate-400">•</span>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {stage.leadsCount} {t('stage_passed')}
+                  <span className="text-slate-300 dark:text-slate-700">•</span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {fmtCount(stage.leadsCount)} {t('stage_passed')}
                   </span>
                   <ChevronRight size={14} className="text-slate-400 group-hover:translate-x-0.5 transition-transform" />
                 </div>
               </div>
 
               {/* Bar track and fill */}
-              <div className="w-full bg-slate-100 dark:bg-slate-800/80 rounded-lg h-6 p-0.5 relative flex items-center overflow-hidden">
+              <div className="w-full bg-slate-100 dark:bg-slate-800/80 rounded-md h-6 p-0.5 relative flex items-center overflow-hidden">
                 <div
-                  className={`h-full rounded-md transition-all duration-500 flex items-center px-2 text-[11px] font-bold select-none ${
+                  className={`h-full rounded transition-all duration-300 flex items-center px-2 text-xs font-medium tabular-nums select-none ${
                     durSeconds > 0
-                      ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white'
+                      ? 'bg-indigo-600/85 dark:bg-indigo-500/80 text-white'
                       : 'bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-400'
                   }`}
                   style={{ width: `${widthPct}%` }}
@@ -117,9 +107,8 @@ export default function StageTimeBarChart({ items = [], onStageClick }: StageTim
                   )}
                 </div>
 
-                {/* Duration label outside if bar is too narrow */}
                 {(durSeconds === 0 || widthPct < 20) && (
-                  <span className="ml-2 text-[11px] font-semibold text-slate-600 dark:text-slate-400 select-none">
+                  <span className="ml-2 text-xs font-medium text-slate-600 dark:text-slate-400 tabular-nums select-none">
                     {durSeconds > 0 ? formatDuration(stage.avgSecondsActual) : t('stage_zero_sec')}
                   </span>
                 )}
