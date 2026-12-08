@@ -11,7 +11,6 @@ import {
   PhoneCall,
   ArrowLeft,
   Hexagon,
-  Download,
 } from 'lucide-react';
 import { qcApi } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
@@ -23,7 +22,6 @@ import QcManagerCards from '../components/QcManagerCards';
 import CallsTable from '../components/CallsTable';
 import CallDetailModal from '../components/CallDetailModal';
 import ManagerRulesRadarModal from '../components/ManagerRulesRadarModal';
-import ExportQcModal from '../components/ExportQcModal';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 
 export default function QualityControlPage() {
@@ -67,7 +65,6 @@ export default function QualityControlPage() {
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
   const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
   const [radarManagerIndex, setRadarManagerIndex] = useState<number | null>(null);
-  const [exportInitialIndices, setExportInitialIndices] = useState<number[] | null>(null);
   const prevAccountRef = useRef<number>(accountId);
 
   useEffect(() => {
@@ -77,7 +74,6 @@ export default function QualityControlPage() {
       setSelectedCallId(null);
       setSelectedManagerId(null);
       setRadarManagerIndex(null);
-      setExportInitialIndices(null);
     }
   }, [accountId]);
 
@@ -179,10 +175,6 @@ export default function QualityControlPage() {
       : -1;
   const selectedManagerName =
     selectedManagerIdx >= 0 ? managers[selectedManagerIdx].managerName : undefined;
-  const periodLabel =
-    applied.dateFrom || applied.dateTo
-      ? `${applied.dateFrom || '...'} — ${applied.dateTo || '...'}`
-      : undefined;
 
   if (isQcLocked) {
     return (
@@ -248,18 +240,6 @@ export default function QualityControlPage() {
             >
               <Hexagon size={15} className="text-slate-500 dark:text-slate-400" />
               <span>{t('qc_radar_btn')}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setExportInitialIndices(
-                  selectedManagerIdx >= 0 ? [selectedManagerIdx] : managers.map((_, i) => i)
-                )
-              }
-              className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <Download size={15} className="text-slate-500 dark:text-slate-400" />
-              <span>{t('qc_export_btn')}</span>
             </button>
           </div>
         )}
@@ -339,7 +319,6 @@ export default function QualityControlPage() {
           setPage(1);
         }}
         onOpenRadar={(idx) => setRadarManagerIndex(idx)}
-        onOpenExport={(indices) => setExportInitialIndices(indices)}
         isLoading={statsQuery.isLoading}
       />
 
@@ -451,21 +430,6 @@ export default function QualityControlPage() {
           managers={managers}
           initialManagerIndex={radarManagerIndex}
           onClose={() => setRadarManagerIndex(null)}
-          onExportManager={(idx) => {
-            setRadarManagerIndex(null);
-            setExportInitialIndices([idx]);
-          }}
-        />
-      )}
-
-      {/* Export Modal */}
-      {exportInitialIndices !== null && managers.length > 0 && (
-        <ExportQcModal
-          managers={managers}
-          initialSelectedIndices={exportInitialIndices}
-          accountName={currentAcc?.subdomain}
-          periodLabel={periodLabel}
-          onClose={() => setExportInitialIndices(null)}
         />
       )}
     </div>

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, Download, FileText, Image as ImageIcon, CheckSquare, Square, Loader2 } from 'lucide-react';
+import { X, Download, FileText, Image as ImageIcon, CheckSquare, Square, Loader2, Users } from 'lucide-react';
 import { ManagerOverviewItem, fmtMoney } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import {
@@ -31,6 +31,9 @@ export default function ExportManagersModal({
   const [selectedIds, setSelectedIds] = useState<Set<number>>(
     () => new Set(initialSelectedIds)
   );
+  const [includeTeamAvg, setIncludeTeamAvg] = useState<boolean>(
+    qcAvailable && managers.length > 1
+  );
   const [isExporting, setIsExporting] = useState(false);
 
   useEffect(() => {
@@ -58,11 +61,13 @@ export default function ExportManagersModal({
     try {
       await exportManagersDossierReport(format, {
         managers: selectedManagers,
+        allManagersForAvg: managers,
         qcAvailable,
         anomalyAvailable,
         accountName,
         periodLabel,
         lang,
+        includeTeamAvg: qcAvailable ? includeTeamAvg : false,
       });
       onClose();
     } finally {
@@ -186,12 +191,40 @@ export default function ExportManagersModal({
                       <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 font-semibold">
                         {m.winRate}%
                       </span>
+                      {qcAvailable && (
+                        <span
+                          className={`px-1.5 py-0.5 rounded font-semibold ${
+                            m.calls.avgScore >= 75
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                              : m.calls.avgScore >= 50
+                              ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                              : m.calls.avgScore > 0
+                              ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300'
+                              : 'bg-slate-100 text-slate-500 dark:bg-slate-700 dark:text-slate-300'
+                          }`}
+                        >
+                          {m.calls.avgScore > 0 ? m.calls.avgScore : '—'}
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
               })}
             </div>
           </div>
+
+          {qcAvailable && managers.length > 1 && (
+            <label className="flex items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeTeamAvg}
+                onChange={(e) => setIncludeTeamAvg(e.target.checked)}
+                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+              <Users size={14} className="text-slate-400" />
+              <span>{t('qc_export_include_team')}</span>
+            </label>
+          )}
         </div>
 
         <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 flex items-center justify-end gap-2.5">

@@ -1,4 +1,4 @@
-import { User, Hexagon, Download } from 'lucide-react';
+import { User, Hexagon } from 'lucide-react';
 import { QcManagerStat } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 
@@ -7,7 +7,6 @@ interface QcManagerCardsProps {
   selectedManagerId?: number | null;
   onSelectManager: (id: number | null) => void;
   onOpenRadar: (managerIndex: number) => void;
-  onOpenExport: (managerIndices: number[]) => void;
   isLoading?: boolean;
 }
 
@@ -16,7 +15,6 @@ export default function QcManagerCards({
   selectedManagerId,
   onSelectManager,
   onOpenRadar,
-  onOpenExport,
   isLoading = false,
 }: QcManagerCardsProps) {
   const { t } = useLanguage();
@@ -138,17 +136,6 @@ export default function QcManagerCards({
                     className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
                     <Hexagon size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenExport([idx]);
-                    }}
-                    title={t('qc_export_tooltip')}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                  >
-                    <Download size={15} />
                   </button>
                 </div>
               </div>

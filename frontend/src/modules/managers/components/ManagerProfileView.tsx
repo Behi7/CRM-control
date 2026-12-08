@@ -25,6 +25,7 @@ interface ManagerProfileViewProps {
   onBack: () => void;
   onSelectManager: (managerId: number) => void;
   onExport: () => void;
+  onExportManager?: (managerId: number) => void;
   onOpenQc?: () => void;
 }
 
@@ -46,6 +47,7 @@ export default function ManagerProfileView({
   onBack,
   onSelectManager,
   onExport,
+  onExportManager,
   onOpenQc,
 }: ManagerProfileViewProps) {
   const { t } = useLanguage();
@@ -157,6 +159,7 @@ export default function ManagerProfileView({
         qcAvailable={qcAvailable}
         anomalyAvailable={anomalyAvailable}
         onOpenQc={onOpenQc}
+        onExportManager={onExportManager || (() => onExport())}
       />
 
       {/* Detail Data: Dynamics Chart & Tabbed Live Lists */}

@@ -40,6 +40,7 @@ interface ManagerProfileKpisProps {
   qcAvailable: boolean;
   anomalyAvailable: boolean;
   onOpenQc?: () => void;
+  onExportManager?: (managerId: number) => void;
 }
 
 interface MetricCellProps {
@@ -76,6 +77,7 @@ export default function ManagerProfileKpis({
   qcAvailable,
   anomalyAvailable,
   onOpenQc,
+  onExportManager,
 }: ManagerProfileKpisProps) {
   const { lang, t } = useLanguage();
   const [radarOpen, setRadarOpen] = useState(false);
@@ -594,6 +596,14 @@ export default function ManagerProfileKpis({
           managers={allManagers && allManagers.length > 0 ? allManagers : [m]}
           activeManagerId={m.managerId}
           onClose={() => setRadarOpen(false)}
+          onExportManager={
+            onExportManager
+              ? (id) => {
+                  setRadarOpen(false);
+                  onExportManager(id);
+                }
+              : undefined
+          }
         />
       )}
     </>

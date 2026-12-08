@@ -239,6 +239,7 @@ export default function ManagersPage() {
           onBack={() => handleSelectManager(null)}
           onSelectManager={(id) => handleSelectManager(id)}
           onExport={() => setExportIds([selectedManager.managerId])}
+          onExportManager={(id) => setExportIds([id])}
           onOpenQc={handleOpenQc}
         />
       ) : (

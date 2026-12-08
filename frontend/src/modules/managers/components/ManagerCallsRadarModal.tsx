@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Hexagon, Users, CheckCircle2, AlertCircle } from 'lucide-react';
+import { X, Hexagon, Users, CheckCircle2, AlertCircle, Download } from 'lucide-react';
 import { ManagerOverviewItem, ManagerRuleCompliance } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 
@@ -8,6 +8,7 @@ interface ManagerCallsRadarModalProps {
   activeManagerId: number;
   onClose: () => void;
   onSelectManager?: (managerId: number) => void;
+  onExportManager?: (managerId: number) => void;
 }
 
 function wrapRuleLabel(title: string, maxChars = 20): string[] {
@@ -83,6 +84,7 @@ export default function ManagerCallsRadarModal({
   activeManagerId,
   onClose,
   onSelectManager,
+  onExportManager,
 }: ManagerCallsRadarModalProps) {
   const { t } = useLanguage();
   const [selectedManagerId, setSelectedManagerId] = useState<number>(activeManagerId);
@@ -202,6 +204,16 @@ export default function ManagerCallsRadarModal({
           </div>
 
           <div className="flex items-center gap-2">
+            {onExportManager && (
+              <button
+                type="button"
+                onClick={() => onExportManager(manager.managerId)}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-indigo-200 dark:border-indigo-800/60 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 transition-colors flex items-center gap-1.5 cursor-pointer"
+              >
+                <Download size={13} />
+                {t('mgr_export_short')}
+              </button>
+            )}
             {managers.length > 1 && count >= 3 && (
               <button
                 type="button"
