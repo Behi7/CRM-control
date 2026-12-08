@@ -198,12 +198,32 @@ export interface ManagerAnomalyItem {
   crmUrl: string;
 }
 
+export type ManagerTabId = 'attention' | 'tasks' | 'closed' | 'calls' | 'anomalies';
+
+export interface ManagerListTotals {
+  attention: number;
+  tasks: number;
+  closed: number;
+  calls: number;
+  anomalies: number;
+}
+
+export interface ManagerTabListResponse<T = unknown> {
+  tab: ManagerTabId;
+  total: number;
+  page: number;
+  limit: number;
+  pages: number;
+  items: T[];
+}
+
 export interface ManagerDetailResponse {
   accountId: number;
   managerId: number;
   qcAvailable: boolean;
   anomalyAvailable: boolean;
   timeseries: ManagerTimeseriesPoint[];
+  listTotals?: ManagerListTotals;
   attentionDeals: ManagerAttentionDeal[];
   closedDeals: ManagerClosedDeal[];
   tasks: ManagerTaskItem[];
@@ -255,6 +275,29 @@ export const managersApi = {
     const qs = buildFilterQueryString(filters, false);
     return baseApi<ManagerDetailResponse>(
       `/accounts/${accountId}/managers/${managerId}/detail${qs}`
+    );
+  },
+
+  getTabList: async <T = unknown>(
+    accountId: number,
+    managerId: number,
+    params: {
+      tab: ManagerTabId;
+      page?: number;
+      limit?: number;
+      scoreFilter?: string;
+    } & Omit<ManagersFilterQuery, 'managers'>
+  ): Promise<ManagerTabListResponse<T>> => {
+    const qs = buildFilterQueryString(params, false);
+    const sp = new URLSearchParams(qs.startsWith('?') ? qs.slice(1) : '');
+    sp.set('tab', params.tab);
+    sp.set('page', String(params.page ?? 1));
+    sp.set('limit', String(params.limit ?? 25));
+    if (params.scoreFilter && params.scoreFilter !== 'all') {
+      sp.set('scoreFilter', params.scoreFilter);
+    }
+    return baseApi<ManagerTabListResponse<T>>(
+      `/accounts/${accountId}/managers/${managerId}/list?${sp.toString()}`
     );
   },
 

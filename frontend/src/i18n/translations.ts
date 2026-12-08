@@ -691,6 +691,7 @@ export const translations = {
     mgr_qc_upsell_more: 'Подробнее',
     mgr_export_title: 'Экспорт отчёта по менеджерам',
     mgr_radar_sub: 'Радар соблюдения правил • {count} проанализированных звонков',
+    mgr_pagination_range: '{from}–{to} из {total}',
   },
   uz: {
     // Common
@@ -1382,6 +1383,7 @@ export const translations = {
     mgr_qc_upsell_more: 'Batafsil',
     mgr_export_title: 'Menejerlar hisobotini eksport qilish',
     mgr_radar_sub: 'Qoidalar bajarilishi radari • {count} ta tahlil qilingan qo‘ng‘iroq',
+    mgr_pagination_range: '{from}–{to} / jami {total}',
   },
 } as const;
 

@@ -12,7 +12,7 @@ import { TranslationKey } from '../../../i18n/translations';
 import ManagerCallsTable from './ManagerCallsTable';
 import ManagerCallDetailModal from './ManagerCallDetailModal';
 
-type ScoreFilter = 'all' | 'low' | 'medium' | 'high';
+export type CallScoreFilter = 'all' | 'low' | 'medium' | 'high';
 
 function getAnomalyMeta(
   level: string,
@@ -67,6 +67,10 @@ export function CallsTabList({
   qcAvailable,
   rulesCompliance,
   topMistakes,
+  scoreFilter,
+  onScoreFilterChange,
+  scoreCounts,
+  isFetching = false,
 }: {
   accountId: number;
   managerId: number;
@@ -74,17 +78,20 @@ export function CallsTabList({
   qcAvailable: boolean;
   rulesCompliance?: ManagerRuleCompliance[];
   topMistakes?: ManagerMistakeCount[];
+  scoreFilter: CallScoreFilter;
+  onScoreFilterChange: (next: CallScoreFilter) => void;
+  scoreCounts?: { all: number; low: number; medium: number; high: number };
+  isFetching?: boolean;
 }) {
   const { t } = useLanguage();
-  const [scoreFilter, setScoreFilter] = useState<ScoreFilter>('all');
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
 
   useEffect(() => {
-    setScoreFilter('all');
     setSelectedCallId(null);
   }, [managerId]);
 
   const filterCounts = useMemo(() => {
+    if (scoreCounts) return scoreCounts;
     let low = 0;
     let medium = 0;
     let high = 0;
@@ -96,7 +103,7 @@ export function CallsTabList({
       }
     }
     return { all: calls.length, low, medium, high };
-  }, [calls]);
+  }, [calls, scoreCounts]);
 
   const sortedRules = useMemo(
     () =>
@@ -107,17 +114,9 @@ export function CallsTabList({
   );
   const mistakesList = topMistakes || [];
 
-  const filteredCalls = useMemo(() => {
-    if (!qcAvailable || scoreFilter === 'all') return calls;
-    return calls.filter((c) => {
-      if (c.status !== 'completed' || c.overallScore == null) return false;
-      if (scoreFilter === 'low') return c.overallScore < 50;
-      if (scoreFilter === 'medium') return c.overallScore >= 50 && c.overallScore < 75;
-      return c.overallScore >= 75;
-    });
-  }, [calls, qcAvailable, scoreFilter]);
+  const totalCallsKnown = filterCounts.all;
 
-  const scoreFilterOptions: Array<{ id: ScoreFilter; label: string; count: number }> = [
+  const scoreFilterOptions: Array<{ id: CallScoreFilter; label: string; count: number }> = [
     { id: 'all', label: t('all'), count: filterCounts.all },
     { id: 'low', label: t('qc_score_low'), count: filterCounts.low },
     { id: 'medium', label: t('qc_score_med'), count: filterCounts.medium },
@@ -192,7 +191,7 @@ export function CallsTabList({
         </div>
       )}
 
-      {qcAvailable && calls.length > 0 && (
+      {qcAvailable && (totalCallsKnown > 0 || calls.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5">
           {scoreFilterOptions.map((opt) => {
             const active = scoreFilter === opt.id;
@@ -200,7 +199,7 @@ export function CallsTabList({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => setScoreFilter(opt.id)}
+                onClick={() => onScoreFilterChange(opt.id)}
                 className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
                   active
                     ? 'bg-indigo-600 text-white border-indigo-600'
@@ -223,17 +222,13 @@ export function CallsTabList({
         </div>
       )}
 
-      {calls.length === 0 ? (
+      {!isFetching && calls.length === 0 ? (
         <div className="py-10 text-center text-[13px] text-slate-400">
-          {t('mgr_calls_empty')}
-        </div>
-      ) : filteredCalls.length === 0 ? (
-        <div className="py-10 text-center text-[13px] text-slate-400">
-          {t('mgr_calls_filter_empty')}
+          {scoreFilter === 'all' ? t('mgr_calls_empty') : t('mgr_calls_filter_empty')}
         </div>
       ) : (
         <ManagerCallsTable
-          calls={filteredCalls}
+          calls={calls}
           qcAvailable={qcAvailable}
           onOpenDetail={(callId) => setSelectedCallId(callId)}
         />

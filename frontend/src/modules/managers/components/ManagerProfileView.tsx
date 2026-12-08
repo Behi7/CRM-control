@@ -51,6 +51,14 @@ export default function ManagerProfileView({
   const { t } = useLanguage();
   const { applied } = useFilterContext();
 
+  const detailFilters = {
+    pipelineId: applied.pipelineId || undefined,
+    tags: applied.tagIds.length > 0 ? applied.tagIds : undefined,
+    dealStatus: applied.status !== 'all' ? applied.status : undefined,
+    dateFrom: applied.dateFrom || undefined,
+    dateTo: applied.dateTo || undefined,
+  };
+
   const detailQuery = useQuery({
     queryKey: [
       'manager-detail',
@@ -63,16 +71,19 @@ export default function ManagerProfileView({
       applied.dateTo,
     ],
     queryFn: () =>
-      managersApi.getDetail(accountId, manager.managerId, {
-        pipelineId: applied.pipelineId || undefined,
-        tags: applied.tagIds.length > 0 ? applied.tagIds : undefined,
-        dealStatus: applied.status !== 'all' ? applied.status : undefined,
-        dateFrom: applied.dateFrom || undefined,
-        dateTo: applied.dateTo || undefined,
-      }),
+      managersApi.getDetail(accountId, manager.managerId, detailFilters),
     enabled: !!accountId && !!manager.managerId,
     staleTime: 30_000,
   });
+
+  const mediumScoreCalls =
+    manager.calls.mediumScoreCalls ??
+    Math.max(
+      0,
+      manager.calls.analyzedCalls -
+        manager.calls.highScoreCalls -
+        manager.calls.lowScoreCalls
+    );
 
   const initials = getInitials(manager.managerName);
 
@@ -166,6 +177,13 @@ export default function ManagerProfileView({
             detail={detailQuery.data}
             accountId={accountId}
             managerId={manager.managerId}
+            filters={detailFilters}
+            callScoreCounts={{
+              all: manager.calls.totalCalls,
+              low: manager.calls.lowScoreCalls,
+              medium: mediumScoreCalls,
+              high: manager.calls.highScoreCalls,
+            }}
             rulesCompliance={manager.calls.rulesCompliance}
             topMistakes={manager.calls.topMistakes}
           />

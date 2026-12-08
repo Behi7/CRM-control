@@ -1,5 +1,6 @@
 import collections
 import json
+import math
 from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import HTTPException
@@ -726,18 +727,21 @@ async def get_managers_overview(
     }
 
 
-async def get_manager_detail(
+DEFAULT_TAB_PAGE_LIMIT = 25
+VALID_MANAGER_TABS = ("attention", "tasks", "closed", "calls", "anomalies")
+
+
+async def _load_manager_context(
     db: AsyncSession,
     account_id: int,
     manager_id: int,
     user: dict,
-    pipeline_id: Optional[int] = None,
-    tags: Optional[str] = None,
-    deal_status: Optional[str] = None,
-    date_from: Optional[str] = None,
-    date_to: Optional[str] = None,
+    pipeline_id: Optional[int],
+    tags: Optional[str],
+    deal_status: Optional[str],
+    date_from: Optional[str],
+    date_to: Optional[str],
 ) -> Dict[str, Any]:
-    """Возвращает детализацию по менеджеру: таймсерия, сделки в зоне риска, закрытые сделки, задачи, звонки и аномалии."""
     check_account_access(user, account_id)
 
     acc = (await db.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
@@ -760,15 +764,367 @@ async def get_manager_detail(
     d_to = parse_date_param(date_to, is_end=True)
     target_mgr_ids = [manager_id]
 
-    lead_conditions = _build_lead_conditions(
-        account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+    return {
+        "acc": acc,
+        "amo_user": amo_user,
+        "qc_available": qc_available,
+        "anomaly_available": anomaly_available,
+        "t_ids": t_ids,
+        "statuses": statuses,
+        "d_from": d_from,
+        "d_to": d_to,
+        "lead_conditions": _build_lead_conditions(
+            account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+        ),
+        "task_conditions": _build_task_conditions(
+            account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+        ),
+        "call_conditions": _build_call_conditions(
+            account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+        ),
+    }
+
+
+async def _fetch_attention_deals(
+    db: AsyncSession,
+    acc: Account,
+    lead_conditions: List[Any],
+    now_utc: datetime,
+    stale_cutoff: datetime,
+    page: int = 1,
+    limit: int = DEFAULT_TAB_PAGE_LIMIT,
+) -> Tuple[int, List[Dict[str, Any]]]:
+    where_conds = [
+        *lead_conditions,
+        Lead.status == "open",
+        or_(
+            Lead.closest_task_at.is_(None),
+            Lead.closest_task_at < func.now(),
+            Lead.updated_at < stale_cutoff,
+        ),
+    ]
+    total = int((await db.execute(select(func.count(Lead.id)).where(*where_conds))).scalar() or 0)
+    offset = (page - 1) * limit
+    stmt = (
+        select(
+            Lead.id,
+            Lead.external_id,
+            Lead.name,
+            Lead.price,
+            Lead.closest_task_at,
+            Lead.updated_at,
+            Pipeline.name.label("pipeline_name"),
+            Stage.name.label("stage_name"),
+        )
+        .select_from(Lead)
+        .outerjoin(Pipeline, Lead.pipeline_id == Pipeline.id)
+        .outerjoin(Stage, Lead.current_stage_id == Stage.id)
+        .where(*where_conds)
+        .order_by(Lead.price.desc().nullslast(), Lead.updated_at.asc())
+        .limit(limit)
+        .offset(offset)
     )
-    task_conditions = _build_task_conditions(
-        account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+    items: List[Dict[str, Any]] = []
+    for row in (await db.execute(stmt)).all():
+        closest_at = _ensure_utc(row.closest_task_at)
+        updated_at = _ensure_utc(row.updated_at) or now_utc
+        if closest_at is None:
+            risk_type = "no_task"
+        elif closest_at < now_utc:
+            risk_type = "overdue_task"
+        else:
+            risk_type = "stale_deal"
+        idle_days = round(max(0.0, (now_utc - updated_at).total_seconds() / 86400.0), 1)
+        items.append(
+            {
+                "id": row.id,
+                "externalId": row.external_id,
+                "name": row.name or f"Сделка #{row.external_id}",
+                "price": float(row.price or 0),
+                "pipelineName": row.pipeline_name,
+                "stageName": row.stage_name,
+                "riskType": risk_type,
+                "idleDays": idle_days,
+                "closestTaskAt": row.closest_task_at,
+                "crmUrl": _build_lead_crm_url(acc, row.external_id) or "",
+            }
+        )
+    return total, items
+
+
+async def _fetch_closed_deals(
+    db: AsyncSession,
+    acc: Account,
+    lead_conditions: List[Any],
+    page: int = 1,
+    limit: int = DEFAULT_TAB_PAGE_LIMIT,
+) -> Tuple[int, List[Dict[str, Any]]]:
+    where_conds = [*lead_conditions, Lead.status.in_(["won", "lost"])]
+    total = int((await db.execute(select(func.count(Lead.id)).where(*where_conds))).scalar() or 0)
+    offset = (page - 1) * limit
+    stmt = (
+        select(
+            Lead.id,
+            Lead.external_id,
+            Lead.name,
+            Lead.status,
+            Lead.price,
+            Lead.loss_reason_name,
+            Lead.crm_created_at,
+            Lead.crm_closed_at,
+            Lead.updated_at,
+        )
+        .where(*where_conds)
+        .order_by(func.coalesce(Lead.crm_closed_at, Lead.updated_at).desc())
+        .limit(limit)
+        .offset(offset)
     )
-    call_conditions = _build_call_conditions(
-        account_id, target_mgr_ids, pipeline_id, statuses, t_ids, d_from, d_to
+    items: List[Dict[str, Any]] = []
+    for row in (await db.execute(stmt)).all():
+        created_at = _ensure_utc(row.crm_created_at)
+        closed_at = _ensure_utc(row.crm_closed_at)
+        cycle_days = 0.0
+        if created_at and closed_at and closed_at >= created_at:
+            cycle_days = round((closed_at - created_at).total_seconds() / 86400.0, 1)
+        loss_reason = (row.loss_reason_name or "").strip() or None
+        items.append(
+            {
+                "id": row.id,
+                "externalId": row.external_id,
+                "name": row.name or f"Сделка #{row.external_id}",
+                "status": row.status,
+                "price": float(row.price or 0),
+                "lossReason": loss_reason,
+                "cycleDays": cycle_days,
+                "closedAt": row.crm_closed_at or row.updated_at,
+                "crmUrl": _build_lead_crm_url(acc, row.external_id) or "",
+            }
+        )
+    return total, items
+
+
+async def _fetch_tasks(
+    db: AsyncSession,
+    acc: Account,
+    task_conditions: List[Any],
+    pipeline_id: Optional[int],
+    statuses: List[str],
+    t_ids: List[int],
+    now_utc: datetime,
+    page: int = 1,
+    limit: int = DEFAULT_TAB_PAGE_LIMIT,
+) -> Tuple[int, List[Dict[str, Any]]]:
+    join_inner = bool(pipeline_id or statuses or t_ids)
+    count_stmt = select(func.count(LeadTask.id)).select_from(LeadTask)
+    if join_inner:
+        count_stmt = count_stmt.join(Lead, LeadTask.lead_id == Lead.id)
+    total = int((await db.execute(count_stmt.where(*task_conditions))).scalar() or 0)
+
+    offset = (page - 1) * limit
+    stmt = (
+        select(
+            LeadTask.id,
+            LeadTask.lead_id,
+            LeadTask.lead_external_id,
+            LeadTask.text,
+            LeadTask.is_completed,
+            LeadTask.complete_till,
+            Lead.external_id.label("joined_lead_external_id"),
+            Lead.name.label("lead_name"),
+        )
+        .select_from(LeadTask)
     )
+    if join_inner:
+        stmt = stmt.join(Lead, LeadTask.lead_id == Lead.id)
+    else:
+        stmt = stmt.outerjoin(Lead, LeadTask.lead_id == Lead.id)
+    stmt = (
+        stmt.where(*task_conditions)
+        .order_by(LeadTask.is_completed.asc(), LeadTask.complete_till.asc().nullslast())
+        .limit(limit)
+        .offset(offset)
+    )
+    items: List[Dict[str, Any]] = []
+    for row in (await db.execute(stmt)).all():
+        complete_till = _ensure_utc(row.complete_till)
+        is_completed = bool(row.is_completed)
+        is_overdue = bool(not is_completed and complete_till is not None and complete_till < now_utc)
+        eff_ext_id = row.joined_lead_external_id or row.lead_external_id
+        items.append(
+            {
+                "id": row.id,
+                "leadId": row.lead_id,
+                "leadExternalId": eff_ext_id,
+                "leadName": row.lead_name,
+                "text": row.text or "",
+                "isCompleted": is_completed,
+                "isOverdue": is_overdue,
+                "completeTill": row.complete_till,
+                "crmUrl": _build_lead_crm_url(acc, eff_ext_id),
+            }
+        )
+    return total, items
+
+
+async def _fetch_calls(
+    db: AsyncSession,
+    acc: Account,
+    manager_name: Optional[str],
+    call_conditions: List[Any],
+    qc_available: bool,
+    page: int = 1,
+    limit: int = DEFAULT_TAB_PAGE_LIMIT,
+    score_filter: Optional[str] = None,
+) -> Tuple[int, List[Dict[str, Any]]]:
+    eff_conditions = list(call_conditions)
+    if qc_available and score_filter in ("low", "medium", "high"):
+        eff_conditions.append(QcCallEvaluation.status == "completed")
+        eff_conditions.append(QcCallEvaluation.overall_score.isnot(None))
+        if score_filter == "low":
+            eff_conditions.append(QcCallEvaluation.overall_score < 50)
+        elif score_filter == "medium":
+            eff_conditions.append(QcCallEvaluation.overall_score >= 50)
+            eff_conditions.append(QcCallEvaluation.overall_score < 75)
+        else:
+            eff_conditions.append(QcCallEvaluation.overall_score >= 75)
+
+    count_stmt = (
+        select(func.count(QcCallEvaluation.id))
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .where(*eff_conditions)
+    )
+    total = int((await db.execute(count_stmt)).scalar() or 0)
+
+    offset = (page - 1) * limit
+    stmt = (
+        select(
+            QcCallEvaluation.id,
+            QcCallEvaluation.lead_id,
+            QcCallEvaluation.phone,
+            QcCallEvaluation.call_direction,
+            QcCallEvaluation.call_date,
+            QcCallEvaluation.duration_seconds,
+            QcCallEvaluation.recording_url,
+            QcCallEvaluation.status,
+            QcCallEvaluation.skip_reason,
+            QcCallEvaluation.overall_score,
+            QcCallEvaluation.errors_list,
+            QcCallEvaluation.bottleneck,
+            QcCallEvaluation.summary,
+            Lead.external_id.label("lead_external_id"),
+            Lead.name.label("lead_name"),
+            Pipeline.name.label("pipeline_name"),
+        )
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .outerjoin(Pipeline, Pipeline.id == func.coalesce(QcCallEvaluation.pipeline_id, Lead.pipeline_id))
+        .where(*eff_conditions)
+        .order_by(QcCallEvaluation.call_date.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    items = [
+        _build_manager_call_item(row, acc, manager_name, qc_available)
+        for row in (await db.execute(stmt)).all()
+    ]
+    return total, items
+
+
+async def _fetch_anomalies(
+    db: AsyncSession,
+    acc: Account,
+    account_id: int,
+    lead_conditions: List[Any],
+    anomaly_available: bool,
+    page: int = 1,
+    limit: int = DEFAULT_TAB_PAGE_LIMIT,
+) -> Tuple[int, List[Dict[str, Any]]]:
+    if not anomaly_available:
+        return 0, []
+
+    where_conds = [
+        DealAnomalyAudit.account_id == account_id,
+        *lead_conditions,
+        DealAnomalyAudit.anomaly_level.in_(["critical", "warning"]),
+    ]
+    count_stmt = (
+        select(func.count(DealAnomalyAudit.id))
+        .select_from(DealAnomalyAudit)
+        .join(Lead, DealAnomalyAudit.lead_id == Lead.id)
+        .where(*where_conds)
+    )
+    total = int((await db.execute(count_stmt)).scalar() or 0)
+
+    offset = (page - 1) * limit
+    stmt = (
+        select(
+            DealAnomalyAudit.id,
+            DealAnomalyAudit.lead_id,
+            DealAnomalyAudit.anomaly_level,
+            DealAnomalyAudit.anomaly_score,
+            DealAnomalyAudit.stated_loss_reason,
+            DealAnomalyAudit.real_loss_reason,
+            DealAnomalyAudit.manager_fault,
+            DealAnomalyAudit.forensic_summary,
+            Lead.external_id.label("lead_external_id"),
+            Lead.name.label("lead_name"),
+            Lead.price.label("price"),
+        )
+        .select_from(DealAnomalyAudit)
+        .join(Lead, DealAnomalyAudit.lead_id == Lead.id)
+        .where(*where_conds)
+        .order_by(DealAnomalyAudit.anomaly_score.desc())
+        .limit(limit)
+        .offset(offset)
+    )
+    items: List[Dict[str, Any]] = []
+    for row in (await db.execute(stmt)).all():
+        items.append(
+            {
+                "id": row.id,
+                "leadId": row.lead_id,
+                "leadExternalId": row.lead_external_id,
+                "leadName": row.lead_name or f"Сделка #{row.lead_external_id}",
+                "price": float(row.price or 0),
+                "anomalyLevel": row.anomaly_level,
+                "anomalyScore": int(row.anomaly_score or 0),
+                "statedLossReason": row.stated_loss_reason,
+                "realLossReason": row.real_loss_reason,
+                "managerFault": row.manager_fault or "none",
+                "forensicSummary": row.forensic_summary,
+                "crmUrl": _build_lead_crm_url(acc, row.lead_external_id) or "",
+            }
+        )
+    return total, items
+
+
+async def get_manager_detail(
+    db: AsyncSession,
+    account_id: int,
+    manager_id: int,
+    user: dict,
+    pipeline_id: Optional[int] = None,
+    tags: Optional[str] = None,
+    deal_status: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Возвращает детализацию по менеджеру: таймсерия, первые страницы списков и реальные счётчики вкладок."""
+    ctx = await _load_manager_context(
+        db, account_id, manager_id, user, pipeline_id, tags, deal_status, date_from, date_to
+    )
+    acc: Account = ctx["acc"]
+    amo_user: AmoUser = ctx["amo_user"]
+    qc_available: bool = ctx["qc_available"]
+    anomaly_available: bool = ctx["anomaly_available"]
+    t_ids: List[int] = ctx["t_ids"]
+    statuses: List[str] = ctx["statuses"]
+    d_from: Optional[datetime] = ctx["d_from"]
+    d_to: Optional[datetime] = ctx["d_to"]
+    lead_conditions: List[Any] = ctx["lead_conditions"]
+    task_conditions: List[Any] = ctx["task_conditions"]
+    call_conditions: List[Any] = ctx["call_conditions"]
 
     now_utc = datetime.now(timezone.utc)
     stale_cutoff = now_utc - timedelta(days=14)
@@ -834,217 +1190,22 @@ async def get_manager_detail(
 
     timeseries = [ts_map[k] for k in sorted(ts_map.keys())]
 
-    # 2. Открытые сделки, требующие внимания (до 40)
-    attention_stmt = (
-        select(
-            Lead.id,
-            Lead.external_id,
-            Lead.name,
-            Lead.price,
-            Lead.closest_task_at,
-            Lead.updated_at,
-            Pipeline.name.label("pipeline_name"),
-            Stage.name.label("stage_name"),
-        )
-        .select_from(Lead)
-        .outerjoin(Pipeline, Lead.pipeline_id == Pipeline.id)
-        .outerjoin(Stage, Lead.current_stage_id == Stage.id)
-        .where(
-            *lead_conditions,
-            Lead.status == "open",
-            or_(
-                Lead.closest_task_at.is_(None),
-                Lead.closest_task_at < func.now(),
-                Lead.updated_at < stale_cutoff,
-            ),
-        )
-        .order_by(Lead.price.desc().nullslast(), Lead.updated_at.asc())
-        .limit(40)
+    # 2–6. Первые страницы списков и реальные COUNT(*) для всех 5 вкладок
+    attention_total, attention_deals = await _fetch_attention_deals(
+        db, acc, lead_conditions, now_utc, stale_cutoff, page=1, limit=DEFAULT_TAB_PAGE_LIMIT
     )
-    attention_deals: List[Dict[str, Any]] = []
-    for row in (await db.execute(attention_stmt)).all():
-        closest_at = _ensure_utc(row.closest_task_at)
-        updated_at = _ensure_utc(row.updated_at) or now_utc
-        if closest_at is None:
-            risk_type = "no_task"
-        elif closest_at < now_utc:
-            risk_type = "overdue_task"
-        else:
-            risk_type = "stale_deal"
-        idle_days = round(max(0.0, (now_utc - updated_at).total_seconds() / 86400.0), 1)
-        attention_deals.append(
-            {
-                "id": row.id,
-                "externalId": row.external_id,
-                "name": row.name or f"Сделка #{row.external_id}",
-                "price": float(row.price or 0),
-                "pipelineName": row.pipeline_name,
-                "stageName": row.stage_name,
-                "riskType": risk_type,
-                "idleDays": idle_days,
-                "closestTaskAt": row.closest_task_at,
-                "crmUrl": _build_lead_crm_url(acc, row.external_id) or "",
-            }
-        )
-
-    # 3. Закрытые сделки (до 40)
-    closed_stmt = (
-        select(
-            Lead.id,
-            Lead.external_id,
-            Lead.name,
-            Lead.status,
-            Lead.price,
-            Lead.loss_reason_name,
-            Lead.crm_created_at,
-            Lead.crm_closed_at,
-            Lead.updated_at,
-        )
-        .where(*lead_conditions, Lead.status.in_(["won", "lost"]))
-        .order_by(func.coalesce(Lead.crm_closed_at, Lead.updated_at).desc())
-        .limit(40)
+    closed_total, closed_deals = await _fetch_closed_deals(
+        db, acc, lead_conditions, page=1, limit=DEFAULT_TAB_PAGE_LIMIT
     )
-    closed_deals: List[Dict[str, Any]] = []
-    for row in (await db.execute(closed_stmt)).all():
-        created_at = _ensure_utc(row.crm_created_at)
-        closed_at = _ensure_utc(row.crm_closed_at)
-        cycle_days = 0.0
-        if created_at and closed_at and closed_at >= created_at:
-            cycle_days = round((closed_at - created_at).total_seconds() / 86400.0, 1)
-        loss_reason = (row.loss_reason_name or "").strip() or None
-        closed_deals.append(
-            {
-                "id": row.id,
-                "externalId": row.external_id,
-                "name": row.name or f"Сделка #{row.external_id}",
-                "status": row.status,
-                "price": float(row.price or 0),
-                "lossReason": loss_reason,
-                "cycleDays": cycle_days,
-                "closedAt": row.crm_closed_at or row.updated_at,
-                "crmUrl": _build_lead_crm_url(acc, row.external_id) or "",
-            }
-        )
-
-    # 4. Задачи (до 40)
-    tasks_stmt = (
-        select(
-            LeadTask.id,
-            LeadTask.lead_id,
-            LeadTask.lead_external_id,
-            LeadTask.text,
-            LeadTask.is_completed,
-            LeadTask.complete_till,
-            Lead.external_id.label("joined_lead_external_id"),
-            Lead.name.label("lead_name"),
-        )
-        .select_from(LeadTask)
+    tasks_total, tasks = await _fetch_tasks(
+        db, acc, task_conditions, pipeline_id, statuses, t_ids, now_utc, page=1, limit=DEFAULT_TAB_PAGE_LIMIT
     )
-    if pipeline_id or statuses or t_ids:
-        tasks_stmt = tasks_stmt.join(Lead, LeadTask.lead_id == Lead.id)
-    else:
-        tasks_stmt = tasks_stmt.outerjoin(Lead, LeadTask.lead_id == Lead.id)
-    tasks_stmt = (
-        tasks_stmt.where(*task_conditions)
-        .order_by(LeadTask.is_completed.asc(), LeadTask.complete_till.asc().nullslast())
-        .limit(40)
+    calls_total, calls = await _fetch_calls(
+        db, acc, amo_user.name, call_conditions, qc_available, page=1, limit=DEFAULT_TAB_PAGE_LIMIT
     )
-    tasks: List[Dict[str, Any]] = []
-    for row in (await db.execute(tasks_stmt)).all():
-        complete_till = _ensure_utc(row.complete_till)
-        is_completed = bool(row.is_completed)
-        is_overdue = bool(not is_completed and complete_till is not None and complete_till < now_utc)
-        eff_ext_id = row.joined_lead_external_id or row.lead_external_id
-        tasks.append(
-            {
-                "id": row.id,
-                "leadId": row.lead_id,
-                "leadExternalId": eff_ext_id,
-                "leadName": row.lead_name,
-                "text": row.text or "",
-                "isCompleted": is_completed,
-                "isOverdue": is_overdue,
-                "completeTill": row.complete_till,
-                "crmUrl": _build_lead_crm_url(acc, eff_ext_id),
-            }
-        )
-
-    # 5. Звонки (до 40)
-    calls_stmt = (
-        select(
-            QcCallEvaluation.id,
-            QcCallEvaluation.lead_id,
-            QcCallEvaluation.phone,
-            QcCallEvaluation.call_direction,
-            QcCallEvaluation.call_date,
-            QcCallEvaluation.duration_seconds,
-            QcCallEvaluation.recording_url,
-            QcCallEvaluation.status,
-            QcCallEvaluation.skip_reason,
-            QcCallEvaluation.overall_score,
-            QcCallEvaluation.errors_list,
-            QcCallEvaluation.bottleneck,
-            QcCallEvaluation.summary,
-            Lead.external_id.label("lead_external_id"),
-            Lead.name.label("lead_name"),
-            Pipeline.name.label("pipeline_name"),
-        )
-        .select_from(QcCallEvaluation)
-        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-        .outerjoin(Pipeline, Pipeline.id == func.coalesce(QcCallEvaluation.pipeline_id, Lead.pipeline_id))
-        .where(*call_conditions)
-        .order_by(QcCallEvaluation.call_date.desc())
-        .limit(40)
+    anomalies_total, anomalies = await _fetch_anomalies(
+        db, acc, account_id, lead_conditions, anomaly_available, page=1, limit=DEFAULT_TAB_PAGE_LIMIT
     )
-    calls: List[Dict[str, Any]] = [
-        _build_manager_call_item(row, acc, amo_user.name, qc_available)
-        for row in (await db.execute(calls_stmt)).all()
-    ]
-
-    # 6. Аномальные сделки (до 30, только если anomaly_available)
-    anomalies: List[Dict[str, Any]] = []
-    if anomaly_available:
-        anom_stmt = (
-            select(
-                DealAnomalyAudit.id,
-                DealAnomalyAudit.lead_id,
-                DealAnomalyAudit.anomaly_level,
-                DealAnomalyAudit.anomaly_score,
-                DealAnomalyAudit.stated_loss_reason,
-                DealAnomalyAudit.real_loss_reason,
-                DealAnomalyAudit.manager_fault,
-                DealAnomalyAudit.forensic_summary,
-                Lead.external_id.label("lead_external_id"),
-                Lead.name.label("lead_name"),
-                Lead.price.label("price"),
-            )
-            .select_from(DealAnomalyAudit)
-            .join(Lead, DealAnomalyAudit.lead_id == Lead.id)
-            .where(
-                DealAnomalyAudit.account_id == account_id,
-                *lead_conditions,
-                DealAnomalyAudit.anomaly_level.in_(["critical", "warning"]),
-            )
-            .order_by(DealAnomalyAudit.anomaly_score.desc())
-            .limit(30)
-        )
-        for row in (await db.execute(anom_stmt)).all():
-            anomalies.append(
-                {
-                    "id": row.id,
-                    "leadId": row.lead_id,
-                    "leadExternalId": row.lead_external_id,
-                    "leadName": row.lead_name or f"Сделка #{row.lead_external_id}",
-                    "price": float(row.price or 0),
-                    "anomalyLevel": row.anomaly_level,
-                    "anomalyScore": int(row.anomaly_score or 0),
-                    "statedLossReason": row.stated_loss_reason,
-                    "realLossReason": row.real_loss_reason,
-                    "managerFault": row.manager_fault or "none",
-                    "forensicSummary": row.forensic_summary,
-                    "crmUrl": _build_lead_crm_url(acc, row.lead_external_id) or "",
-                }
-            )
 
     return {
         "accountId": account_id,
@@ -1052,11 +1213,91 @@ async def get_manager_detail(
         "qcAvailable": qc_available,
         "anomalyAvailable": anomaly_available,
         "timeseries": timeseries,
+        "listTotals": {
+            "attention": attention_total,
+            "tasks": tasks_total,
+            "closed": closed_total,
+            "calls": calls_total,
+            "anomalies": anomalies_total,
+        },
         "attentionDeals": attention_deals,
         "closedDeals": closed_deals,
         "tasks": tasks,
         "calls": calls,
         "anomalies": anomalies,
+    }
+
+
+async def get_manager_tab_list(
+    db: AsyncSession,
+    account_id: int,
+    manager_id: int,
+    user: dict,
+    tab: str,
+    page: int = 1,
+    limit: int = DEFAULT_TAB_PAGE_LIMIT,
+    pipeline_id: Optional[int] = None,
+    tags: Optional[str] = None,
+    deal_status: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    score_filter: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Возвращает конкретную страницу одной из 5 вкладок профиля менеджера с учётом фильтров."""
+    if tab not in VALID_MANAGER_TABS:
+        raise HTTPException(status_code=400, detail="Invalid tab")
+
+    ctx = await _load_manager_context(
+        db, account_id, manager_id, user, pipeline_id, tags, deal_status, date_from, date_to
+    )
+    acc: Account = ctx["acc"]
+    amo_user: AmoUser = ctx["amo_user"]
+    qc_available: bool = ctx["qc_available"]
+    anomaly_available: bool = ctx["anomaly_available"]
+    t_ids: List[int] = ctx["t_ids"]
+    statuses: List[str] = ctx["statuses"]
+    lead_conditions: List[Any] = ctx["lead_conditions"]
+    task_conditions: List[Any] = ctx["task_conditions"]
+    call_conditions: List[Any] = ctx["call_conditions"]
+
+    now_utc = datetime.now(timezone.utc)
+    stale_cutoff = now_utc - timedelta(days=14)
+
+    if tab == "attention":
+        total, items = await _fetch_attention_deals(
+            db, acc, lead_conditions, now_utc, stale_cutoff, page=page, limit=limit
+        )
+    elif tab == "closed":
+        total, items = await _fetch_closed_deals(
+            db, acc, lead_conditions, page=page, limit=limit
+        )
+    elif tab == "tasks":
+        total, items = await _fetch_tasks(
+            db, acc, task_conditions, pipeline_id, statuses, t_ids, now_utc, page=page, limit=limit
+        )
+    elif tab == "calls":
+        total, items = await _fetch_calls(
+            db,
+            acc,
+            amo_user.name,
+            call_conditions,
+            qc_available,
+            page=page,
+            limit=limit,
+            score_filter=score_filter,
+        )
+    else:
+        total, items = await _fetch_anomalies(
+            db, acc, account_id, lead_conditions, anomaly_available, page=page, limit=limit
+        )
+
+    return {
+        "tab": tab,
+        "total": total,
+        "page": page,
+        "limit": limit,
+        "pages": max(1, math.ceil(total / limit)),
+        "items": items,
     }
 
 

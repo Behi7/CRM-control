@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ListChecks,
@@ -9,12 +10,24 @@ import {
   CheckCircle2,
   Clock,
   XCircle,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
 } from 'lucide-react';
 import {
   ManagerDetailResponse,
+  ManagerTabId,
+  ManagerAttentionDeal,
+  ManagerClosedDeal,
+  ManagerTaskItem,
+  ManagerCallItem,
+  ManagerAnomalyItem,
   ManagerRuleCompliance,
   ManagerMistakeCount,
+  ManagersFilterQuery,
+  managersApi,
   fmtMoney,
+  fmtCount,
   fmtDate,
 } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
@@ -23,16 +36,25 @@ import {
   CallsTabList,
   AnomaliesTabList,
   CrmExternalLink,
+  CallScoreFilter,
 } from './ManagerRiskAndCallLists';
 
-type TabId = 'attention' | 'tasks' | 'closed' | 'calls' | 'anomalies';
-
-const VALID_TABS: readonly TabId[] = ['attention', 'tasks', 'closed', 'calls', 'anomalies'];
+const PAGE_SIZE = 25;
+const VALID_TABS: readonly ManagerTabId[] = ['attention', 'tasks', 'closed', 'calls', 'anomalies'];
+const INITIAL_PAGES: Record<ManagerTabId, number> = {
+  attention: 1,
+  tasks: 1,
+  closed: 1,
+  calls: 1,
+  anomalies: 1,
+};
 
 interface ManagerProfileListsProps {
   detail: ManagerDetailResponse;
   accountId: number;
   managerId: number;
+  filters?: Omit<ManagersFilterQuery, 'managers'>;
+  callScoreCounts?: { all: number; low: number; medium: number; high: number };
   rulesCompliance?: ManagerRuleCompliance[];
   topMistakes?: ManagerMistakeCount[];
 }
@@ -63,59 +85,141 @@ export default function ManagerProfileLists({
   detail,
   accountId,
   managerId,
+  filters,
+  callScoreCounts,
   rulesCompliance,
   topMistakes,
 }: ManagerProfileListsProps) {
   const { lang, t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const rawTab = searchParams.get('tab');
-  const activeTab: TabId = VALID_TABS.includes(rawTab as TabId)
-    ? (rawTab as TabId)
+  const activeTab: ManagerTabId = VALID_TABS.includes(rawTab as ManagerTabId)
+    ? (rawTab as ManagerTabId)
     : 'attention';
 
-  const handleTabChange = (tabId: TabId) => {
+  const [pagesByTab, setPagesByTab] = useState<Record<ManagerTabId, number>>(INITIAL_PAGES);
+  const [scoreFilter, setScoreFilter] = useState<CallScoreFilter>('all');
+
+  const filterKey = JSON.stringify(filters || {});
+
+  useEffect(() => {
+    setPagesByTab(INITIAL_PAGES);
+    setScoreFilter('all');
+  }, [managerId, filterKey]);
+
+  const activePage = pagesByTab[activeTab] || 1;
+  const needsRemoteList = activePage > 1 || (activeTab === 'calls' && scoreFilter !== 'all');
+
+  const listQuery = useQuery({
+    queryKey: [
+      'manager-tab-list',
+      accountId,
+      managerId,
+      activeTab,
+      activePage,
+      activeTab === 'calls' ? scoreFilter : 'all',
+      filterKey,
+    ],
+    queryFn: () =>
+      managersApi.getTabList(accountId, managerId, {
+        tab: activeTab,
+        page: activePage,
+        limit: PAGE_SIZE,
+        scoreFilter: activeTab === 'calls' ? scoreFilter : undefined,
+        ...filters,
+      }),
+    enabled: !!accountId && !!managerId && needsRemoteList,
+    placeholderData: (prev) => prev,
+    staleTime: 30_000,
+  });
+
+  const handleTabChange = (tabId: ManagerTabId) => {
     const next = new URLSearchParams(searchParams);
     next.set('tab', tabId);
     setSearchParams(next, { replace: true });
   };
 
-  const tabs: Array<{ id: TabId; label: string; count: number; icon: React.ReactNode }> = [
+  const handlePageChange = (nextPage: number) => {
+    setPagesByTab((prev) => ({ ...prev, [activeTab]: nextPage }));
+    cardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
+
+  const handleScoreFilterChange = (nextFilter: CallScoreFilter) => {
+    setScoreFilter(nextFilter);
+    setPagesByTab((prev) => ({ ...prev, calls: 1 }));
+  };
+
+  const totals = {
+    attention: detail.listTotals?.attention ?? detail.attentionDeals.length,
+    tasks: detail.listTotals?.tasks ?? detail.tasks.length,
+    closed: detail.listTotals?.closed ?? detail.closedDeals.length,
+    calls: detail.listTotals?.calls ?? detail.calls.length,
+    anomalies: detail.anomalyAvailable
+      ? (detail.listTotals?.anomalies ?? detail.anomalies.length)
+      : 0,
+  };
+
+  const tabs: Array<{ id: ManagerTabId; label: string; count: number; icon: React.ReactNode }> = [
     {
       id: 'attention',
       label: t('mgr_tab_attention'),
-      count: detail.attentionDeals.length,
+      count: totals.attention,
       icon: <AlertTriangle size={15} className="text-orange-500" />,
     },
     {
       id: 'tasks',
       label: t('mgr_tab_tasks'),
-      count: detail.tasks.length,
+      count: totals.tasks,
       icon: <ListChecks size={15} className="text-amber-500" />,
     },
     {
       id: 'closed',
       label: t('mgr_tab_closed'),
-      count: detail.closedDeals.length,
+      count: totals.closed,
       icon: <Briefcase size={15} className="text-blue-500" />,
     },
     {
       id: 'calls',
       label: t('mgr_tab_calls'),
-      count: detail.calls.length,
+      count: totals.calls,
       icon: <Headphones size={15} className="text-indigo-500" />,
     },
     {
       id: 'anomalies',
       label: t('mgr_tab_anomalies'),
-      count: detail.anomalyAvailable ? detail.anomalies.length : 0,
+      count: totals.anomalies,
       icon: <ShieldAlert size={15} className="text-rose-500" />,
     },
   ];
 
+  const remoteItems =
+    needsRemoteList && listQuery.data?.tab === activeTab ? listQuery.data.items : null;
+  const attentionDeals = (
+    activeTab === 'attention' && remoteItems ? remoteItems : detail.attentionDeals
+  ) as ManagerAttentionDeal[];
+  const tasks = (activeTab === 'tasks' && remoteItems ? remoteItems : detail.tasks) as ManagerTaskItem[];
+  const closedDeals = (
+    activeTab === 'closed' && remoteItems ? remoteItems : detail.closedDeals
+  ) as ManagerClosedDeal[];
+  const calls = (activeTab === 'calls' && remoteItems ? remoteItems : detail.calls) as ManagerCallItem[];
+  const anomalies = (
+    activeTab === 'anomalies' && remoteItems ? remoteItems : detail.anomalies
+  ) as ManagerAnomalyItem[];
+
+  const activeTotal =
+    needsRemoteList && listQuery.data?.tab === activeTab
+      ? listQuery.data.total
+      : totals[activeTab];
+  const totalPages = Math.max(1, Math.ceil(activeTotal / PAGE_SIZE));
+  const showPagination = activeTotal > PAGE_SIZE;
+  const fromIdx = activeTotal === 0 ? 0 : (activePage - 1) * PAGE_SIZE + 1;
+  const toIdx = Math.min(activePage * PAGE_SIZE, activeTotal);
+
   const crmLinkLabel = t('mgr_open_in_crm');
 
   return (
-    <div className="ui-card overflow-hidden">
+    <div ref={cardRef} className="ui-card overflow-hidden">
       {/* Clean Underlined Tabs Header */}
       <div className="flex items-center gap-1 px-4 border-b border-slate-200/80 dark:border-slate-800 overflow-x-auto bg-slate-50/50 dark:bg-slate-900/40">
         {tabs.map((tab) => {
@@ -140,7 +244,7 @@ export default function ManagerProfileLists({
                     : 'bg-slate-200/70 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                 }`}
               >
-                {tab.count}
+                {fmtCount(tab.count)}
               </span>
             </button>
           );
@@ -148,15 +252,15 @@ export default function ManagerProfileLists({
       </div>
 
       {/* Tab Content */}
-      <div className="p-5 sm:p-6">
+      <div className={`p-5 sm:p-6 transition-opacity ${listQuery.isFetching ? 'opacity-65' : ''}`}>
         {activeTab === 'attention' && (
-          detail.attentionDeals.length === 0 ? (
+          attentionDeals.length === 0 ? (
             <div className="py-10 text-center text-[13px] text-slate-400">
               {t('mgr_attention_empty')}
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {detail.attentionDeals.map((d) => {
+              {attentionDeals.map((d) => {
                 const risk = getRiskLabel(d.riskType, t);
                 return (
                   <div key={d.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -197,13 +301,13 @@ export default function ManagerProfileLists({
         )}
 
         {activeTab === 'tasks' && (
-          detail.tasks.length === 0 ? (
+          tasks.length === 0 ? (
             <div className="py-10 text-center text-[13px] text-slate-400">
               {t('mgr_tasks_empty')}
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {detail.tasks.map((task) => (
+              {tasks.map((task) => (
                 <div key={task.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -246,13 +350,13 @@ export default function ManagerProfileLists({
         )}
 
         {activeTab === 'closed' && (
-          detail.closedDeals.length === 0 ? (
+          closedDeals.length === 0 ? (
             <div className="py-10 text-center text-[13px] text-slate-400">
               {t('mgr_closed_empty')}
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {detail.closedDeals.map((d) => {
+              {closedDeals.map((d) => {
                 const isWon = d.status === 'won';
                 return (
                   <div key={d.id} className="py-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -308,21 +412,64 @@ export default function ManagerProfileLists({
           <CallsTabList
             accountId={accountId}
             managerId={managerId}
-            calls={detail.calls}
+            calls={calls}
             qcAvailable={detail.qcAvailable}
             rulesCompliance={rulesCompliance}
             topMistakes={topMistakes}
+            scoreFilter={scoreFilter}
+            onScoreFilterChange={handleScoreFilterChange}
+            scoreCounts={callScoreCounts}
+            isFetching={listQuery.isFetching}
           />
         )}
 
         {activeTab === 'anomalies' && (
           <AnomaliesTabList
-            anomalies={detail.anomalies}
+            anomalies={anomalies}
             anomalyAvailable={detail.anomalyAvailable}
             crmLinkLabel={crmLinkLabel}
           />
         )}
       </div>
+
+      {/* Unified Server-Side Pagination Footer */}
+      {showPagination && (
+        <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <div className="flex items-center gap-2 tabular-nums">
+            <span>
+              {t('mgr_pagination_range', {
+                from: fmtCount(fromIdx),
+                to: fmtCount(toIdx),
+                total: fmtCount(activeTotal),
+              })}
+            </span>
+            {listQuery.isFetching && <Loader2 size={13} className="animate-spin text-indigo-600" />}
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={activePage <= 1 || listQuery.isFetching}
+              onClick={() => handlePageChange(Math.max(1, activePage - 1))}
+              aria-label={t('prev_page')}
+              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <span className="font-medium text-slate-800 dark:text-slate-200 tabular-nums px-1">
+              {activePage} / {totalPages}
+            </span>
+            <button
+              type="button"
+              disabled={activePage >= totalPages || listQuery.isFetching}
+              onClick={() => handlePageChange(Math.min(totalPages, activePage + 1))}
+              aria-label={t('next_page')}
+              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+            >
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -196,14 +196,32 @@ class ManagerAnomalyItemDto(BaseModel):
     crmUrl: str
 
 
+class ManagerListTotalsDto(BaseModel):
+    attention: int = 0
+    tasks: int = 0
+    closed: int = 0
+    calls: int = 0
+    anomalies: int = 0
+
+
 class ManagerDetailResponseDto(BaseModel):
     accountId: int
     managerId: int
     qcAvailable: bool = False
     anomalyAvailable: bool = False
     timeseries: List[ManagerTimeseriesPointDto] = []
+    listTotals: ManagerListTotalsDto = ManagerListTotalsDto()
     attentionDeals: List[ManagerAttentionDealDto] = []
     closedDeals: List[ManagerClosedDealDto] = []
     tasks: List[ManagerTaskItemDto] = []
     calls: List[ManagerCallItemDto] = []
     anomalies: List[ManagerAnomalyItemDto] = []
+
+
+class ManagerTabListResponseDto(BaseModel):
+    tab: str
+    total: int
+    page: int
+    limit: int
+    pages: int
+    items: List[Any] = []
