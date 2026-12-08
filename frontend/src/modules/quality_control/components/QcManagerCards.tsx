@@ -1,37 +1,25 @@
-import { useState } from 'react';
-import { Headphones, Clock, AlertTriangle, CheckCircle2, User, Hexagon, Download } from 'lucide-react';
+import { User, Hexagon, Download } from 'lucide-react';
 import { QcManagerStat } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
-import ManagerRulesRadarModal from './ManagerRulesRadarModal';
-import ExportQcModal from './ExportQcModal';
 
 interface QcManagerCardsProps {
   managers?: QcManagerStat[];
   selectedManagerId?: number | null;
   onSelectManager: (id: number | null) => void;
+  onOpenRadar: (managerIndex: number) => void;
+  onOpenExport: (managerIndices: number[]) => void;
   isLoading?: boolean;
-  accountName?: string;
-  periodLabel?: string;
-}
-
-function formatAvgCall(seconds: number): string {
-  if (!seconds || seconds <= 0) return '0:00';
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return `${mins}:${secs.toString().padStart(2, '0')}`;
 }
 
 export default function QcManagerCards({
   managers = [],
   selectedManagerId,
   onSelectManager,
+  onOpenRadar,
+  onOpenExport,
   isLoading = false,
-  accountName,
-  periodLabel,
 }: QcManagerCardsProps) {
   const { t } = useLanguage();
-  const [radarManagerIndex, setRadarManagerIndex] = useState<number | null>(null);
-  const [exportInitialIndices, setExportInitialIndices] = useState<number[] | null>(null);
 
   const formatDuration = (seconds: number): string => {
     if (!seconds || seconds <= 0) return t('qc_dur_zero');
@@ -45,60 +33,47 @@ export default function QcManagerCards({
 
   if (isLoading) {
     return (
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 mb-6">
-        {[1, 2, 3, 4].map((i) => (
-          <div
-            key={i}
-            className="h-44 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 animate-pulse"
-          />
-        ))}
-      </div>
+      <section className="space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="ui-section-label">{t('qc_managers_section')}</span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+          {[1, 2, 3, 4].map((i) => (
+            <div
+              key={i}
+              className="h-40 bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 animate-pulse"
+            />
+          ))}
+        </div>
+      </section>
     );
   }
 
   if (managers.length === 0) {
     return (
-      <div className="bg-white dark:bg-slate-900 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 text-center text-slate-400 text-xs mb-6">
-        {t('qc_managers_empty')}
-      </div>
+      <section className="space-y-3">
+        <span className="ui-section-label block">{t('qc_managers_section')}</span>
+        <div className="ui-card p-6 text-center text-slate-400 text-[13px]">
+          {t('qc_managers_empty')}
+        </div>
+      </section>
     );
   }
 
-  const selectedIdx =
-    selectedManagerId != null
-      ? managers.findIndex((m) => m.managerId === selectedManagerId)
-      : -1;
-
   return (
-    <div className="mb-6">
-      {/* Section Header with quick Radar & Export buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-        <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
-          {t('qc_managers_rating')}
-        </span>
-        <div className="flex items-center gap-2">
+    <section className="space-y-3">
+      {/* Quiet Section Label + Subtle Reset Link */}
+      <div className="flex items-center justify-between gap-2">
+        <span className="ui-section-label">{t('qc_managers_section')}</span>
+        {selectedManagerId != null && (
           <button
             type="button"
-            onClick={() => setRadarManagerIndex(selectedIdx >= 0 ? selectedIdx : 0)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200/80 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 dark:text-indigo-300 dark:border-indigo-800/60 transition-colors cursor-pointer"
+            onClick={() => onSelectManager(null)}
+            className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline cursor-pointer"
           >
-            <Hexagon size={14} />
-            <span>{t('qc_radar_btn')}</span>
+            {t('reset')}
           </button>
-          <button
-            type="button"
-            onClick={() =>
-              setExportInitialIndices(
-                selectedIdx >= 0 ? [selectedIdx] : managers.map((_, i) => i)
-              )
-            }
-            title={t('qc_export_tooltip')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 dark:bg-blue-950/50 dark:hover:bg-blue-900/60 dark:text-blue-300 dark:border-blue-800/60 transition-colors cursor-pointer"
-          >
-            <Download size={14} />
-            <span>{t('qc_export_btn')}</span>
-          </button>
-        </div>
+        )}
       </div>
 
       {/* Grid of Manager Cards */}
@@ -106,160 +81,121 @@ export default function QcManagerCards({
         {managers.map((m, idx) => {
           const isSelected = selectedManagerId === m.managerId;
           const score = m.avgScore;
-          const scoreColor =
+          const barColor =
             score >= 75
-              ? 'text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800/60'
+              ? 'bg-emerald-500'
               : score >= 50
-              ? 'text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/60'
+              ? 'bg-amber-500'
               : score > 0
-              ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/60'
-              : 'text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700';
+              ? 'bg-rose-500'
+              : 'bg-slate-300 dark:bg-slate-700';
+
+          const initials = m.managerName
+            ? m.managerName
+                .split(' ')
+                .map((n) => n[0])
+                .slice(0, 2)
+                .join('')
+                .toUpperCase()
+            : '';
 
           return (
             <div
               key={m.managerId ?? m.managerName}
               onClick={() => onSelectManager(isSelected ? null : (m.managerId ?? null))}
-              className={`p-4 rounded-2xl border transition-all cursor-pointer bg-white dark:bg-slate-900 flex flex-col justify-between gap-3 shadow-xs hover:shadow-md ${
+              className={`rounded-xl border bg-white dark:bg-slate-900 p-5 transition-colors cursor-pointer group ${
                 isSelected
-                  ? 'border-blue-500 ring-2 ring-blue-500/30 bg-blue-50/20 dark:bg-blue-950/20'
-                  : 'border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
+                  ? 'border-indigo-500 dark:border-indigo-400 ring-1 ring-indigo-500/20'
+                  : 'border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
-              {/* Header: Name, Avatar & QC Score */}
-              <div className="flex items-center justify-between gap-2.5">
+              {/* Top Row: Monochrome Initials Avatar + Name + Hover Actions */}
+              <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white font-bold text-xs flex items-center justify-center shrink-0 shadow-xs">
-                    {m.managerName
-                      ? m.managerName
-                          .split(' ')
-                          .map((n) => n[0])
-                          .slice(0, 2)
-                          .join('')
-                          .toUpperCase()
-                      : <User size={16} />}
+                  <div className="w-8 h-8 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium flex items-center justify-center shrink-0">
+                    {initials || <User size={14} />}
                   </div>
-                  <div className="min-w-0">
-                    <h3 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate" title={m.managerName}>
-                      {m.managerName}
-                    </h3>
-                  </div>
+                  <h3
+                    className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate"
+                    title={m.managerName}
+                  >
+                    {m.managerName}
+                  </h3>
                 </div>
 
-                <div className={`px-2.5 py-1 rounded-xl font-bold text-xs border shrink-0 flex items-baseline gap-1 ${scoreColor}`}>
-                  <span>{score > 0 ? score : '—'}</span>
-                  <span className="text-[10px] opacity-70">/ 100</span>
-                </div>
-              </div>
-
-              {/* Metrics Grid */}
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px]">
-                {/* 1. Calls */}
-                <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2 rounded-xl">
-                  <span className="text-slate-400 text-[10px] flex items-center gap-1">
-                    <Headphones size={11} className="text-blue-500" />
-                    {t('qc_metric_calls')}
-                  </span>
-                  <div className="font-bold text-slate-800 dark:text-slate-200 text-xs mt-0.5">
-                    {m.totalCalls}{' '}
-                    <span className="text-[10px] font-normal text-slate-400">
-                      ({m.analyzedCalls} {t('qc_metric_ai_short')})
-                    </span>
-                  </div>
-                </div>
-
-                {/* 2. Line duration */}
-                <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2 rounded-xl">
-                  <span className="text-slate-400 text-[10px] flex items-center gap-1">
-                    <Clock size={11} className="text-purple-500" />
-                    {t('qc_metric_line_time')}
-                  </span>
-                  <div className="font-bold text-slate-800 dark:text-slate-200 text-xs mt-0.5 truncate" title={formatDuration(m.totalDurationSec)}>
-                    {formatDuration(m.totalDurationSec)}
-                  </div>
-                  <span className="text-[9px] text-slate-400 block">
-                    {t('qc_metric_avg_short')} {formatAvgCall(m.avgDurationSec)}
-                  </span>
-                </div>
-
-                {/* 3. Compliance */}
-                <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2 rounded-xl">
-                  <span className="text-slate-400 text-[10px] flex items-center gap-1">
-                    <CheckCircle2 size={11} className="text-emerald-500" />
-                    {t('qc_metric_rules')}
-                  </span>
-                  <div className="font-bold text-emerald-600 dark:text-emerald-400 text-xs mt-0.5">
-                    {m.compliancePercent}%
-                  </div>
-                </div>
-
-                {/* 4. Low score calls */}
-                <div className="bg-slate-50/70 dark:bg-slate-800/40 p-2 rounded-xl">
-                  <span className="text-slate-400 text-[10px] flex items-center gap-1">
-                    <AlertTriangle size={11} className="text-rose-500" />
-                    {t('qc_metric_errors')}
-                  </span>
-                  <div className={`font-bold text-xs mt-0.5 ${m.lowScoreCalls > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'}`}>
-                    {m.lowScoreCalls} {t('qc_calls_short')}
-                  </div>
-                </div>
-              </div>
-
-              {/* Footer actions */}
-              <div className="text-[10px] text-slate-400 flex items-center justify-between gap-1.5 pt-0.5">
-                <div className="flex items-center gap-1.5">
+                <div
+                  className={`flex items-center gap-1 shrink-0 transition-opacity ${
+                    isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus-within:opacity-100'
+                  }`}
+                >
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setRadarManagerIndex(idx);
+                      onOpenRadar(idx);
                     }}
                     title={t('qc_radar_btn')}
-                    className="inline-flex items-center justify-center p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 bg-indigo-50/80 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/60 dark:border-indigo-800/50 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
-                    <Hexagon size={14} />
+                    <Hexagon size={15} />
                   </button>
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setExportInitialIndices([idx]);
+                      onOpenExport([idx]);
                     }}
                     title={t('qc_export_tooltip')}
-                    className="inline-flex items-center justify-center p-1.5 rounded-lg text-blue-600 dark:text-blue-400 bg-blue-50/80 dark:bg-blue-950/40 hover:bg-blue-100 dark:hover:bg-blue-900/60 border border-blue-200/60 dark:border-blue-800/50 transition-colors cursor-pointer"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
-                    <Download size={13} />
+                    <Download size={15} />
                   </button>
                 </div>
-                <span className={`truncate ${isSelected ? 'text-blue-600 dark:text-blue-400 font-semibold' : ''}`}>
-                  {isSelected ? t('qc_selected') : t('qc_view_calls')}
+              </div>
+
+              {/* Hero Row: Score + Compliance Pill */}
+              <div className="mt-4 flex items-baseline justify-between gap-2">
+                <div className="flex items-baseline">
+                  <span className="ui-kpi-value text-slate-900 dark:text-slate-50">
+                    {score > 0 ? score : '—'}
+                  </span>
+                  <span className="text-xs font-normal text-slate-400 ml-1">/ 100</span>
+                </div>
+                <span className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                  {t('qc_compliance_short')} {m.compliancePercent}%
+                </span>
+              </div>
+
+              {/* Hairline Progress Bar */}
+              <div className="mt-3 h-1 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                  style={{ width: `${score > 0 ? Math.max(4, Math.min(100, score)) : 0}%` }}
+                />
+              </div>
+
+              {/* Footer Row */}
+              <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[13px] tabular-nums">
+                <span className="text-slate-600 dark:text-slate-300 truncate">
+                  <span className="font-medium text-slate-900 dark:text-slate-100">{m.totalCalls}</span>{' '}
+                  <span className="text-slate-400">({m.analyzedCalls})</span>
+                  <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                  <span>{formatDuration(m.totalDurationSec)}</span>
+                </span>
+                <span
+                  className={
+                    m.lowScoreCalls > 0
+                      ? 'text-rose-600 dark:text-rose-400 font-medium shrink-0'
+                      : 'text-slate-400 shrink-0'
+                  }
+                >
+                  {m.lowScoreCalls} {t('qc_errors_short')}
                 </span>
               </div>
             </div>
           );
         })}
       </div>
-
-      {radarManagerIndex !== null && (
-        <ManagerRulesRadarModal
-          managers={managers}
-          initialManagerIndex={radarManagerIndex}
-          onClose={() => setRadarManagerIndex(null)}
-          onExportManager={(idx) => {
-            setRadarManagerIndex(null);
-            setExportInitialIndices([idx]);
-          }}
-        />
-      )}
-
-      {exportInitialIndices !== null && (
-        <ExportQcModal
-          managers={managers}
-          initialSelectedIndices={exportInitialIndices}
-          accountName={accountName}
-          periodLabel={periodLabel}
-          onClose={() => setExportInitialIndices(null)}
-        />
-      )}
-    </div>
+    </section>
   );
 }

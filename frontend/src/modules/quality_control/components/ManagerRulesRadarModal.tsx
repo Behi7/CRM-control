@@ -173,8 +173,8 @@ export default function ManagerRulesRadarModal({
         {/* Header */}
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-50/60 dark:bg-slate-800/30">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 text-white font-bold text-sm flex items-center justify-center shrink-0 shadow-xs">
-              <Hexagon size={22} />
+            <div className="w-10 h-10 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-medium text-sm flex items-center justify-center shrink-0">
+              <Hexagon size={20} />
             </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
@@ -240,7 +240,7 @@ export default function ManagerRulesRadarModal({
                     setActiveIndex(idx);
                     setHoveredRuleIdx(null);
                   }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer flex items-center gap-1.5 ${
                     isActive
                       ? 'bg-indigo-600 text-white shadow-xs'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
@@ -248,7 +248,7 @@ export default function ManagerRulesRadarModal({
                 >
                   <span>{m.managerName}</span>
                   <span
-                    className={`text-[10px] px-1.5 py-0.2 rounded-md ${
+                    className={`text-xs px-1.5 py-0.5 rounded-md tabular-nums ${
                       isActive ? 'bg-white/20 text-white' : 'bg-white/70 dark:bg-slate-900/60 text-slate-500 dark:text-slate-400'
                     }`}
                   >
@@ -303,7 +303,7 @@ export default function ManagerRulesRadarModal({
                             <text
                               x={cx + 4}
                               y={cy - (radius * lvl) / 100 - 3}
-                              className="fill-slate-400 dark:fill-slate-500 text-[10px] font-medium"
+                              className="fill-slate-400 dark:fill-slate-500 text-xs font-medium tabular-nums"
                             >
                               {lvl}%
                             </text>
@@ -402,7 +402,7 @@ export default function ManagerRulesRadarModal({
                               x={lx}
                               y={ly}
                               textAnchor={textAnchor}
-                              className={`text-[11px] font-semibold transition-colors ${
+                              className={`text-xs font-medium transition-colors ${
                                 isHovered
                                   ? 'fill-indigo-600 dark:fill-indigo-400'
                                   : 'fill-slate-700 dark:fill-slate-200'
@@ -412,15 +412,15 @@ export default function ManagerRulesRadarModal({
                                 <tspan
                                   key={lineIdx}
                                   x={lx}
-                                  dy={lineIdx === 0 ? 0 : 13}
+                                  dy={lineIdx === 0 ? 0 : 14}
                                 >
                                   {line}
                                 </tspan>
                               ))}
                               <tspan
                                 x={lx}
-                                dy={14}
-                                className={`text-[11px] font-extrabold ${pctColor}`}
+                                dy={15}
+                                className={`text-xs font-semibold tabular-nums ${pctColor}`}
                               >
                                 {r.compliancePercent}%
                               </tspan>
@@ -431,7 +431,7 @@ export default function ManagerRulesRadarModal({
                     </svg>
 
                     {/* Legend */}
-                    <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-slate-500 dark:text-slate-400 mt-1 pb-1">
+                    <div className="flex flex-wrap items-center justify-center gap-4 text-xs text-slate-500 dark:text-slate-400 mt-1 pb-1">
                       <span className="flex items-center gap-1.5">
                         <span
                           className="w-3 h-3 rounded-xs border-2 inline-block"
@@ -524,7 +524,7 @@ export default function ManagerRulesRadarModal({
                           />
                         </div>
 
-                        <div className="mt-1.5 flex items-center justify-between text-[10px] text-slate-400">
+                        <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400 tabular-nums">
                           <span>
                             {t('qc_radar_passed_of', { passed: r.passedCount, total: r.totalCount })}
                           </span>

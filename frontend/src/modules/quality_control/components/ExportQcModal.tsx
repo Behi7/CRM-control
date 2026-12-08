@@ -88,10 +88,10 @@ export default function ExportQcModal({
               <Download size={18} />
             </div>
             <div>
-              <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100">
+              <h3 className="font-semibold text-sm sm:text-base text-slate-900 dark:text-slate-100">
                 {t('qc_export_title')}
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-500 dark:text-slate-400">
                 {t('qc_export_subtitle')}
               </p>
             </div>
@@ -213,11 +213,11 @@ export default function ExportQcModal({
                         {m.managerName}
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0 text-[11px]">
+                    <div className="flex items-center gap-2 shrink-0 text-xs tabular-nums">
                       <span className="text-slate-400">
                         {m.analyzedCalls} {t('qc_metric_ai_short')}
                       </span>
-                      <span className="px-2 py-0.5 rounded-md font-bold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
+                      <span className="px-2 py-0.5 rounded-md font-semibold bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200">
                         {m.avgScore > 0 ? m.avgScore : '—'}
                       </span>
                     </div>
@@ -250,7 +250,7 @@ export default function ExportQcModal({
               type="button"
               disabled={isExporting}
               onClick={onClose}
-              className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              className="h-9 px-4 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
             >
               {t('cancel')}
             </button>
@@ -258,7 +258,7 @@ export default function ExportQcModal({
               type="button"
               disabled={selectedManagers.length === 0 || isExporting}
               onClick={handleExport}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-xs transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 h-9 px-4 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white shadow-xs transition-colors cursor-pointer"
             >
               {isExporting ? (
                 <Loader2 size={14} className="animate-spin" />

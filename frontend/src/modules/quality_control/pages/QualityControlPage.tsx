@@ -10,6 +10,8 @@ import {
   X,
   PhoneCall,
   ArrowLeft,
+  Hexagon,
+  Download,
 } from 'lucide-react';
 import { qcApi } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
@@ -18,8 +20,10 @@ import { adminApi, py2Api } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
 import FilterBar from '../../../shared/components/FilterBar';
 import QcManagerCards from '../components/QcManagerCards';
-import CallCard from '../components/CallCard';
+import CallsTable from '../components/CallsTable';
 import CallDetailModal from '../components/CallDetailModal';
+import ManagerRulesRadarModal from '../components/ManagerRulesRadarModal';
+import ExportQcModal from '../components/ExportQcModal';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 
 export default function QualityControlPage() {
@@ -62,6 +66,8 @@ export default function QualityControlPage() {
   const [page, setPage] = useState(1);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
   const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
+  const [radarManagerIndex, setRadarManagerIndex] = useState<number | null>(null);
+  const [exportInitialIndices, setExportInitialIndices] = useState<number[] | null>(null);
   const prevAccountRef = useRef<number>(accountId);
 
   useEffect(() => {
@@ -70,6 +76,8 @@ export default function QualityControlPage() {
       setPage(1);
       setSelectedCallId(null);
       setSelectedManagerId(null);
+      setRadarManagerIndex(null);
+      setExportInitialIndices(null);
     }
   }, [accountId]);
 
@@ -163,10 +171,17 @@ export default function QualityControlPage() {
     enabled: !isQcDisabled,
   });
 
+  const managers = statsQuery.data?.managersStats || [];
   const totalPages = Math.ceil((callsQuery.data?.total || 0) / 15) || 1;
-  const selectedManagerName =
+  const selectedManagerIdx =
     selectedManagerId != null
-      ? statsQuery.data?.managersStats?.find((m) => m.managerId === selectedManagerId)?.managerName
+      ? managers.findIndex((m) => m.managerId === selectedManagerId)
+      : -1;
+  const selectedManagerName =
+    selectedManagerIdx >= 0 ? managers[selectedManagerIdx].managerName : undefined;
+  const periodLabel =
+    applied.dateFrom || applied.dateTo
+      ? `${applied.dateFrom || '...'} — ${applied.dateTo || '...'}`
       : undefined;
 
   if (isQcLocked) {
@@ -189,19 +204,19 @@ export default function QualityControlPage() {
   if (isQcHidden) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center shadow-sm">
-          <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 mx-auto flex items-center justify-center mb-4">
-            <Headphones size={32} />
+        <div className="max-w-md w-full ui-card p-8 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-500 mx-auto flex items-center justify-center mb-4">
+            <Headphones size={28} />
           </div>
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
+          <h2 className="text-xl font-semibold text-slate-900 dark:text-white mb-2">
             {t('qc_hidden_title')}
           </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
+          <p className="text-[13px] text-slate-500 dark:text-slate-400 mb-6">
             {t('qc_hidden_desc')}
           </p>
           <button
             onClick={() => navigate('/bi')}
-            className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+            className="w-full h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-[13px] font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
           >
             <ArrowLeft size={16} />
             <span>{t('qc_hidden_back')}</span>
@@ -212,10 +227,48 @@ export default function QualityControlPage() {
   }
 
   return (
-    <div className="p-4 lg:p-6 mx-auto max-w-[1920px] space-y-6">
-      {/* 1. Unified FilterBar with integrated Call Filters (Score, Status, Search) */}
+    <div className="ui-page">
+      {/* Page Header */}
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+            {t('qc_page_title')}
+          </h1>
+          <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1">
+            {t('qc_page_subtitle')}
+          </p>
+        </div>
+
+        {managers.length > 0 && (
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setRadarManagerIndex(selectedManagerIdx >= 0 ? selectedManagerIdx : 0)}
+              className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <Hexagon size={15} className="text-slate-500 dark:text-slate-400" />
+              <span>{t('qc_radar_btn')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setExportInitialIndices(
+                  selectedManagerIdx >= 0 ? [selectedManagerIdx] : managers.map((_, i) => i)
+                )
+              }
+              className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <Download size={15} className="text-slate-500 dark:text-slate-400" />
+              <span>{t('qc_export_btn')}</span>
+            </button>
+          </div>
+        )}
+      </header>
+
+      {/* 1. Unified FilterBar with integrated Call Filters */}
       <FilterBar
         showStatus={true}
+        className="!rounded-xl !border-slate-200/80 dark:!border-slate-800 !shadow-none !p-3.5 !mb-0"
         isExtraDirty={isExtraDirty}
         onApplyExtra={handleApplyExtra}
         onResetExtra={handleResetExtra}
@@ -224,7 +277,7 @@ export default function QualityControlPage() {
         <select
           value={draftScoreFilter}
           onChange={(e) => setDraftScoreFilter(e.target.value)}
-          className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200"
+          className="h-9 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800 px-3 text-[13px] font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
         >
           <option value="all">{t('qc_score_all')}</option>
           <option value="low">{t('qc_score_low')}</option>
@@ -238,7 +291,7 @@ export default function QualityControlPage() {
           onChange={(e) => setDraftStatusFilter(e.target.value)}
           title={t('qc_call_status_title')}
           aria-label={t('qc_call_status_title')}
-          className="bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200"
+          className="h-9 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800 px-3 text-[13px] font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
         >
           <option value="completed">{t('qc_call_status_completed')}</option>
           <option value="pending">{t('qc_call_status_pending')}</option>
@@ -246,8 +299,8 @@ export default function QualityControlPage() {
         </select>
 
         {/* Search input by phone or lead */}
-        <div className="relative min-w-[200px] max-w-xs">
-          <Search size={13} className="absolute left-3 top-2.5 text-slate-400" />
+        <div className="relative min-w-[220px] max-w-xs">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={draftSearch}
@@ -259,7 +312,7 @@ export default function QualityControlPage() {
               }
             }}
             placeholder={t('qc_search_placeholder')}
-            className="w-full pl-8 pr-7 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-blue-500 font-medium"
+            className="w-full h-9 pl-9 pr-8 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-lg text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
           />
           {draftSearch && (
             <button
@@ -269,7 +322,7 @@ export default function QualityControlPage() {
                 setAppliedSearch('');
                 setPage(1);
               }}
-              className="absolute right-2.5 top-2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
             >
               <X size={14} />
             </button>
@@ -277,41 +330,35 @@ export default function QualityControlPage() {
         </div>
       </FilterBar>
 
-      {/* 2. Manager-by-Manager Cards (Calls count, minutes, avg score, mistakes) */}
+      {/* 2. Manager-by-Manager Cards */}
       <QcManagerCards
-        managers={statsQuery.data?.managersStats}
+        managers={managers}
         selectedManagerId={selectedManagerId}
         onSelectManager={(id) => {
           setSelectedManagerId(id);
           setPage(1);
         }}
+        onOpenRadar={(idx) => setRadarManagerIndex(idx)}
+        onOpenExport={(indices) => setExportInitialIndices(indices)}
         isLoading={statsQuery.isLoading}
-        accountName={currentAcc?.subdomain}
-        periodLabel={
-          applied.dateFrom || applied.dateTo
-            ? `${applied.dateFrom || '...'} — ${applied.dateTo || '...'}`
-            : undefined
-        }
       />
 
-      {/* 3. Calls Feed */}
-      <div className="space-y-4">
-        {/* Feed Header with Title, Count Badge & Active Manager Filter Chip */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* 3. Calls Feed inside clean ui-card */}
+      <section className="ui-card overflow-hidden">
+        {/* Integrated Feed Header */}
+        <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2">
-              <PhoneCall size={16} className="text-blue-600 dark:text-blue-400" />
-              <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                {t('qc_feed_title')}
-              </h2>
-            </div>
+            <PhoneCall size={16} className="text-slate-500 dark:text-slate-400" />
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {t('qc_feed_title')}
+            </h2>
             {callsQuery.data?.total !== undefined && (
-              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+              <span className="px-2 py-0.5 rounded-full text-xs font-medium tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                 {callsQuery.data.total}
               </span>
             )}
             {selectedManagerId != null && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/20 text-xs font-semibold">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/50 text-xs font-medium">
                 <span>
                   {t('qc_feed_manager_chip', {
                     name: selectedManagerName || String(selectedManagerId),
@@ -333,23 +380,23 @@ export default function QualityControlPage() {
           </div>
         </div>
 
+        {/* Feed Content */}
         {callsQuery.isLoading ? (
           <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-400">
-            <Loader2 size={28} className="animate-spin text-blue-600" />
-            <span className="text-xs">{t('qc_calls_loading')}</span>
+            <Loader2 size={24} className="animate-spin text-indigo-600" />
+            <span className="text-[13px]">{t('qc_calls_loading')}</span>
           </div>
         ) : callsQuery.data?.items && callsQuery.data.items.length > 0 ? (
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 gap-3">
-              {callsQuery.data.items.map((call) => (
-                <CallCard key={call.id} call={call} onOpenDetail={(id) => setSelectedCallId(id)} />
-              ))}
-            </div>
+          <>
+            <CallsTable
+              calls={callsQuery.data.items}
+              onOpenDetail={(id) => setSelectedCallId(id)}
+            />
 
-            {/* Pagination */}
+            {/* Integrated Pagination Footer */}
             {totalPages > 1 && (
-              <div className="flex items-center justify-between pt-4 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500">
-                <span>
+              <div className="px-5 py-3 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span className="tabular-nums">
                   {t('total_count_label')} {callsQuery.data.total}
                 </span>
                 <div className="flex items-center gap-2">
@@ -357,37 +404,37 @@ export default function QualityControlPage() {
                     type="button"
                     disabled={page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
                   >
                     <ChevronLeft size={16} />
                   </button>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  <span className="font-medium text-slate-800 dark:text-slate-200 tabular-nums px-1">
                     {page} / {totalPages}
                   </span>
                   <button
                     type="button"
                     disabled={page >= totalPages}
                     onClick={() => setPage((p) => p + 1)}
-                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
                   >
                     <ChevronRight size={16} />
                   </button>
                 </div>
               </div>
             )}
-          </div>
+          </>
         ) : (
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-12 text-center text-slate-400 space-y-2">
-            <Headphones size={36} className="mx-auto text-slate-300 dark:text-slate-600 mb-2" />
-            <h3 className="font-bold text-slate-800 dark:text-slate-200 text-base">
+          <div className="p-14 text-center text-slate-400 space-y-2">
+            <Headphones size={32} className="mx-auto text-slate-300 dark:text-slate-600 mb-2" />
+            <h3 className="font-semibold text-slate-800 dark:text-slate-200 text-sm">
               {t('qc_calls_empty_title')}
             </h3>
-            <p className="text-xs max-w-md mx-auto">
+            <p className="text-[13px] max-w-md mx-auto">
               {t('qc_calls_empty_desc')}
             </p>
           </div>
         )}
-      </div>
+      </section>
 
       {/* Call Detail Modal */}
       {selectedCallId && (
@@ -395,6 +442,30 @@ export default function QualityControlPage() {
           accountId={accountId}
           callId={selectedCallId}
           onClose={() => setSelectedCallId(null)}
+        />
+      )}
+
+      {/* Manager Rules Radar Modal */}
+      {radarManagerIndex !== null && managers.length > 0 && (
+        <ManagerRulesRadarModal
+          managers={managers}
+          initialManagerIndex={radarManagerIndex}
+          onClose={() => setRadarManagerIndex(null)}
+          onExportManager={(idx) => {
+            setRadarManagerIndex(null);
+            setExportInitialIndices([idx]);
+          }}
+        />
+      )}
+
+      {/* Export Modal */}
+      {exportInitialIndices !== null && managers.length > 0 && (
+        <ExportQcModal
+          managers={managers}
+          initialSelectedIndices={exportInitialIndices}
+          accountName={currentAcc?.subdomain}
+          periodLabel={periodLabel}
+          onClose={() => setExportInitialIndices(null)}
         />
       )}
     </div>

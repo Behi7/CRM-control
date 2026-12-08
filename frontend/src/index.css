@@ -2,7 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-body { font-family: system-ui, -apple-system, sans-serif; }
 :root {
   color-scheme: light;
 }
@@ -12,8 +11,32 @@ html.dark {
 }
 
 body {
-  font-family: system-ui, -apple-system, sans-serif;
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+@layer components {
+  .ui-page {
+    @apply max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 py-6 lg:py-8 space-y-8;
+  }
+
+  .ui-card {
+    @apply bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-xl;
+  }
+
+  .ui-kpi-value {
+    @apply text-[28px] leading-none font-semibold tracking-tight tabular-nums;
+  }
+
+  .ui-section-label {
+    @apply text-xs font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400;
+  }
+
+  .ui-control {
+    @apply h-9 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-[13px] font-medium text-slate-800 dark:text-slate-200;
+  }
 }
 
 /* Custom dark mode scrollbar styling */
@@ -34,4 +57,3 @@ html.dark ::-webkit-scrollbar-thumb {
 html.dark ::-webkit-scrollbar-thumb:hover {
   background: #475569;
 }
-
