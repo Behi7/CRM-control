@@ -248,7 +248,6 @@ export default function QualityControlPage() {
       {/* 1. Unified FilterBar with integrated Call Filters */}
       <FilterBar
         showStatus={true}
-        className="!rounded-xl !border-slate-200/80 dark:!border-slate-800 !shadow-none !p-3.5 !mb-0"
         isExtraDirty={isExtraDirty}
         onApplyExtra={handleApplyExtra}
         onResetExtra={handleResetExtra}
@@ -257,7 +256,7 @@ export default function QualityControlPage() {
         <select
           value={draftScoreFilter}
           onChange={(e) => setDraftScoreFilter(e.target.value)}
-          className="h-9 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800 px-3 text-[13px] font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
         >
           <option value="all">{t('qc_score_all')}</option>
           <option value="low">{t('qc_score_low')}</option>
@@ -271,7 +270,7 @@ export default function QualityControlPage() {
           onChange={(e) => setDraftStatusFilter(e.target.value)}
           title={t('qc_call_status_title')}
           aria-label={t('qc_call_status_title')}
-          className="h-9 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800 px-3 text-[13px] font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
         >
           <option value="completed">{t('qc_call_status_completed')}</option>
           <option value="pending">{t('qc_call_status_pending')}</option>
@@ -292,16 +291,12 @@ export default function QualityControlPage() {
               }
             }}
             placeholder={t('qc_search_placeholder')}
-            className="w-full h-9 pl-9 pr-8 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-lg text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
+            className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
           />
           {draftSearch && (
             <button
               type="button"
-              onClick={() => {
-                setDraftSearch('');
-                setAppliedSearch('');
-                setPage(1);
-              }}
+              onClick={() => setDraftSearch('')}
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
             >
               <X size={14} />

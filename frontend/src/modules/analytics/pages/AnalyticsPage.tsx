@@ -20,6 +20,7 @@ import {
   Loader2,
   AlertCircle,
   Inbox,
+  X,
 } from 'lucide-react';
 import { analyticsApi, FilterParams } from '../api/analytics.api';
 import { userApi } from '@/api/client';
@@ -89,7 +90,9 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
     pipelines,
   } = useFilterContext();
 
-  const [selectedSourceIds, setSelectedSourceIds] = useState<number[]>([]);
+  const [draftSourceIds, setDraftSourceIds] = useState<number[]>([]);
+  const [appliedSourceIds, setAppliedSourceIds] = useState<number[]>([]);
+  const prevAccountRef = useRef<number | null | undefined>(effectiveAccountId);
 
   // Time Analytics Query (Stages Stats)
   const timeFilters: FilterParams = useMemo(() => ({
@@ -156,6 +159,22 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
 
   const prevSourcesRef = useRef<MultiSelectOption[]>([]);
 
+  useEffect(() => {
+    if (prevAccountRef.current !== effectiveAccountId) {
+      prevAccountRef.current = effectiveAccountId;
+      prevSourcesRef.current = [];
+      setDraftSourceIds([]);
+      setAppliedSourceIds([]);
+    }
+  }, [effectiveAccountId]);
+
+  const isSourceDirty = useMemo(() => {
+    if (draftSourceIds.length !== appliedSourceIds.length) return true;
+    const a = [...draftSourceIds].sort((x, y) => x - y);
+    const b = [...appliedSourceIds].sort((x, y) => x - y);
+    return a.some((val, idx) => val !== b[idx]);
+  }, [draftSourceIds, appliedSourceIds]);
+
   // BI Analytics Query with full status filter support
   const biQuery = useQuery({
     queryKey: [
@@ -167,10 +186,10 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
       applied.status,
       applied.managerIds,
       applied.tagIds,
-      selectedSourceIds,
+      appliedSourceIds,
     ],
     queryFn: () => {
-      const activeSourceNames = selectedSourceIds
+      const activeSourceNames = appliedSourceIds
         .map((id: number) => prevSourcesRef.current.find((s) => s.id === id)?.name)
         .filter(Boolean) as string[];
       return analyticsApi.analytics(effectiveAccountId!, {
@@ -241,15 +260,52 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
         {/* Main Analytics Content */}
         <div className={`space-y-6 ${chatOpen && isWideScreen ? 'flex-1 min-w-0' : 'w-full'}`}>
           {/* Unified Filter Bar with extra Sources filter */}
-          <FilterBar showStatus={true} onResetExtra={() => setSelectedSourceIds([])}>
+          <FilterBar
+            showStatus={true}
+            isExtraDirty={isSourceDirty}
+            onApplyExtra={() => setAppliedSourceIds(draftSourceIds)}
+            onResetExtra={() => {
+              setDraftSourceIds([]);
+              setAppliedSourceIds([]);
+            }}
+            extraBadges={
+              draftSourceIds.length > 0
+                ? draftSourceIds.map((id) => {
+                    const src =
+                      sourcesList.find((x) => x.id === id) ||
+                      prevSourcesRef.current.find((x) => x.id === id);
+                    if (!src) return null;
+                    return (
+                      <span
+                        key={`s-${id}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700 text-xs font-medium"
+                      >
+                        <Target size={12} className="text-slate-400" />
+                        <span>{src.name}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftSourceIds((prev) => prev.filter((x) => x !== id))
+                          }
+                          className="text-slate-400 hover:text-rose-500 cursor-pointer"
+                          aria-label={t('reset')}
+                        >
+                          <X size={12} />
+                        </button>
+                      </span>
+                    );
+                  })
+                : null
+            }
+          >
             {sourcesList.length > 0 && (
               <MultiSelectDropdown
                 label={t('analytics_sources')}
                 placeholder={t('analytics_all_sources')}
                 options={sourcesList}
-                selectedIds={selectedSourceIds}
-                icon={<Target size={13} />}
-                onChange={(nextIds) => setSelectedSourceIds(nextIds)}
+                selectedIds={draftSourceIds}
+                icon={<Target size={14} />}
+                onChange={(nextIds) => setDraftSourceIds(nextIds)}
               />
             )}
           </FilterBar>

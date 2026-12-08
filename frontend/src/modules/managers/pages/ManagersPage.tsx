@@ -122,6 +122,7 @@ export default function ManagersPage() {
   useEffect(() => {
     if (prevAccountRef.current !== accountId) {
       prevAccountRef.current = accountId;
+      setSearchText('');
       if (searchParams.has('managerId') || searchParams.has('tab')) {
         const next = new URLSearchParams(searchParams);
         next.delete('managerId');
@@ -193,7 +194,7 @@ export default function ManagersPage() {
       {/* Shared FilterBar */}
       <FilterBar
         showStatus={true}
-        className="!rounded-xl !border-slate-200/80 dark:!border-slate-800 !shadow-none !p-3.5 !mb-0"
+        onResetExtra={() => setSearchText('')}
       >
         {!selectedManager && (
           <div className="relative min-w-[200px] max-w-xs">
@@ -203,7 +204,7 @@ export default function ManagersPage() {
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
               placeholder={t('mgr_search_placeholder')}
-              className="w-full h-9 pl-9 pr-8 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700/80 rounded-lg text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500 font-medium"
+              className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
             />
             {searchText && (
               <button
