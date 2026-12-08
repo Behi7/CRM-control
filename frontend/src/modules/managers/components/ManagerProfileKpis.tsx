@@ -26,6 +26,7 @@ import {
 import {
   ManagerOverviewItem,
   fmtMoney,
+  fmtCount,
   fmtDuration,
   fmtAvgCall,
 } from '../api/managersApi';
@@ -137,11 +138,15 @@ export default function ManagerProfileKpis({
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               <span>
                 {t('total_count_label')}{' '}
-                <strong className="font-medium text-slate-800 dark:text-slate-200">{m.totalLeads}</strong>
+                <strong className="font-medium text-slate-800 dark:text-slate-200">
+                  {fmtCount(m.totalLeads)} {t('unit_pcs')}
+                </strong>
               </span>
               <span>
                 {t('mgr_closed_count')}{' '}
-                <strong className="font-medium text-slate-800 dark:text-slate-200">{m.closedLeads}</strong>
+                <strong className="font-medium text-slate-800 dark:text-slate-200">
+                  {fmtCount(m.closedLeads)} {t('unit_pcs')}
+                </strong>
               </span>
             </div>
             <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
@@ -178,21 +183,21 @@ export default function ManagerProfileKpis({
             <MetricCell
               icon={<CheckCircle2 size={13} className="text-emerald-500" />}
               label={t('col_won')}
-              value={m.wonLeads}
+              value={`${fmtCount(m.wonLeads)} ${t('unit_pcs')}`}
               valueClassName="text-emerald-600 dark:text-emerald-400"
               tooltip={t('mgr_tip_won')}
             />
             <MetricCell
               icon={<Briefcase size={13} className="text-blue-500" />}
               label={t('col_open')}
-              value={m.openLeads}
+              value={`${fmtCount(m.openLeads)} ${t('unit_pcs')}`}
               valueClassName="text-blue-600 dark:text-blue-400"
               tooltip={t('mgr_tip_open', { value: fmtMoney(m.openValue) })}
             />
             <MetricCell
               icon={<XCircle size={13} className="text-rose-500" />}
               label={t('col_lost')}
-              value={m.lostLeads}
+              value={`${fmtCount(m.lostLeads)} ${t('unit_pcs')}`}
               valueClassName="text-rose-600 dark:text-rose-400"
               tooltip={t('mgr_tip_lost')}
             />
@@ -227,7 +232,7 @@ export default function ManagerProfileKpis({
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
               <span>{t('mgr_open_health')}</span>
               <span>
-                {m.openLeads} {t('unit_pcs')}
+                {fmtCount(m.openLeads)} {t('unit_pcs')}
               </span>
             </div>
             <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
@@ -253,7 +258,7 @@ export default function ManagerProfileKpis({
             <MetricCell
               icon={<AlertTriangle size={13} className="text-orange-500" />}
               label={t('mgr_col_no_task')}
-              value={m.noTaskLeads}
+              value={`${fmtCount(m.noTaskLeads)} ${t('unit_pcs')}`}
               valueClassName={
                 m.noTaskLeads > 0
                   ? 'text-orange-600 dark:text-orange-400'
@@ -264,7 +269,7 @@ export default function ManagerProfileKpis({
             <MetricCell
               icon={<AlertOctagon size={13} className="text-rose-500" />}
               label={t('mgr_col_overdue')}
-              value={m.overdueTasksLeads}
+              value={`${fmtCount(m.overdueTasksLeads)} ${t('unit_pcs')}`}
               valueClassName={
                 m.overdueTasksLeads > 0
                   ? 'text-rose-600 dark:text-rose-400'
@@ -275,14 +280,14 @@ export default function ManagerProfileKpis({
             <MetricCell
               icon={<CheckSquare size={13} className="text-emerald-500" />}
               label={t('mgr_tasks_done')}
-              value={m.tasksCompleted}
+              value={`${fmtCount(m.tasksCompleted)} ${t('unit_pcs')}`}
               valueClassName="text-emerald-600 dark:text-emerald-400"
               tooltip={t('mgr_tip_tasks_done')}
             />
             <MetricCell
               icon={<ListChecks size={13} className="text-blue-500" />}
               label={t('mgr_tasks_total')}
-              value={m.tasksTotal}
+              value={`${fmtCount(m.tasksTotal)} ${t('unit_pcs')}`}
               tooltip={t('mgr_tip_tasks_total')}
             />
             <MetricCell
@@ -382,28 +387,28 @@ export default function ManagerProfileKpis({
             <MetricCell
               icon={<PhoneIncoming size={13} className="text-blue-500" />}
               label={t('mgr_inbound')}
-              value={m.calls.inboundCalls}
+              value={`${fmtCount(m.calls.inboundCalls)} ${t('unit_pcs')}`}
               valueClassName="text-blue-600 dark:text-blue-400"
               tooltip={t('mgr_tip_inbound', { pct: inShare })}
             />
             <MetricCell
               icon={<PhoneOutgoing size={13} className="text-indigo-500" />}
               label={t('mgr_outbound')}
-              value={m.calls.outboundCalls}
+              value={`${fmtCount(m.calls.outboundCalls)} ${t('unit_pcs')}`}
               valueClassName="text-indigo-600 dark:text-indigo-400"
               tooltip={t('mgr_tip_outbound', { pct: outShare })}
             />
             <MetricCell
               icon={<PhoneCall size={13} className="text-emerald-500" />}
               label={t('mgr_answered')}
-              value={answeredCalls}
+              value={`${fmtCount(answeredCalls)} ${t('unit_pcs')}`}
               valueClassName="text-emerald-600 dark:text-emerald-400"
               tooltip={t('mgr_tip_answered', { pct: answerRate, total: m.calls.totalCalls })}
             />
             <MetricCell
               icon={<PhoneMissed size={13} className="text-rose-500" />}
               label={t('mgr_missed')}
-              value={m.calls.missedCalls}
+              value={`${fmtCount(m.calls.missedCalls)} ${t('unit_pcs')}`}
               valueClassName={
                 m.calls.missedCalls > 0
                   ? 'text-rose-600 dark:text-rose-400'
@@ -464,7 +469,7 @@ export default function ManagerProfileKpis({
                       {t('mgr_evaluated')}
                     </span>
                     <span className="font-semibold text-base tabular-nums text-indigo-600 dark:text-indigo-400">
-                      {m.calls.analyzedCalls}
+                      {fmtCount(m.calls.analyzedCalls)} {t('unit_pcs')}
                     </span>
                   </div>
                   <div title={t('mgr_tip_low_calls')}>
@@ -478,7 +483,7 @@ export default function ManagerProfileKpis({
                           : 'text-slate-900 dark:text-slate-100'
                       }`}
                     >
-                      {m.calls.lowScoreCalls}
+                      {fmtCount(m.calls.lowScoreCalls)} {t('unit_pcs')}
                     </span>
                   </div>
                 </div>
@@ -513,7 +518,7 @@ export default function ManagerProfileKpis({
             <MetricCell
               icon={<GitCommitHorizontal size={13} className="text-amber-500" />}
               label={t('mgr_skips')}
-              value={m.stageSkipsCount}
+              value={`${fmtCount(m.stageSkipsCount)} ${t('mgr_times_short')}`}
               valueClassName={
                 m.stageSkipsCount > 0
                   ? 'text-amber-600 dark:text-amber-400'
@@ -524,7 +529,7 @@ export default function ManagerProfileKpis({
             <MetricCell
               icon={<Clock size={13} className="text-amber-500" />}
               label={t('mgr_stale')}
-              value={m.staleLeads}
+              value={`${fmtCount(m.staleLeads)} ${t('unit_pcs')}`}
               valueClassName={
                 m.staleLeads > 0
                   ? 'text-amber-600 dark:text-amber-400'
@@ -548,7 +553,7 @@ export default function ManagerProfileKpis({
                         : 'text-slate-900 dark:text-slate-100'
                     }`}
                   >
-                    {m.anomalies.anomalyDealsCount}
+                    {fmtCount(m.anomalies.anomalyDealsCount)} {t('unit_pcs')}
                   </span>
                 </div>
                 <div title={t('mgr_tip_anom_fault')}>
@@ -562,7 +567,7 @@ export default function ManagerProfileKpis({
                         : 'text-slate-900 dark:text-slate-100'
                     }`}
                   >
-                    {m.anomalies.managerFaultCount}
+                    {fmtCount(m.anomalies.managerFaultCount)} {t('unit_pcs')}
                   </span>
                 </div>
                 <div title={t('mgr_tip_anom_val')}>

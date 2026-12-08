@@ -274,6 +274,11 @@ export function fmtMoney(val: number | undefined | null): string {
   return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(Math.round(val));
 }
 
+export function fmtCount(val: number | undefined | null): string {
+  if (val == null || isNaN(val)) return '0';
+  return new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 0 }).format(Math.round(val));
+}
+
 export function fmtDuration(seconds: number, lang: string): string {
   if (!seconds || seconds <= 0) return lang === 'uz' ? '0 daq' : '0 мин';
   const hours = Math.floor(seconds / 3600);

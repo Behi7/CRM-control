@@ -12,7 +12,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { managersApi, fmtMoney } from '../api/managersApi';
+import { managersApi, fmtMoney, fmtCount } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
@@ -256,7 +256,7 @@ export default function ManagersPage() {
                   {fmtMoney(data.summary.totalRevenue)}
                 </div>
                 <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 block tabular-nums">
-                  {t('mgr_kpi_won_deals', { count: data.summary.wonLeads })}
+                  {t('mgr_kpi_won_deals', { count: fmtCount(data.summary.wonLeads) })}
                 </span>
               </div>
 
@@ -266,8 +266,9 @@ export default function ManagersPage() {
                   <span>{t('mgr_kpi_active_deals')}</span>
                 </span>
                 <div className="ui-kpi-value text-slate-900 dark:text-slate-50 mt-3">
-                  {data.summary.openLeads}{' '}
-                  <span className="text-base font-normal text-slate-400">/ {data.summary.totalLeads}</span>
+                  {fmtCount(data.summary.openLeads)}{' '}
+                  <span className="text-base font-normal text-slate-400">{t('unit_pcs')}</span>{' '}
+                  <span className="text-base font-normal text-slate-400">/ {fmtCount(data.summary.totalLeads)}</span>
                 </div>
                 <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 block tabular-nums">
                   {t('mgr_kpi_in_work_value', { value: fmtMoney(data.summary.totalOpenValue) })}
@@ -280,8 +281,9 @@ export default function ManagersPage() {
                   <span>{t('mgr_kpi_tasks_attention')}</span>
                 </span>
                 <div className="ui-kpi-value text-orange-600 dark:text-orange-400 mt-3">
-                  {data.summary.noTaskLeads}{' '}
-                  <span className="text-rose-500 text-xl font-semibold">/ {data.summary.overdueTasksLeads}</span>
+                  {fmtCount(data.summary.noTaskLeads)}{' '}
+                  <span className="text-rose-500 text-xl font-semibold">/ {fmtCount(data.summary.overdueTasksLeads)}</span>{' '}
+                  <span className="text-base font-normal text-slate-400">{t('unit_pcs')}</span>
                 </div>
                 <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 block">
                   {t('mgr_kpi_need_attention')}
@@ -294,7 +296,8 @@ export default function ManagersPage() {
                   <span>{t('mgr_kpi_team_calls')}</span>
                 </span>
                 <div className="ui-kpi-value text-slate-900 dark:text-slate-50 mt-3">
-                  {data.summary.totalCalls}
+                  {fmtCount(data.summary.totalCalls)}{' '}
+                  <span className="text-base font-normal text-slate-400">{t('unit_pcs')}</span>
                 </div>
                 <span className="text-xs text-slate-500 dark:text-slate-400 mt-2 block tabular-nums">
                   {data.qcAvailable

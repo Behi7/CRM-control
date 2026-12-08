@@ -10,6 +10,7 @@ import {
 import {
   ManagerOverviewItem,
   fmtMoney,
+  fmtCount,
   fmtDuration,
 } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
@@ -217,19 +218,19 @@ export default function ManagersTeamTable({
                   <td className="py-3.5 px-3 text-center whitespace-nowrap tabular-nums">
                     <div className="inline-flex items-center gap-1.5 font-medium">
                       <span className="text-emerald-600 dark:text-emerald-400" title={t('status_won')}>
-                        {m.wonLeads}
+                        {fmtCount(m.wonLeads)}
                       </span>
                       <span className="text-slate-300 dark:text-slate-600">/</span>
                       <span className="text-blue-600 dark:text-blue-400" title={t('col_open')}>
-                        {m.openLeads}
+                        {fmtCount(m.openLeads)}
                       </span>
                       <span className="text-slate-300 dark:text-slate-600">/</span>
                       <span className="text-rose-500 dark:text-rose-400" title={t('col_lost')}>
-                        {m.lostLeads}
+                        {fmtCount(m.lostLeads)}
                       </span>
                     </div>
                     <div className="text-xs text-slate-400 mt-0.5">
-                      {t('total_count_label')} {m.totalLeads}
+                      {t('total_count_label')} {fmtCount(m.totalLeads)}
                     </div>
                   </td>
 
@@ -259,7 +260,7 @@ export default function ManagersTeamTable({
                           : 'text-slate-400'
                       }`}
                     >
-                      {m.noTaskLeads}
+                      {fmtCount(m.noTaskLeads)}
                     </span>
                   </td>
 
@@ -272,14 +273,14 @@ export default function ManagersTeamTable({
                           : 'text-slate-400'
                       }`}
                     >
-                      {m.overdueTasksLeads}
+                      {fmtCount(m.overdueTasksLeads)}
                     </span>
                   </td>
 
                   {/* Calls */}
                   <td className="py-3.5 px-3 text-right whitespace-nowrap tabular-nums">
                     <div className="font-medium text-slate-800 dark:text-slate-200">
-                      {m.calls.totalCalls}
+                      {fmtCount(m.calls.totalCalls)}
                     </div>
                     <div className="text-xs text-slate-400">
                       {fmtDuration(m.calls.totalDurationSec, lang)}
@@ -305,7 +306,7 @@ export default function ManagersTeamTable({
                             : 'text-slate-400'
                         }`}
                       >
-                        {anomCount}
+                        {fmtCount(anomCount)}
                       </span>
                     </td>
                   )}
