@@ -9,9 +9,7 @@ import {
   ShieldAlert,
   Clock,
   Target,
-  Sparkles,
   ChevronDown,
-  Lock,
   ChevronsUpDown,
   ChevronsDownUp,
   Crosshair,
@@ -23,10 +21,8 @@ import {
   X,
 } from 'lucide-react';
 import { analyticsApi, FilterParams } from '../api/analytics.api';
-import { userApi } from '@/api/client';
 import { useAuth } from '@/auth/AuthContext';
 import { useLanguage } from '@/i18n/LanguageContext';
-import { useAiChat } from '@/modules/ai_chat/context/AiChatContext';
 import { useFilterContext } from '@/shared/context/FilterContext';
 import FilterBar from '@/shared/components/FilterBar';
 import MultiSelectDropdown from '@/shared/components/MultiSelectDropdown';
@@ -50,7 +46,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
   const { role } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { isOpen: chatOpen, openChat, setUpsellOpen: setChatUpsellOpen } = useAiChat();
   const [stagesViewMode, setStagesViewMode] = useState<'chart' | 'table'>('chart');
 
   const paramTab = searchParams.get('tab') as AnalyticsTab | null;
@@ -134,15 +129,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
     const qs = params.toString();
     navigate(qs ? `${path}?${qs}` : path);
   };
-
-  // AI Status query
-  const aiStatus = useQuery({
-    queryKey: ['ai-status', effectiveAccountId],
-    queryFn: () => userApi.getAiStatus(effectiveAccountId!),
-    enabled: !!effectiveAccountId,
-  });
-
-  const chatVis = role === 'admin' ? 3 : Number((aiStatus.data as any)?.visibility ?? (aiStatus.data?.enabled ? 3 : 1));
 
   const prevSourcesRef = useRef<MultiSelectOption[]>([]);
 
@@ -256,32 +242,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
                 {t('analytics_page_subtitle')}
               </p>
             </div>
-
-            {chatVis === 3 && aiStatus.data?.enabled && !chatOpen && (
-              <button
-                type="button"
-                onClick={openChat}
-                className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[13px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <Sparkles size={15} />
-                <span>{t('analytics_ai_btn')}</span>
-              </button>
-            )}
-
-            {chatVis === 2 && !chatOpen && (
-              <button
-                type="button"
-                onClick={() => setChatUpsellOpen(true)}
-                title={t('analytics_ai_upsell_title')}
-                className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
-              >
-                <Lock size={14} className="text-slate-400" />
-                <span>{t('analytics_ai_btn')}</span>
-                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-xs font-medium">
-                  {t('analytics_pro_badge')}
-                </span>
-              </button>
-            )}
           </header>
 
           {/* Unified Filter Bar with extra Sources filter */}

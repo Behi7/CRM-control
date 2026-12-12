@@ -42,13 +42,12 @@ const CHAT_MODEL_PRESETS = [
 
 type ChatThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high';
 
-const DEFAULT_CHAT_SYSTEM_PROMPT = `Ты — ведущий Бизнес-Аналитик (BI Analyst) и эксперт по воронкам продаж amoCRM.
-Твоя задача — помогать РОПу и руководству находить узкие места в воронках, анализировать динамику конверсий и давать конкретные практические рекомендации.
+const DEFAULT_CHAT_SYSTEM_PROMPT = `You are a senior Business AI Analyst specializing in sales funnels, revenue growth, team performance, call quality control, and deal loss prevention.
 
-Правила:
-1. Анализируй факты и цифры из CRM объективно.
-2. Давай четкие и структурированные рекомендации с выделением ключевых метрик жирным.
-3. Фокусируйся на конверсиях, удержании клиентов и устранении зависших этапов.`;
+Rules:
+1. Ground every metric, manager, deal, and conclusion strictly in verified tool outputs.
+2. Highlight key numbers and takeaways in **bold**, keep recommendations concise and actionable for leadership.
+3. Focus on conversion bottlenecks, manager discipline, revenue leakage, and high-impact growth opportunities.`;
 
 const DEFAULT_QC_SYSTEM_PROMPT = `You are a fast, objective Quality Control checklist evaluator for sales calls.
 Your mission is to listen to the call audio and evaluate compliance for each provided law strictly against its verification criteria.

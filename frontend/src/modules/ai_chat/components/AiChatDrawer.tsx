@@ -37,19 +37,6 @@ const TOOL_KEY_MAP: Record<string, TranslationKey> = {
   predictions: 'ai_tool_predictions',
 };
 
-const PAGE_LABEL_MAP: Record<string, TranslationKey> = {
-  bi_analytics: 'ai_ctx_bi',
-  managers: 'ai_ctx_managers',
-  manager_detail: 'ai_ctx_manager_profile',
-  quality_control: 'ai_ctx_qc',
-  anomaly_deals: 'ai_ctx_anomalies',
-  lead_detail: 'ai_ctx_lead',
-  stage_leads: 'ai_ctx_stages',
-  search: 'ai_ctx_search',
-  predictions: 'ai_ctx_predictions',
-  crm_nodes: 'ai_ctx_crm_nodes',
-};
-
 function formatInline(str: string): React.ReactNode[] {
   const parts = str.split(/(\*\*.*?\*\*|`.*?`)/g);
   return parts.map((part, i) => {
@@ -174,11 +161,6 @@ export default function AiChatDrawer({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, variant, closeChat]);
-
-  const contextLabel = useMemo(() => {
-    const key = PAGE_LABEL_MAP[pageContext.page];
-    return key ? t(key) : t('ai_ctx_bi');
-  }, [pageContext.page, t]);
 
   const quickPrompts = useMemo(() => {
     const isUz = lang === 'uz';
@@ -317,9 +299,6 @@ export default function AiChatDrawer({
           </div>
           <div className="min-w-0">
             <h3 className="font-bold text-base text-white truncate">{t('ai_title')}</h3>
-            <span className="inline-flex items-center px-2 py-0.5 mt-0.5 rounded-md text-[10px] font-medium bg-white/10 text-purple-200 border border-white/10">
-              {contextLabel}
-            </span>
           </div>
         </div>
 
