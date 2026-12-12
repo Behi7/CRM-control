@@ -53,6 +53,7 @@ interface ManagerProfileListsProps {
   detail: ManagerDetailResponse;
   accountId: number;
   managerId: number;
+  anomalyVisibility?: number;
   filters?: Omit<ManagersFilterQuery, 'managers'>;
   callScoreCounts?: { all: number; low: number; medium: number; high: number };
   rulesCompliance?: ManagerRuleCompliance[];
@@ -85,6 +86,7 @@ export default function ManagerProfileLists({
   detail,
   accountId,
   managerId,
+  anomalyVisibility,
   filters,
   callScoreCounts,
   rulesCompliance,
@@ -93,10 +95,21 @@ export default function ManagerProfileLists({
   const { lang, t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const effAnomalyVis = anomalyVisibility ?? detail.anomalyVisibility ?? (detail.anomalyAvailable ? 3 : 1);
   const rawTab = searchParams.get('tab');
-  const activeTab: ManagerTabId = VALID_TABS.includes(rawTab as ManagerTabId)
+  const parsedTab: ManagerTabId = VALID_TABS.includes(rawTab as ManagerTabId)
     ? (rawTab as ManagerTabId)
     : 'attention';
+  const activeTab: ManagerTabId =
+    parsedTab === 'anomalies' && effAnomalyVis === 1 ? 'attention' : parsedTab;
+
+  useEffect(() => {
+    if (rawTab === 'anomalies' && effAnomalyVis === 1) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('tab');
+      setSearchParams(next, { replace: true });
+    }
+  }, [rawTab, effAnomalyVis, searchParams, setSearchParams]);
 
   const [pagesByTab, setPagesByTab] = useState<Record<ManagerTabId, number>>(INITIAL_PAGES);
   const [scoreFilter, setScoreFilter] = useState<CallScoreFilter>('all');
@@ -185,12 +198,16 @@ export default function ManagerProfileLists({
       count: totals.calls,
       icon: <Headphones size={15} className="text-indigo-500" />,
     },
-    {
-      id: 'anomalies',
-      label: t('mgr_tab_anomalies'),
-      count: totals.anomalies,
-      icon: <ShieldAlert size={15} className="text-rose-500" />,
-    },
+    ...(effAnomalyVis >= 2
+      ? [
+          {
+            id: 'anomalies' as ManagerTabId,
+            label: t('mgr_tab_anomalies'),
+            count: totals.anomalies,
+            icon: <ShieldAlert size={15} className="text-rose-500" />,
+          },
+        ]
+      : []),
   ];
 
   const remoteItems =

@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.core.security import get_current_user
 from app.core.database import get_db
+from app.core.module_access import require_module_access_async, parse_module_settings
 from app.models import Account
 from app.modules.anomaly_deals.schemas import (
     AnomalyStatsDto, AnomalyDealListResponseDto, DealForensicDetailDto,
@@ -34,6 +35,7 @@ async def anomaly_stats_endpoint(
     user: dict = Depends(get_current_user),
 ):
     check_account_access(user, account_id)
+    await require_module_access_async(session, account_id, user, "anomaly")
     return await get_anomaly_stats(
         session=session,
         account_id=account_id,
@@ -66,6 +68,7 @@ async def anomaly_deals_list_endpoint(
     user: dict = Depends(get_current_user),
 ):
     check_account_access(user, account_id)
+    await require_module_access_async(session, account_id, user, "anomaly")
     return await get_anomaly_deals_list(
         session=session,
         account_id=account_id,
@@ -93,6 +96,7 @@ async def deal_forensic_endpoint(
     user: dict = Depends(get_current_user),
 ):
     check_account_access(user, account_id)
+    await require_module_access_async(session, account_id, user, "anomaly")
     detail = await get_deal_forensic_detail(session, account_id, lead_id)
     if not detail:
         raise HTTPException(status_code=404, detail="Lead not found or not closed in loss")
@@ -121,8 +125,8 @@ async def batch_analyze_endpoint(
     check_account_access(user, account_id)
     acc_stmt = select(Account).where(Account.id == account_id)
     acc = (await session.execute(acc_stmt)).scalar_one_or_none()
-    anomaly_cfg = dict(acc.anomaly_settings or {}) if acc else {}
-    if not acc or not acc.ai_enabled or not anomaly_cfg.get("is_enabled", True):
+    anom_enabled, _ = parse_module_settings(acc.anomaly_settings if acc else None)
+    if not acc or not acc.ai_enabled or not anom_enabled:
         raise HTTPException(status_code=403, detail="Модуль Аномальные сделки отключен")
 
     processed = await run_batch_audit(

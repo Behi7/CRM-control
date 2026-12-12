@@ -11,6 +11,7 @@ import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
+import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
 import AnomalyKpiCards from '../components/AnomalyKpiCards';
 import AnomalyReasonsComparison from '../components/AnomalyReasonsComparison';
@@ -43,10 +44,10 @@ export default function AnomalyDealsPage() {
     staleTime: 60_000,
   });
   const currentAcc = accountsQuery.data?.find((a: any) => a.id === accountId);
-  const anomalyVis = role === 'admin' ? 3 : Number(currentAcc?.anomalyVisibility ?? (currentAcc?.anomalyEnabled ? 3 : 1));
+  const anomalyVis = resolveModuleVisibility(role, currentAcc, 'anomaly', true);
   const isAnomalyLocked = role !== 'admin' && anomalyVis === 2;
   const isAnomalyHidden = role !== 'admin' && anomalyVis === 1;
-  const isAnomalyDisabled = isAnomalyLocked || isAnomalyHidden;
+  const isAnomalyDisabled = anomalyVis !== 3;
 
   // Табы (классы функционала)
   const paramTab = searchParams.get('tab');

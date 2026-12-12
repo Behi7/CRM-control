@@ -17,6 +17,7 @@ import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
+import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
 import ManagersTeamTable from '../components/ManagersTeamTable';
 import ManagersTeamCharts from '../components/ManagersTeamCharts';
@@ -46,10 +47,8 @@ export default function ManagersPage() {
     staleTime: 60_000,
   });
   const currentAcc = accountsQuery.data?.find((a: any) => a.id === accountId);
-  const qcVis = role === 'admin' ? 3 : Number(currentAcc?.qcVisibility ?? (currentAcc?.qcEnabled ? 3 : 1));
-  const canNavigateToQc = role === 'admin' || qcVis >= 2;
+  const fallbackQcVis = resolveModuleVisibility(role, currentAcc, 'qc', true);
   const qcUrl = role === 'admin' ? `/admin/qc/${accountId}` : '/qc';
-  const handleOpenQc = canNavigateToQc ? () => navigate(qcUrl) : undefined;
 
   const rawManagerId = searchParams.get('managerId');
   const selectedManagerId = useMemo(() => {
@@ -99,6 +98,12 @@ export default function ManagersPage() {
   });
 
   const data = overviewQuery.data;
+  const qcVisibility = data ? (data.qcVisibility ?? (data.qcAvailable ? 3 : 1)) : fallbackQcVis;
+  const anomalyVisibility = data
+    ? (data.anomalyVisibility ?? (data.anomalyAvailable ? 3 : 1))
+    : resolveModuleVisibility(role, currentAcc, 'anomaly', true);
+  const canNavigateToQc = role === 'admin' || qcVisibility >= 2;
+  const handleOpenQc = canNavigateToQc ? () => navigate(qcUrl) : undefined;
   const allManagers = data?.managers || [];
 
   const filteredManagers = useMemo(() => {
@@ -236,7 +241,9 @@ export default function ManagersPage() {
           manager={selectedManager}
           managers={allManagers}
           qcAvailable={!!data?.qcAvailable}
+          qcVisibility={qcVisibility}
           anomalyAvailable={!!data?.anomalyAvailable}
+          anomalyVisibility={anomalyVisibility}
           onBack={() => handleSelectManager(null)}
           onSelectManager={(id) => handleSelectManager(id)}
           onExport={() => setExportIds([selectedManager.managerId])}

@@ -365,6 +365,13 @@ export default function AiSettingsModal({
       qc.invalidateQueries({ queryKey: ['sidebar-accounts'] });
       qc.invalidateQueries({ queryKey: ['ai-status'] });
       qc.invalidateQueries({ queryKey: ['ai-settings', accountId] });
+      qc.invalidateQueries({ queryKey: ['managers-overview'] });
+      qc.invalidateQueries({ queryKey: ['manager-detail'] });
+      qc.invalidateQueries({ queryKey: ['manager-tab-list'] });
+      qc.invalidateQueries({ queryKey: ['qc-stats'] });
+      qc.invalidateQueries({ queryKey: ['qc-calls'] });
+      qc.invalidateQueries({ queryKey: ['anomaly-stats'] });
+      qc.invalidateQueries({ queryKey: ['anomaly-deals-list'] });
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
     },

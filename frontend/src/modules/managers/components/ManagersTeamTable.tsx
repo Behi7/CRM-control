@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import {
   ArrowUpDown,
   ArrowUp,
@@ -55,6 +55,13 @@ export default function ManagersTeamTable({
   const { lang, t } = useLanguage();
   const [sortKey, setSortKey] = useState<SortKey>('revenue');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+
+  useEffect(() => {
+    if ((!qcAvailable && sortKey === 'qcScore') || (!anomalyAvailable && sortKey === 'anomalies')) {
+      setSortKey('revenue');
+      setSortDir('desc');
+    }
+  }, [qcAvailable, anomalyAvailable, sortKey]);
 
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {

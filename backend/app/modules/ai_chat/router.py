@@ -5,6 +5,12 @@ from sqlalchemy import text
 import httpx
 from app.core.database import sync_engine
 from app.core.security import get_current_user, decrypt_token
+from app.core.module_access import (
+    parse_json_dict,
+    parse_module_settings,
+    resolve_module_access,
+    require_module_access_sync,
+)
 from app.modules.analytics.stages import get_stages_stats, get_all_pipelines_stages_stats
 from app.modules.analytics.common import format_duration
 
@@ -36,19 +42,19 @@ def get_ai_status(account_id: int, user: dict = Depends(get_current_user)):
         if not acc:
             raise HTTPException(status_code=404, detail="Account not found")
 
-        chat_cfg = acc.get("chat_settings") or {}
-        if isinstance(chat_cfg, str):
-            try:
-                import json
-                chat_cfg = json.loads(chat_cfg)
-            except Exception:
-                chat_cfg = {}
+        chat_cfg = parse_json_dict(acc.get("chat_settings"))
         chat_model = chat_cfg.get("ai_model") or acc["ai_model"] or "gemini-2.5-flash"
-        chat_enabled = chat_cfg.get("is_enabled", True) if acc["ai_enabled"] else False
-        chat_visibility = int(chat_cfg.get("visibility_level", 3 if chat_enabled else 1))
+        chat_enabled, chat_raw_vis = parse_module_settings(chat_cfg)
+        available, chat_visibility = resolve_module_access(
+            user.get("role"),
+            bool(acc["ai_enabled"]),
+            chat_enabled,
+            chat_raw_vis,
+            requires_ai=True,
+        )
 
         return {
-            "enabled": bool(chat_enabled and acc["ai_encrypted_token"]),
+            "enabled": bool(available and acc["ai_encrypted_token"]),
             "visibility": chat_visibility,
             "configured": bool(acc["ai_encrypted_token"]),
             "model": chat_model,
@@ -69,9 +75,16 @@ async def chat_ai(account_id: int, body: AiChatBody, user: dict = Depends(get_cu
         if not acc:
             raise HTTPException(status_code=404, detail="Account not found")
 
-        chat_cfg = acc.get("chat_settings") or {}
-        chat_enabled = chat_cfg.get("is_enabled", True)
-        if not acc["ai_enabled"] or not chat_enabled:
+        chat_cfg = parse_json_dict(acc.get("chat_settings"))
+        chat_enabled, chat_raw_vis = parse_module_settings(chat_cfg)
+        available, _ = resolve_module_access(
+            user.get("role"),
+            bool(acc["ai_enabled"]),
+            chat_enabled,
+            chat_raw_vis,
+            requires_ai=True,
+        )
+        if user.get("role") != "admin" and not available:
             raise HTTPException(status_code=403, detail="Модуль ИИ Чат отключен")
         if not acc["ai_encrypted_token"]:
             raise HTTPException(status_code=400, detail="Gemini API key is missing")
@@ -379,6 +392,7 @@ async def execute_gemini_call(
 def get_account_summary(account_id: int, user: dict = Depends(get_current_user)):
     check_account_access(user, account_id)
     with sync_engine.connect() as conn:
+        require_module_access_sync(conn, account_id, user, "predictions")
         managers_count = conn.execute(
             text("SELECT COUNT(*) FROM amo_users WHERE account_id = :acc_id AND is_archived = false"),
             {"acc_id": account_id},
@@ -400,6 +414,7 @@ def get_forecasts(
 ):
     check_account_access(user, account_id)
     with sync_engine.connect() as conn:
+        require_module_access_sync(conn, account_id, user, "predictions")
         pipe_where = "AND pipeline_id = :p_id" if pipeline_id else ""
         params: dict[str, Any] = {"acc_id": account_id}
         if pipeline_id:
@@ -447,6 +462,7 @@ def get_forecasts(
 def get_churn_risk(account_id: int, user: dict = Depends(get_current_user)):
     check_account_access(user, account_id)
     with sync_engine.connect() as conn:
+        require_module_access_sync(conn, account_id, user, "predictions")
         risky_leads = conn.execute(
             text("""
                 SELECT 

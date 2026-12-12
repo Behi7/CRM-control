@@ -5,6 +5,7 @@ from typing import Optional
 from fastapi import HTTPException
 from sqlalchemy import text
 from app.core.database import sync_engine as engine
+from app.core.module_access import parse_module_settings, clamp_visibility
 from app.modules.analytics.common import check_account_access
 
 
@@ -56,40 +57,13 @@ def list_accounts_bi(user: dict):
             anom_s = d.pop("anomalySettings", None) or {}
             pred_s = d.pop("predictionsSettings", None) or {}
             nodes_s = d.pop("crmNodesSettings", None) or {}
-            if isinstance(chat_s, str):
-                try:
-                    chat_s = json.loads(chat_s)
-                except Exception:
-                    chat_s = {}
-            if isinstance(anom_s, str):
-                try:
-                    anom_s = json.loads(anom_s)
-                except Exception:
-                    anom_s = {}
-            if isinstance(pred_s, str):
-                try:
-                    pred_s = json.loads(pred_s)
-                except Exception:
-                    pred_s = {}
-            if isinstance(nodes_s, str):
-                try:
-                    nodes_s = json.loads(nodes_s)
-                except Exception:
-                    nodes_s = {}
-            chat_enabled = bool(chat_s.get("is_enabled", True))
-            chat_vis = int(chat_s.get("visibility_level", 3 if chat_enabled else 1))
-
-            anom_enabled = bool(anom_s.get("is_enabled", True))
-            anom_vis = int(anom_s.get("visibility_level", 3 if anom_enabled else 1))
-
-            pred_enabled = bool(pred_s.get("is_enabled", True))
-            pred_vis = int(pred_s.get("visibility_level", 3 if pred_enabled else 1))
-
-            nodes_enabled = bool(nodes_s.get("is_enabled", True))
-            nodes_vis = int(nodes_s.get("visibility_level", 3 if nodes_enabled else 1))
+            chat_enabled, chat_vis = parse_module_settings(chat_s)
+            anom_enabled, anom_vis = parse_module_settings(anom_s)
+            pred_enabled, pred_vis = parse_module_settings(pred_s)
+            nodes_enabled, nodes_vis = parse_module_settings(nodes_s)
 
             qc_enabled = bool(d.get("qcEnabled", False))
-            qc_vis = int(d.get("qcVisibility") or (3 if qc_enabled else 1))
+            qc_vis = clamp_visibility(d.get("qcVisibility"), qc_enabled)
 
             d["chatEnabled"] = chat_enabled
             d["chatVisibility"] = chat_vis

@@ -38,7 +38,9 @@ interface ManagerProfileKpisProps {
   manager: ManagerOverviewItem;
   allManagers?: ManagerOverviewItem[];
   qcAvailable: boolean;
+  qcVisibility?: number;
   anomalyAvailable: boolean;
+  anomalyVisibility?: number;
   onOpenQc?: () => void;
   onExportManager?: (managerId: number) => void;
 }
@@ -75,12 +77,16 @@ export default function ManagerProfileKpis({
   manager: m,
   allManagers,
   qcAvailable,
+  qcVisibility,
   anomalyAvailable,
+  anomalyVisibility,
   onOpenQc,
   onExportManager,
 }: ManagerProfileKpisProps) {
   const { lang, t } = useLanguage();
   const [radarOpen, setRadarOpen] = useState(false);
+  const effQcVis = qcVisibility ?? (qcAvailable ? 3 : 1);
+  const effAnomalyVis = anomalyVisibility ?? (anomalyAvailable ? 3 : 1);
 
   const totalDeals = Math.max(m.totalLeads, 1);
   const wonShare = Math.round((m.wonLeads / totalDeals) * 100);
@@ -432,68 +438,70 @@ export default function ManagerProfileKpis({
             />
           </div>
 
-          <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80">
-            {qcAvailable ? (
-              <div className="space-y-3">
-                <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
-                  {m.calls.analyzedCalls > 0 && (
-                    <>
-                      <div
-                        style={{ width: `${highShare}%` }}
-                        title={`${t('qc_score_high')}: ${m.calls.highScoreCalls} (${highShare}%)`}
-                        className="bg-emerald-500 h-full"
-                      />
-                      <div
-                        style={{ width: `${mediumShare}%` }}
-                        title={`${t('qc_score_med')}: ${mediumScoreCalls} (${mediumShare}%)`}
-                        className="bg-amber-400 h-full"
-                      />
-                      <div
-                        style={{ width: `${lowShare}%` }}
-                        title={`${t('qc_score_low')}: ${m.calls.lowScoreCalls} (${lowShare}%)`}
-                        className="bg-rose-500 h-full"
-                      />
-                    </>
-                  )}
-                </div>
+          {(qcAvailable || effQcVis === 2) && (
+            <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80">
+              {qcAvailable ? (
+                <div className="space-y-3">
+                  <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                    {m.calls.analyzedCalls > 0 && (
+                      <>
+                        <div
+                          style={{ width: `${highShare}%` }}
+                          title={`${t('qc_score_high')}: ${m.calls.highScoreCalls} (${highShare}%)`}
+                          className="bg-emerald-500 h-full"
+                        />
+                        <div
+                          style={{ width: `${mediumShare}%` }}
+                          title={`${t('qc_score_med')}: ${mediumScoreCalls} (${mediumShare}%)`}
+                          className="bg-amber-400 h-full"
+                        />
+                        <div
+                          style={{ width: `${lowShare}%` }}
+                          title={`${t('qc_score_low')}: ${m.calls.lowScoreCalls} (${lowShare}%)`}
+                          className="bg-rose-500 h-full"
+                        />
+                      </>
+                    )}
+                  </div>
 
-                <div className="grid grid-cols-3 gap-4">
-                  <div title={t('mgr_tip_compliance')}>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                      {t('qc_compliance_short')}
-                    </span>
-                    <span className="font-semibold text-base tabular-nums text-emerald-600 dark:text-emerald-400">
-                      {m.calls.compliancePercent}%
-                    </span>
-                  </div>
-                  <div title={t('mgr_tip_evaluated')}>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                      {t('mgr_evaluated')}
-                    </span>
-                    <span className="font-semibold text-base tabular-nums text-indigo-600 dark:text-indigo-400">
-                      {fmtCount(m.calls.analyzedCalls)} {t('unit_pcs')}
-                    </span>
-                  </div>
-                  <div title={t('mgr_tip_low_calls')}>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                      {t('mgr_errors_label')}
-                    </span>
-                    <span
-                      className={`font-semibold text-base tabular-nums ${
-                        m.calls.lowScoreCalls > 0
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-slate-900 dark:text-slate-100'
-                      }`}
-                    >
-                      {fmtCount(m.calls.lowScoreCalls)} {t('unit_pcs')}
-                    </span>
+                  <div className="grid grid-cols-3 gap-4">
+                    <div title={t('mgr_tip_compliance')}>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                        {t('qc_compliance_short')}
+                      </span>
+                      <span className="font-semibold text-base tabular-nums text-emerald-600 dark:text-emerald-400">
+                        {m.calls.compliancePercent}%
+                      </span>
+                    </div>
+                    <div title={t('mgr_tip_evaluated')}>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                        {t('mgr_evaluated')}
+                      </span>
+                      <span className="font-semibold text-base tabular-nums text-indigo-600 dark:text-indigo-400">
+                        {fmtCount(m.calls.analyzedCalls)} {t('unit_pcs')}
+                      </span>
+                    </div>
+                    <div title={t('mgr_tip_low_calls')}>
+                      <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                        {t('mgr_errors_label')}
+                      </span>
+                      <span
+                        className={`font-semibold text-base tabular-nums ${
+                          m.calls.lowScoreCalls > 0
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : 'text-slate-900 dark:text-slate-100'
+                        }`}
+                      >
+                        {fmtCount(m.calls.lowScoreCalls)} {t('unit_pcs')}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ) : (
-              <QcSoftUpsellBanner compact onOpenQc={onOpenQc} />
-            )}
-          </div>
+              ) : (
+                <QcSoftUpsellBanner compact onOpenQc={onOpenQc} />
+              )}
+            </div>
+          )}
         </div>
 
         {/* 4. Risks & Anomalies (no lostLeads duplicate here) */}
@@ -541,53 +549,55 @@ export default function ManagerProfileKpis({
             />
           </div>
 
-          <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80">
-            {anomalyAvailable && m.anomalies ? (
-              <div className="grid grid-cols-3 gap-4">
-                <div title={t('mgr_tip_anom_cnt')}>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                    {t('mgr_anomalous')}
-                  </span>
-                  <span
-                    className={`font-semibold text-base tabular-nums ${
-                      m.anomalies.anomalyDealsCount > 0
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-slate-900 dark:text-slate-100'
-                    }`}
-                  >
-                    {fmtCount(m.anomalies.anomalyDealsCount)} {t('unit_pcs')}
-                  </span>
+          {((anomalyAvailable && m.anomalies) || (!anomalyAvailable && effAnomalyVis === 2)) && (
+            <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80">
+              {anomalyAvailable && m.anomalies ? (
+                <div className="grid grid-cols-3 gap-4">
+                  <div title={t('mgr_tip_anom_cnt')}>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                      {t('mgr_anomalous')}
+                    </span>
+                    <span
+                      className={`font-semibold text-base tabular-nums ${
+                        m.anomalies.anomalyDealsCount > 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      {fmtCount(m.anomalies.anomalyDealsCount)} {t('unit_pcs')}
+                    </span>
+                  </div>
+                  <div title={t('mgr_tip_anom_fault')}>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                      {t('mgr_by_fault')}
+                    </span>
+                    <span
+                      className={`font-semibold text-base tabular-nums ${
+                        m.anomalies.managerFaultCount > 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-900 dark:text-slate-100'
+                      }`}
+                    >
+                      {fmtCount(m.anomalies.managerFaultCount)} {t('unit_pcs')}
+                    </span>
+                  </div>
+                  <div title={t('mgr_tip_anom_val')}>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 block">
+                      {t('mgr_disputed')}
+                    </span>
+                    <span className="font-semibold text-base tabular-nums text-rose-600 dark:text-rose-400 truncate block">
+                      {fmtMoney(m.anomalies.anomalyLostValue)}
+                    </span>
+                  </div>
                 </div>
-                <div title={t('mgr_tip_anom_fault')}>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                    {t('mgr_by_fault')}
-                  </span>
-                  <span
-                    className={`font-semibold text-base tabular-nums ${
-                      m.anomalies.managerFaultCount > 0
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-slate-900 dark:text-slate-100'
-                    }`}
-                  >
-                    {fmtCount(m.anomalies.managerFaultCount)} {t('unit_pcs')}
-                  </span>
+              ) : (
+                <div className="rounded-xl px-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
+                  <Lock size={14} className="shrink-0 text-slate-400" />
+                  <span>{t('mgr_anomaly_upsell')}</span>
                 </div>
-                <div title={t('mgr_tip_anom_val')}>
-                  <span className="text-xs text-slate-500 dark:text-slate-400 block">
-                    {t('mgr_disputed')}
-                  </span>
-                  <span className="font-semibold text-base tabular-nums text-rose-600 dark:text-rose-400 truncate block">
-                    {fmtMoney(m.anomalies.anomalyLostValue)}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="rounded-xl px-3.5 py-2.5 bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-                <Lock size={14} className="shrink-0 text-slate-400" />
-                <span>{t('mgr_anomaly_upsell')}</span>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

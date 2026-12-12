@@ -10,6 +10,7 @@ from app.core.database import get_db
 from app.core.security import (
     require_admin, hash_password, encrypt_token
 )
+from app.core.module_access import parse_module_settings, parse_qc_settings
 from app.core.crm_client import CrmClient
 from app.models import Account, User, Notification, QcSettings, CustomFieldDefinition, QcCallEvaluation
 from app.modules.admin.schemas import (
@@ -44,14 +45,13 @@ def serialize_account(acc: Account) -> dict:
     
     # Safely inspect relationships to avoid triggering async lazy-loading (MissingGreenlet)
     qc_rel = acc.__dict__.get("qc_settings")
-    qc_enabled = bool(qc_rel.is_enabled) if qc_rel else False
-    qc_visibility = int(getattr(qc_rel, "visibility_level", 3 if qc_enabled else 1)) if qc_rel else 1
-    
-    anomaly_visibility = int(anomaly_cfg.get("visibility_level", 3 if anomaly_cfg.get("is_enabled", True) else 1))
-    chat_visibility = int(chat_cfg.get("visibility_level", 3 if chat_cfg.get("is_enabled", True) else 1))
-    pred_visibility = int(pred_cfg.get("visibility_level", 3 if pred_cfg.get("is_enabled", True) else 1))
-    nodes_visibility = int(nodes_cfg.get("visibility_level", 3 if nodes_cfg.get("is_enabled", True) else 1))
-    
+    qc_enabled, qc_visibility = parse_qc_settings(qc_rel)
+
+    anomaly_enabled, anomaly_visibility = parse_module_settings(anomaly_cfg)
+    chat_enabled, chat_visibility = parse_module_settings(chat_cfg)
+    pred_enabled, pred_visibility = parse_module_settings(pred_cfg)
+    nodes_enabled, nodes_visibility = parse_module_settings(nodes_cfg)
+
     users_rel = acc.__dict__.get("users") or []
     viewer_users = [
         {"id": u.id, "email": u.email, "role": u.role}
@@ -81,13 +81,13 @@ def serialize_account(acc: Account) -> dict:
         "users": viewer_users,
         "qcEnabled": qc_enabled,
         "qcVisibility": qc_visibility,
-        "anomalyEnabled": bool(anomaly_cfg.get("is_enabled", True)),
+        "anomalyEnabled": anomaly_enabled,
         "anomalyVisibility": anomaly_visibility,
-        "chatEnabled": bool(chat_cfg.get("is_enabled", True)),
+        "chatEnabled": chat_enabled,
         "chatVisibility": chat_visibility,
-        "predictionsEnabled": bool(pred_cfg.get("is_enabled", True)),
+        "predictionsEnabled": pred_enabled,
         "predictionsVisibility": pred_visibility,
-        "crmNodesEnabled": bool(nodes_cfg.get("is_enabled", True)),
+        "crmNodesEnabled": nodes_enabled,
         "crmNodesVisibility": nodes_visibility,
     }
 
@@ -432,33 +432,39 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
     pred_cfg = acc.predictions_settings or {}
     nodes_cfg = acc.crm_nodes_settings or {}
 
+    chat_enabled, chat_vis = parse_module_settings(chat_cfg)
+    qc_enabled, qc_vis = parse_qc_settings(qc)
+    anom_enabled, anom_vis = parse_module_settings(anomaly_cfg)
+    pred_enabled, pred_vis = parse_module_settings(pred_cfg)
+    nodes_enabled, nodes_vis = parse_module_settings(nodes_cfg)
+
     return {
         "accountId": acc.id,
         "aiEnabled": acc.ai_enabled,
         "aiModel": acc.ai_model or "gemini-2.5-flash",
         "hasToken": bool(acc.ai_encrypted_token),
         "aiCompanyContext": acc.ai_company_context or "",
-        "chatEnabled": chat_cfg.get("is_enabled", True),
-        "chatVisibility": int(chat_cfg.get("visibility_level", 3 if chat_cfg.get("is_enabled", True) else 1)),
+        "chatEnabled": chat_enabled,
+        "chatVisibility": chat_vis,
         "chatAiModel": chat_cfg.get("ai_model") or "",
         "chatSystemPrompt": chat_cfg.get("system_prompt"),
-        "qcEnabled": qc.is_enabled if qc else False,
-        "qcVisibility": int(qc.visibility_level) if qc else 1,
+        "qcEnabled": qc_enabled,
+        "qcVisibility": qc_vis,
         "qcAiModel": qc.ai_model or "" if qc else "",
         "qcMinDurationSec": qc.min_duration_sec if qc else 20,
         "qcMaxDurationSec": qc.max_duration_sec if qc else 600,
         "qcSystemPrompt": qc.system_prompt if qc else None,
         "qcDisabledPipelineIds": qc.disabled_pipeline_ids if (qc and qc.disabled_pipeline_ids is not None) else [],
-        "anomalyEnabled": anomaly_cfg.get("is_enabled", True),
-        "anomalyVisibility": int(anomaly_cfg.get("visibility_level", 3 if anomaly_cfg.get("is_enabled", True) else 1)),
+        "anomalyEnabled": anom_enabled,
+        "anomalyVisibility": anom_vis,
         "anomalyAiModel": anomaly_cfg.get("ai_model") or "",
         "anomalyLossReasonFieldId": anomaly_cfg.get("loss_reason_field_id"),
         "anomalyIgnoredReasons": anomaly_cfg.get("ignored_reasons", []),
         "anomalySystemPrompt": anomaly_cfg.get("system_prompt"),
-        "predictionsEnabled": pred_cfg.get("is_enabled", True),
-        "predictionsVisibility": int(pred_cfg.get("visibility_level", 3 if pred_cfg.get("is_enabled", True) else 1)),
-        "crmNodesEnabled": nodes_cfg.get("is_enabled", True),
-        "crmNodesVisibility": int(nodes_cfg.get("visibility_level", 3 if nodes_cfg.get("is_enabled", True) else 1)),
+        "predictionsEnabled": pred_enabled,
+        "predictionsVisibility": pred_vis,
+        "crmNodesEnabled": nodes_enabled,
+        "crmNodesVisibility": nodes_vis,
         "customFields": custom_fields,
     }
 
@@ -484,7 +490,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     # Chat settings
     cur_chat = dict(acc.chat_settings or {})
     if dto.chatEnabled is not None:
-        if dto.chatEnabled and not cur_chat.get("is_enabled", True):
+        if dto.chatEnabled and not cur_chat.get("is_enabled", False):
             cur_chat["started_at"] = now_utc.isoformat()
         cur_chat["is_enabled"] = dto.chatEnabled
     if dto.chatVisibility is not None:
@@ -499,7 +505,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     # Anomaly Deals settings
     cur_anomaly = dict(acc.anomaly_settings or {})
     if dto.anomalyEnabled is not None:
-        if dto.anomalyEnabled and not cur_anomaly.get("is_enabled", True):
+        if dto.anomalyEnabled and not cur_anomaly.get("is_enabled", False):
             # Чистый старт: фиксируем точку отсчета на текущее время, чтобы отсечь закрытые во время паузы сделки
             cur_anomaly["last_anomaly_audited_at"] = now_utc.isoformat()
             cur_anomaly["started_at"] = now_utc.isoformat()

@@ -4,6 +4,7 @@ import { Network, Workflow, GitFork, Activity, Layers } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
+import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 
 export default function CrmNodesPage() {
@@ -21,7 +22,7 @@ export default function CrmNodesPage() {
     staleTime: 60_000,
   });
   const currentAcc = accountsQuery.data?.find((a: any) => a.id === accountId);
-  const nodesVis = role === 'admin' ? 3 : Number(currentAcc?.crmNodesVisibility ?? (currentAcc?.crmNodesEnabled ? 3 : 1));
+  const nodesVis = resolveModuleVisibility(role, currentAcc, 'crmNodes', false);
   const isCrmNodesLocked = role !== 'admin' && nodesVis === 2;
   const isCrmNodesHidden = role !== 'admin' && nodesVis === 1;
 

@@ -980,7 +980,7 @@ async def run_batch_audit(
 
     # 0. Гейткипер включения модуля:
     anomaly_cfg = dict(acc.anomaly_settings or {})
-    if not acc.ai_enabled or not anomaly_cfg.get("is_enabled", True):
+    if not acc.ai_enabled or not anomaly_cfg.get("is_enabled", False):
         return 0
 
     # 1. Гейткипер админки: не запускаем, если интеграция выключена или на паузе ("Стоп")

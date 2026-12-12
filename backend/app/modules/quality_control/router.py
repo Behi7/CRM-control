@@ -7,6 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.database import AsyncSessionLocal
 from app.core.security import get_current_user
+from app.core.module_access import require_module_access_async
 from app.models import (
     Account, Lead, Pipeline, AmoUser, Tag, LeadTag,
     QcSettings, QcRule, QcCallEvaluation
@@ -67,6 +68,7 @@ async def get_qc_settings(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    await require_module_access_async(db, account_id, user, "qc")
     stmt = select(QcSettings).where(QcSettings.account_id == account_id)
     res = await db.execute(stmt)
     qc = res.scalar_one_or_none()
@@ -103,6 +105,7 @@ async def update_qc_settings(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    await require_module_access_async(db, account_id, user, "qc")
     stmt = select(QcSettings).where(QcSettings.account_id == account_id)
     res = await db.execute(stmt)
     qc = res.scalar_one_or_none()
@@ -169,6 +172,7 @@ async def list_qc_rules(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    await require_module_access_async(db, account_id, user, "qc")
     stmt = select(QcRule).where(QcRule.account_id == account_id)
     if pipeline_id is not None:
         stmt = stmt.where(or_(QcRule.pipeline_id == pipeline_id, QcRule.pipeline_id.is_(None)))
@@ -438,6 +442,7 @@ async def list_qc_calls(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    await require_module_access_async(db, account_id, user, "qc")
 
     # Свежие звонки автоматически квалифицируются фоновым воркером qc_background_worker
 
@@ -566,6 +571,7 @@ async def get_qc_call_detail(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    await require_module_access_async(db, account_id, user, "qc")
     stmt = (
         select(
             QcCallEvaluation,
@@ -631,6 +637,7 @@ async def get_qc_stats(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    await require_module_access_async(db, account_id, user, "qc")
 
     eff_pipeline_id = pipeline_id or pipelineId
     m_ids = parse_ids_list(managers)

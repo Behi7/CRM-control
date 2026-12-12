@@ -103,7 +103,9 @@ class ManagersOverviewResponseDto(BaseModel):
     accountId: int
     accountName: str
     qcAvailable: bool = False
+    qcVisibility: int = 1
     anomalyAvailable: bool = False
+    anomalyVisibility: int = 1
     summary: ManagersOverviewSummaryDto
     managers: List[ManagerOverviewItemDto] = []
 
@@ -176,6 +178,7 @@ class ManagerCallItemDto(BaseModel):
 
 class ManagerCallDetailDto(ManagerCallItemDto):
     qcAvailable: bool = False
+    qcVisibility: int = 1
     rulesBreakdown: Optional[List[Dict[str, Any]]] = None
     transcript: Optional[str] = None
     recommendation: Optional[str] = None
@@ -208,7 +211,9 @@ class ManagerDetailResponseDto(BaseModel):
     accountId: int
     managerId: int
     qcAvailable: bool = False
+    qcVisibility: int = 1
     anomalyAvailable: bool = False
+    anomalyVisibility: int = 1
     timeseries: List[ManagerTimeseriesPointDto] = []
     listTotals: ManagerListTotalsDto = ManagerListTotalsDto()
     attentionDeals: List[ManagerAttentionDealDto] = []

@@ -21,7 +21,9 @@ interface ManagerProfileViewProps {
   manager: ManagerOverviewItem;
   managers: ManagerOverviewItem[];
   qcAvailable: boolean;
+  qcVisibility?: number;
   anomalyAvailable: boolean;
+  anomalyVisibility?: number;
   onBack: () => void;
   onSelectManager: (managerId: number) => void;
   onExport: () => void;
@@ -43,7 +45,9 @@ export default function ManagerProfileView({
   manager,
   managers,
   qcAvailable,
+  qcVisibility,
   anomalyAvailable,
+  anomalyVisibility,
   onBack,
   onSelectManager,
   onExport,
@@ -157,7 +161,9 @@ export default function ManagerProfileView({
         manager={manager}
         allManagers={managers}
         qcAvailable={qcAvailable}
+        qcVisibility={qcVisibility}
         anomalyAvailable={anomalyAvailable}
+        anomalyVisibility={anomalyVisibility}
         onOpenQc={onOpenQc}
         onExportManager={onExportManager || (() => onExport())}
       />
@@ -180,6 +186,7 @@ export default function ManagerProfileView({
             detail={detailQuery.data}
             accountId={accountId}
             managerId={manager.managerId}
+            anomalyVisibility={anomalyVisibility}
             filters={detailFilters}
             callScoreCounts={{
               all: manager.calls.totalCalls,

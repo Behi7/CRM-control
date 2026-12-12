@@ -95,7 +95,9 @@ export interface ManagersOverviewResponse {
   accountId: number;
   accountName: string;
   qcAvailable: boolean;
+  qcVisibility?: number;
   anomalyAvailable: boolean;
+  anomalyVisibility?: number;
   summary: ManagersOverviewSummary;
   managers: ManagerOverviewItem[];
 }
@@ -178,6 +180,7 @@ export interface ManagerCallRuleBreakdownItem {
 
 export interface ManagerCallDetail extends ManagerCallItem {
   qcAvailable: boolean;
+  qcVisibility?: number;
   rulesBreakdown?: ManagerCallRuleBreakdownItem[] | null;
   transcript?: string | null;
   recommendation?: string | null;
@@ -221,7 +224,9 @@ export interface ManagerDetailResponse {
   accountId: number;
   managerId: number;
   qcAvailable: boolean;
+  qcVisibility?: number;
   anomalyAvailable: boolean;
+  anomalyVisibility?: number;
   timeseries: ManagerTimeseriesPoint[];
   listTotals?: ManagerListTotals;
   attentionDeals: ManagerAttentionDeal[];

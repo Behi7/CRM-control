@@ -4,6 +4,7 @@ import { Sparkles, BrainCircuit, TrendingUp, ShieldAlert, Cpu } from 'lucide-rea
 import { useLanguage } from '@/i18n/LanguageContext';
 import { useAuth } from '@/auth/AuthContext';
 import { adminApi, py2Api } from '@/api/client';
+import { resolveModuleVisibility } from '@/shared/lib/moduleVisibility';
 import ModuleUpsellView from '@/components/ModuleUpsellView';
 
 export default function PredictionsPage() {
@@ -21,7 +22,7 @@ export default function PredictionsPage() {
     staleTime: 60_000,
   });
   const currentAcc = accountsQuery.data?.find((a: any) => a.id === accountId);
-  const predVis = role === 'admin' ? 3 : Number(currentAcc?.predictionsVisibility ?? (currentAcc?.predictionsEnabled ? 3 : 1));
+  const predVis = resolveModuleVisibility(role, currentAcc, 'predictions', true);
   const isPredictionsLocked = role !== 'admin' && predVis === 2;
   const isPredictionsHidden = role !== 'admin' && predVis === 1;
 

@@ -7,6 +7,11 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, case, and_, or_, desc, text
 
+from app.core.module_access import (
+    parse_module_settings,
+    parse_qc_settings,
+    resolve_module_access,
+)
 from app.models import (
     Account,
     AmoUser,
@@ -99,7 +104,7 @@ def _build_manager_call_item(
         "durationSeconds": int(row.duration_seconds or 0),
         "recordingUrl": row.recording_url,
         "status": row.status,
-        "skipReason": row.skip_reason,
+        "skipReason": row.skip_reason if qc_available else None,
         "overallScore": row.overall_score if qc_available else None,
         "errorsList": row.errors_list if qc_available else None,
         "bottleneck": row.bottleneck if qc_available else None,
@@ -112,21 +117,22 @@ async def _resolve_module_availability(
     db: AsyncSession,
     acc: Account,
     role: Optional[str],
-) -> Tuple[bool, bool]:
-    """Определяет доступность модулей Контроля качества и Аномальных сделок."""
+) -> Tuple[bool, int, bool, int]:
+    """Определяет доступность и эффективный уровень видимости (1..3) модулей КК и Аномальных сделок."""
     qc_settings = (
         await db.execute(select(QcSettings).where(QcSettings.account_id == acc.id))
     ).scalar_one_or_none()
 
-    qc_enabled = bool(qc_settings and qc_settings.is_enabled)
-    qc_vis = int(qc_settings.visibility_level or (3 if qc_enabled else 1)) if qc_settings else 1
-    qc_available = bool(qc_enabled and (role == "admin" or qc_vis == 3))
+    qc_enabled, qc_raw_vis = parse_qc_settings(qc_settings)
+    qc_available, qc_visibility = resolve_module_access(
+        role, bool(acc.ai_enabled), qc_enabled, qc_raw_vis, requires_ai=True
+    )
 
-    anom_cfg = _parse_json_dict(acc.anomaly_settings)
-    anom_enabled = bool(anom_cfg.get("is_enabled", True))
-    anom_vis = int(anom_cfg.get("visibility_level", 3 if anom_enabled else 1))
-    anomaly_available = bool(anom_enabled and (role == "admin" or anom_vis == 3))
-    return qc_available, anomaly_available
+    anom_enabled, anom_raw_vis = parse_module_settings(acc.anomaly_settings)
+    anomaly_available, anomaly_visibility = resolve_module_access(
+        role, bool(acc.ai_enabled), anom_enabled, anom_raw_vis, requires_ai=True
+    )
+    return qc_available, qc_visibility, anomaly_available, anomaly_visibility
 
 
 def _build_lead_conditions(
@@ -225,7 +231,9 @@ async def get_managers_overview(
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
 
-    qc_available, anomaly_available = await _resolve_module_availability(db, acc, user.get("role"))
+    qc_available, qc_visibility, anomaly_available, anomaly_visibility = await _resolve_module_availability(
+        db, acc, user.get("role")
+    )
 
     m_ids = parse_ids_list(managers)
     t_ids = parse_ids_list(tags)
@@ -245,7 +253,9 @@ async def get_managers_overview(
             "accountId": account_id,
             "accountName": acc.subdomain,
             "qcAvailable": qc_available,
+            "qcVisibility": qc_visibility,
             "anomalyAvailable": anomaly_available,
+            "anomalyVisibility": anomaly_visibility,
             "summary": {
                 "managersCount": 0,
                 "totalLeads": 0,
@@ -708,7 +718,9 @@ async def get_managers_overview(
         "accountId": account_id,
         "accountName": acc.subdomain,
         "qcAvailable": qc_available,
+        "qcVisibility": qc_visibility,
         "anomalyAvailable": anomaly_available,
+        "anomalyVisibility": anomaly_visibility,
         "summary": {
             "managersCount": len(items),
             "totalLeads": sum_leads,
@@ -756,7 +768,9 @@ async def _load_manager_context(
     if not amo_user:
         raise HTTPException(status_code=404, detail="Manager not found")
 
-    qc_available, anomaly_available = await _resolve_module_availability(db, acc, user.get("role"))
+    qc_available, qc_visibility, anomaly_available, anomaly_visibility = await _resolve_module_availability(
+        db, acc, user.get("role")
+    )
 
     t_ids = parse_ids_list(tags)
     statuses = _parse_statuses(deal_status)
@@ -768,7 +782,9 @@ async def _load_manager_context(
         "acc": acc,
         "amo_user": amo_user,
         "qc_available": qc_available,
+        "qc_visibility": qc_visibility,
         "anomaly_available": anomaly_available,
+        "anomaly_visibility": anomaly_visibility,
         "t_ids": t_ids,
         "statuses": statuses,
         "d_from": d_from,
@@ -1117,7 +1133,9 @@ async def get_manager_detail(
     acc: Account = ctx["acc"]
     amo_user: AmoUser = ctx["amo_user"]
     qc_available: bool = ctx["qc_available"]
+    qc_visibility: int = ctx["qc_visibility"]
     anomaly_available: bool = ctx["anomaly_available"]
+    anomaly_visibility: int = ctx["anomaly_visibility"]
     t_ids: List[int] = ctx["t_ids"]
     statuses: List[str] = ctx["statuses"]
     d_from: Optional[datetime] = ctx["d_from"]
@@ -1211,7 +1229,9 @@ async def get_manager_detail(
         "accountId": account_id,
         "managerId": manager_id,
         "qcAvailable": qc_available,
+        "qcVisibility": qc_visibility,
         "anomalyAvailable": anomaly_available,
+        "anomalyVisibility": anomaly_visibility,
         "timeseries": timeseries,
         "listTotals": {
             "attention": attention_total,
@@ -1323,7 +1343,7 @@ async def get_manager_call_detail(
     if not amo_user:
         raise HTTPException(status_code=404, detail="Manager not found")
 
-    qc_available, _ = await _resolve_module_availability(db, acc, user.get("role"))
+    qc_available, qc_visibility, _, _ = await _resolve_module_availability(db, acc, user.get("role"))
 
     stmt = (
         select(
@@ -1364,6 +1384,7 @@ async def get_manager_call_detail(
     detail.update(
         {
             "qcAvailable": qc_available,
+            "qcVisibility": qc_visibility,
             "rulesBreakdown": row.rules_breakdown if qc_available else None,
             "transcript": row.transcript if qc_available else None,
             "recommendation": row.recommendation if qc_available else None,

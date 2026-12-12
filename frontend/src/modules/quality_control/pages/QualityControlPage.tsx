@@ -17,6 +17,7 @@ import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
+import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
 import QcManagerCards from '../components/QcManagerCards';
 import CallsTable from '../components/CallsTable';
@@ -46,10 +47,10 @@ export default function QualityControlPage() {
     staleTime: 60_000,
   });
   const currentAcc = accountsQuery.data?.find((a: any) => a.id === accountId);
-  const qcVis = role === 'admin' ? 3 : Number(currentAcc?.qcVisibility ?? (currentAcc?.qcEnabled ? 3 : 1));
+  const qcVis = resolveModuleVisibility(role, currentAcc, 'qc', true);
   const isQcLocked = role !== 'admin' && qcVis === 2;
   const isQcHidden = role !== 'admin' && qcVis === 1;
-  const isQcDisabled = isQcLocked || isQcHidden;
+  const isQcDisabled = qcVis !== 3;
 
   // Draft vs Applied filters for Call feed specifics
   const [draftScoreFilter, setDraftScoreFilter] = useState('all');
