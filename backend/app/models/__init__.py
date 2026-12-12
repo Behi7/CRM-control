@@ -2,5 +2,6 @@ from app.models.models import (
     Account, User, RefreshToken, Pipeline, Stage, AmoUser,
     Lead, LeadStageHistory, LeadStageSkip, Tag, LeadTag,
     Notification, CustomFieldDefinition, ProcessedCrmEvent,
-    QcSettings, QcRule, QcCallEvaluation, DealAnomalyAudit, LeadTask
+    QcSettings, QcRule, QcCallEvaluation, DealAnomalyAudit, LeadTask,
+    AiChatSession, AiChatMessage
 )

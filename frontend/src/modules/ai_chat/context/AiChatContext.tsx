@@ -7,10 +7,15 @@ import React, {
   useState,
 } from 'react';
 import { useLocation, useParams, useSearchParams } from 'react-router-dom';
-import { useMutation } from '@tanstack/react-query';
-import { userApi } from '@/api/client';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLanguage } from '@/i18n/LanguageContext';
 import { useFilterContext } from '@/shared/context/FilterContext';
+import {
+  aiChatApi,
+  AiChatMessageDto,
+  AiChatSessionDetailResponse,
+  AiChatSessionItem,
+} from '../api/ai-chat.api';
 
 export interface ChatMessage {
   id: string;
@@ -45,35 +50,82 @@ interface AiChatContextValue {
   toggleChat: () => void;
   upsellOpen: boolean;
   setUpsellOpen: (open: boolean) => void;
+  isHistoryOpen: boolean;
+  setIsHistoryOpen: (open: boolean) => void;
+  sessions: AiChatSessionItem[];
+  activeSessionId: number | null;
+  isLoadingSessions: boolean;
+  isLoadingMessages: boolean;
   pageContext: GlobalPageContext;
   messages: ChatMessage[];
   sendMessage: (text: string) => void;
-  clearHistory: () => void;
+  startNewChat: () => void;
+  selectSession: (sessionId: number) => void;
+  renameSession: (sessionId: number, title: string) => Promise<void>;
+  deleteSession: (sessionId: number) => Promise<void>;
   isSending: boolean;
 }
 
 const AiChatContext = createContext<AiChatContextValue | null>(null);
+
+function formatClock(iso?: string | null): string {
+  if (!iso) {
+    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) {
+    return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  }
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
 
 function makeWelcomeMessage(text: string): ChatMessage {
   return {
     id: 'welcome',
     role: 'model',
     text,
-    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    timestamp: formatClock(),
   };
 }
 
-function loadMessages(storageKey: string, welcomeText: string): ChatMessage[] {
+function dtoToChatMessage(dto: AiChatMessageDto): ChatMessage {
+  return {
+    id: String(dto.id),
+    role: dto.role,
+    text: dto.text,
+    timestamp: formatClock(dto.createdAt),
+    usedTools: Array.isArray(dto.usedTools) && dto.usedTools.length > 0 ? dto.usedTools : undefined,
+  };
+}
+
+function sessionStorageKey(accountId: number | null): string {
+  return `amocrm_ai_active_session_${accountId || 'default'}`;
+}
+
+function readStoredSessionId(accountId: number | null): number | null {
+  if (!accountId) return null;
   try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    const raw = sessionStorage.getItem(sessionStorageKey(accountId));
+    if (!raw) return null;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredSessionId(accountId: number | null, sessionId: number | null): void {
+  if (!accountId) return;
+  try {
+    const key = sessionStorageKey(accountId);
+    if (sessionId && sessionId > 0) {
+      sessionStorage.setItem(key, String(sessionId));
+    } else {
+      sessionStorage.removeItem(key);
     }
   } catch {
-    // ignore corrupted localStorage
+    // ignore storage quota errors
   }
-  return [makeWelcomeMessage(welcomeText)];
 }
 
 function resolvePageName(pathname: string, hasManagerId: boolean): string {
@@ -111,6 +163,7 @@ function resolvePageName(pathname: string, hasManagerId: boolean): string {
 
 export function AiChatProvider({ children }: { children: React.ReactNode }) {
   const { lang, t } = useLanguage();
+  const queryClient = useQueryClient();
   const location = useLocation();
   const params = useParams<{ accountId?: string; leadId?: string; stageId?: string }>();
   const [searchParams] = useSearchParams();
@@ -118,43 +171,62 @@ export function AiChatProvider({ children }: { children: React.ReactNode }) {
 
   const [isOpen, setIsOpen] = useState(false);
   const [upsellOpen, setUpsellOpen] = useState(false);
+  const [isHistoryOpen, setIsHistoryOpen] = useState(false);
 
   const isGlobalAdminRoute =
     location.pathname.startsWith('/admin/clients') ||
     location.pathname.startsWith('/admin/notifications');
 
   const accountId = effectiveAccountId || null;
-  const storageKey = `amocrm_ai_chat_global_${accountId || 'default'}`;
-
-  const [messages, setMessages] = useState<ChatMessage[]>(() =>
-    loadMessages(storageKey, t('ai_welcome_text'))
+  const [activeSessionId, setActiveSessionId] = useState<number | null>(() =>
+    readStoredSessionId(accountId)
   );
+  const [optimisticMessages, setOptimisticMessages] = useState<ChatMessage[]>([]);
 
-  // Reload chat history when switching accounts
+  // Switch active session cleanly when account changes
   useEffect(() => {
-    setMessages(loadMessages(storageKey, t('ai_welcome_text')));
-  }, [storageKey]);
+    setIsHistoryOpen(false);
+    setOptimisticMessages([]);
+    setActiveSessionId(readStoredSessionId(accountId));
+  }, [accountId]);
 
-  // Persist messages per account
+  const sessionsQuery = useQuery({
+    queryKey: ['ai-chat-sessions', accountId],
+    queryFn: () => aiChatApi.listSessions(accountId!),
+    enabled: !!accountId && !isGlobalAdminRoute && (isOpen || isHistoryOpen),
+    staleTime: 30_000,
+  });
+
+  const sessionDetailQuery = useQuery({
+    queryKey: ['ai-chat-session', accountId, activeSessionId],
+    queryFn: () => aiChatApi.getSession(accountId!, activeSessionId!),
+    enabled: !!accountId && !isGlobalAdminRoute && !!activeSessionId && isOpen,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  // If stored sessionId no longer exists on server (404), reset to new chat cleanly
   useEffect(() => {
-    try {
-      if (messages.length > 0) {
-        localStorage.setItem(storageKey, JSON.stringify(messages));
-      }
-    } catch {
-      // ignore storage quota errors
+    if (sessionDetailQuery.isError && activeSessionId) {
+      setActiveSessionId(null);
+      writeStoredSessionId(accountId, null);
     }
-  }, [messages, storageKey]);
+  }, [sessionDetailQuery.isError, activeSessionId, accountId]);
 
-  // Keep welcome text synced with language change when no conversation yet
-  useEffect(() => {
-    setMessages((prev) => {
-      if (prev.length === 1 && prev[0].id === 'welcome') {
-        return [makeWelcomeMessage(t('ai_welcome_text'))];
-      }
-      return prev;
-    });
-  }, [lang, t]);
+  const sessions = sessionsQuery.data?.sessions ?? [];
+
+  const serverMessages = useMemo<ChatMessage[]>(() => {
+    if (!activeSessionId || !sessionDetailQuery.data?.messages) return [];
+    return sessionDetailQuery.data.messages.map(dtoToChatMessage);
+  }, [activeSessionId, sessionDetailQuery.data]);
+
+  const messages = useMemo<ChatMessage[]>(() => {
+    const combined = [...serverMessages, ...optimisticMessages];
+    if (combined.length === 0) {
+      return [makeWelcomeMessage(t('ai_welcome_text'))];
+    }
+    return combined;
+  }, [serverMessages, optimisticMessages, t]);
 
   const pageContext = useMemo<GlobalPageContext>(() => {
     const rawMgrId = Number(searchParams.get('managerId'));
@@ -184,17 +256,13 @@ export function AiChatProvider({ children }: { children: React.ReactNode }) {
   }, [location.pathname, searchParams, params.leadId, params.stageId, applied]);
 
   const sendMut = useMutation({
-    mutationFn: (userText: string) => {
+    mutationFn: ({ userText, targetSessionId }: { userText: string; targetSessionId: number | null }) => {
       if (!accountId) {
         return Promise.reject(new Error('Account is not selected'));
       }
-      const history = messages
-        .filter((m) => m.id !== 'welcome')
-        .map((m) => ({ role: m.role, text: m.text }));
-
-      return userApi.sendAiChat(accountId, {
+      return aiChatApi.sendMessage(accountId, {
         message: userText,
-        history,
+        sessionId: targetSessionId,
         pipelineId: applied.pipelineId || undefined,
         filters: {
           managerIds: applied.managerIds.length > 0 ? applied.managerIds : undefined,
@@ -207,24 +275,52 @@ export function AiChatProvider({ children }: { children: React.ReactNode }) {
         pageContext,
       });
     },
-    onSuccess: (data) => {
-      const modelMsg: ChatMessage = {
-        id: String(Date.now()),
+    onSuccess: (data, variables) => {
+      if (!accountId) return;
+      const nowIso = new Date().toISOString();
+      const baseId = Date.now();
+      const newUserDto: AiChatMessageDto = {
+        id: baseId,
+        role: 'user',
+        text: variables.userText,
+        usedTools: null,
+        createdAt: nowIso,
+      };
+      const newModelDto: AiChatMessageDto = {
+        id: baseId + 1,
         role: 'model',
         text: data.reply,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        usedTools: Array.isArray(data.usedTools) ? data.usedTools : undefined,
+        usedTools: data.usedTools || [],
+        createdAt: nowIso,
       };
-      setMessages((prev) => [...prev, modelMsg]);
+
+      queryClient.setQueryData<AiChatSessionDetailResponse>(
+        ['ai-chat-session', accountId, data.sessionId],
+        (prev) => ({
+          session: prev?.session ?? {
+            id: data.sessionId,
+            accountId,
+            title: data.sessionTitle,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+          messages: [...(prev?.messages ?? []), newUserDto, newModelDto],
+        })
+      );
+
+      setOptimisticMessages([]);
+      setActiveSessionId(data.sessionId);
+      writeStoredSessionId(accountId, data.sessionId);
+      queryClient.invalidateQueries({ queryKey: ['ai-chat-sessions', accountId] });
     },
     onError: (err: any) => {
       const errMsg: ChatMessage = {
-        id: String(Date.now()),
+        id: `err-${Date.now()}`,
         role: 'model',
         text: t('ai_error_prefix', { msg: err?.message || t('error') }),
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: formatClock(),
       };
-      setMessages((prev) => [...prev, errMsg]);
+      setOptimisticMessages((prev) => [...prev, errMsg]);
     },
   });
 
@@ -232,27 +328,75 @@ export function AiChatProvider({ children }: { children: React.ReactNode }) {
     (rawText: string) => {
       const text = rawText.trim();
       if (!text || sendMut.isPending || !accountId) return;
+      setIsHistoryOpen(false);
       const userMsg: ChatMessage = {
-        id: String(Date.now()),
+        id: `opt-${Date.now()}`,
         role: 'user',
         text,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        timestamp: formatClock(),
       };
-      setMessages((prev) => [...prev, userMsg]);
-      sendMut.mutate(text);
+      setOptimisticMessages((prev) => [...prev, userMsg]);
+      sendMut.mutate({ userText: text, targetSessionId: activeSessionId });
     },
-    [accountId, sendMut]
+    [accountId, activeSessionId, sendMut]
   );
 
-  const clearHistory = useCallback(() => {
-    const cleared = [makeWelcomeMessage(t('ai_dialog_cleared'))];
-    setMessages(cleared);
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(cleared));
-    } catch {
-      // ignore
-    }
-  }, [storageKey, t]);
+  const startNewChat = useCallback(() => {
+    setIsHistoryOpen(false);
+    setOptimisticMessages([]);
+    setActiveSessionId(null);
+    writeStoredSessionId(accountId, null);
+  }, [accountId]);
+
+  const selectSession = useCallback(
+    (sessionId: number) => {
+      setIsHistoryOpen(false);
+      setOptimisticMessages([]);
+      setActiveSessionId(sessionId);
+      writeStoredSessionId(accountId, sessionId);
+    },
+    [accountId]
+  );
+
+  const renameSession = useCallback(
+    async (sessionId: number, title: string) => {
+      if (!accountId) return;
+      const clean = title.trim();
+      if (!clean) return;
+      const res = await aiChatApi.renameSession(accountId, sessionId, clean);
+      queryClient.setQueryData<{ sessions: AiChatSessionItem[] }>(
+        ['ai-chat-sessions', accountId],
+        (prev) => ({
+          sessions: (prev?.sessions ?? []).map((s) => (s.id === sessionId ? res.session : s)),
+        })
+      );
+      queryClient.setQueryData<AiChatSessionDetailResponse>(
+        ['ai-chat-session', accountId, sessionId],
+        (prev) => (prev ? { ...prev, session: res.session } : prev)
+      );
+    },
+    [accountId, queryClient]
+  );
+
+  const deleteSession = useCallback(
+    async (sessionId: number) => {
+      if (!accountId) return;
+      await aiChatApi.deleteSession(accountId, sessionId);
+      queryClient.setQueryData<{ sessions: AiChatSessionItem[] }>(
+        ['ai-chat-sessions', accountId],
+        (prev) => ({
+          sessions: (prev?.sessions ?? []).filter((s) => s.id !== sessionId),
+        })
+      );
+      queryClient.removeQueries({ queryKey: ['ai-chat-session', accountId, sessionId] });
+      if (activeSessionId === sessionId) {
+        setOptimisticMessages([]);
+        setActiveSessionId(null);
+        writeStoredSessionId(accountId, null);
+      }
+    },
+    [accountId, activeSessionId, queryClient]
+  );
 
   const openChat = useCallback(() => setIsOpen(true), []);
   const closeChat = useCallback(() => setIsOpen(false), []);
@@ -269,10 +413,19 @@ export function AiChatProvider({ children }: { children: React.ReactNode }) {
         toggleChat,
         upsellOpen,
         setUpsellOpen,
+        isHistoryOpen,
+        setIsHistoryOpen,
+        sessions,
+        activeSessionId,
+        isLoadingSessions: sessionsQuery.isLoading,
+        isLoadingMessages: !!activeSessionId && sessionDetailQuery.isLoading,
         pageContext,
         messages,
         sendMessage,
-        clearHistory,
+        startNewChat,
+        selectSession,
+        renameSession,
+        deleteSession,
         isSending: sendMut.isPending,
       }}
     >

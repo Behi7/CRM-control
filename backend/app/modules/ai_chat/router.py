@@ -9,19 +9,32 @@ from app.core.module_access import (
     parse_json_dict,
     parse_module_settings,
     resolve_module_access,
+    require_module_access_async,
     require_module_access_sync,
 )
 from app.models import Account
 from app.modules.ai_chat.agent import (
     DEFAULT_CHAT_MODEL,
+    MAX_HISTORY_TURNS,
     normalize_thinking_level,
     run_ai_agent,
+)
+from app.modules.ai_chat.history import (
+    delete_session,
+    get_owned_session,
+    get_session_messages,
+    list_sessions,
+    rename_session,
+    save_chat_turn,
+    serialize_message,
+    serialize_session,
 )
 
 router = APIRouter(tags=["AI Chat & Predictions"])
 
 class AiChatBody(BaseModel):
     message: str
+    sessionId: Optional[int] = None
     pipelineId: Optional[int] = None
     filters: Optional[dict] = None
     biData: Optional[dict] = None
@@ -31,9 +44,25 @@ class AiChatBody(BaseModel):
     lang: Optional[str] = "ru"
     pageContext: Optional[Dict[str, Any]] = None
 
+
+class RenameSessionBody(BaseModel):
+    title: str
+
+
 def check_account_access(user: dict, account_id: int):
     if user.get("role") != "admin" and user.get("accountId") != account_id:
         raise HTTPException(status_code=403, detail="Access denied to this account")
+
+
+def _require_user_id(user: dict) -> int:
+    raw = user.get("userId")
+    try:
+        uid = int(raw)
+        if uid > 0:
+            return uid
+    except (TypeError, ValueError):
+        pass
+    raise HTTPException(status_code=401, detail="Invalid user session")
 
 @router.get("/accounts/{account_id}/ai-status")
 @router.get("/accounts/{account_id}/ai/status")
@@ -67,6 +96,75 @@ def get_ai_status(account_id: int, user: dict = Depends(get_current_user)):
             "thinkingLevel": thinking_level,
         }
 
+@router.get("/accounts/{account_id}/ai-chat/sessions")
+async def list_ai_chat_sessions(
+    account_id: int,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    check_account_access(user, account_id)
+    user_id = _require_user_id(user)
+    await require_module_access_async(db, account_id, user, "chat")
+    sessions = await list_sessions(db, account_id, user_id, limit=50)
+    return {"sessions": [serialize_session(s) for s in sessions]}
+
+
+@router.get("/accounts/{account_id}/ai-chat/sessions/{session_id}")
+async def get_ai_chat_session_detail(
+    account_id: int,
+    session_id: int,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    check_account_access(user, account_id)
+    user_id = _require_user_id(user)
+    await require_module_access_async(db, account_id, user, "chat")
+    session = await get_owned_session(db, account_id, user_id, session_id)
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    msgs = await get_session_messages(db, session.id)
+    return {
+        "session": serialize_session(session),
+        "messages": [serialize_message(m) for m in msgs],
+    }
+
+
+@router.patch("/accounts/{account_id}/ai-chat/sessions/{session_id}")
+async def patch_ai_chat_session(
+    account_id: int,
+    session_id: int,
+    body: RenameSessionBody,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    check_account_access(user, account_id)
+    user_id = _require_user_id(user)
+    await require_module_access_async(db, account_id, user, "chat")
+    clean_title = (body.title or "").strip()
+    if not clean_title:
+        raise HTTPException(status_code=400, detail="Title cannot be empty")
+    session = await rename_session(db, account_id, user_id, session_id, clean_title[:120])
+    if not session:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    return {"session": serialize_session(session)}
+
+
+@router.delete("/accounts/{account_id}/ai-chat/sessions/{session_id}")
+async def delete_ai_chat_session(
+    account_id: int,
+    session_id: int,
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    check_account_access(user, account_id)
+    user_id = _require_user_id(user)
+    await require_module_access_async(db, account_id, user, "chat")
+    deleted = await delete_session(db, account_id, user_id, session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Chat session not found")
+    return {"ok": True}
+
+
 @router.post("/accounts/{account_id}/ai-chat")
 @router.post("/accounts/{account_id}/ai/chat")
 async def chat_ai(
@@ -76,6 +174,7 @@ async def chat_ai(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    user_id = _require_user_id(user)
     acc = (await db.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
@@ -94,6 +193,14 @@ async def chat_ai(
     if not acc.ai_encrypted_token:
         raise HTTPException(status_code=400, detail="Gemini API key is missing")
 
+    effective_history = body.history
+    if body.sessionId is not None:
+        owned_session = await get_owned_session(db, account_id, user_id, body.sessionId)
+        if not owned_session:
+            raise HTTPException(status_code=404, detail="Chat session not found")
+        db_msgs = await get_session_messages(db, owned_session.id, limit=MAX_HISTORY_TURNS)
+        effective_history = [{"role": m.role, "text": m.text} for m in db_msgs]
+
     api_key = decrypt_token(acc.ai_encrypted_token)
     model_name = chat_cfg.get("ai_model") or acc.ai_model or DEFAULT_CHAT_MODEL
     thinking_level = normalize_thinking_level(chat_cfg.get("thinking_level"))
@@ -104,7 +211,7 @@ async def chat_ai(
     if body.filters and "filters" not in page_context:
         page_context["filters"] = body.filters
 
-    return await run_ai_agent(
+    agent_res = await run_ai_agent(
         db=db,
         account_id=account_id,
         user=user,
@@ -114,10 +221,29 @@ async def chat_ai(
         company_context=acc.ai_company_context or "",
         custom_prompt=chat_cfg.get("system_prompt"),
         message=body.message,
-        history=body.history,
+        history=effective_history,
         page_context=page_context or None,
         fallback_lang=body.lang or "ru",
     )
+
+    reply_text = agent_res.get("reply") or ""
+    used_tools = agent_res.get("usedTools") or []
+    session, _, _ = await save_chat_turn(
+        db=db,
+        account_id=account_id,
+        user_id=user_id,
+        session_id=body.sessionId,
+        user_text=body.message,
+        model_text=reply_text,
+        used_tools=used_tools,
+    )
+
+    return {
+        "sessionId": session.id,
+        "sessionTitle": session.title,
+        "reply": reply_text,
+        "usedTools": used_tools,
+    }
 
 @router.get("/summary/{account_id}")
 def get_account_summary(account_id: int, user: dict = Depends(get_current_user)):

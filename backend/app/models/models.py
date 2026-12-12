@@ -449,3 +449,39 @@ class LeadTask(Base):
     lead = relationship("Lead", back_populates="tasks")
     responsible_user = relationship("AmoUser")
 
+
+class AiChatSession(Base):
+    __tablename__ = "ai_chat_sessions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    title = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_ai_chat_sessions_acc_user_upd", "account_id", "user_id", "updated_at"),
+    )
+
+    messages = relationship(
+        "AiChatMessage",
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="AiChatMessage.id",
+    )
+
+
+class AiChatMessage(Base):
+    __tablename__ = "ai_chat_messages"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    session_id = Column(Integer, ForeignKey("ai_chat_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    role = Column(Text, nullable=False)
+    text = Column(Text, nullable=False)
+    used_tools = Column(JSONB, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    session = relationship("AiChatSession", back_populates="messages")
+
+

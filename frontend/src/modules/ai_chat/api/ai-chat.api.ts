@@ -3,6 +3,7 @@ import { FilterParams } from '../../analytics/api/analytics.api';
 
 export interface SendAiChatPayload {
   message: string;
+  sessionId?: number | null;
   history?: { role: 'user' | 'model'; text: string }[];
   pipelineId?: number;
   filters?: FilterParams;
@@ -22,8 +23,31 @@ export interface AiStatusResponse {
 }
 
 export interface SendAiChatResponse {
+  sessionId: number;
+  sessionTitle: string;
   reply: string;
   usedTools?: string[];
+}
+
+export interface AiChatSessionItem {
+  id: number;
+  accountId: number;
+  title: string;
+  createdAt: string | null;
+  updatedAt: string | null;
+}
+
+export interface AiChatMessageDto {
+  id: number;
+  role: 'user' | 'model';
+  text: string;
+  usedTools?: string[] | null;
+  createdAt: string | null;
+}
+
+export interface AiChatSessionDetailResponse {
+  session: AiChatSessionItem;
+  messages: AiChatMessageDto[];
 }
 
 export const aiChatApi = {
@@ -33,5 +57,18 @@ export const aiChatApi = {
     baseApi<SendAiChatResponse>(`/accounts/${accountId}/ai-chat`, {
       method: 'POST',
       body: JSON.stringify(data),
+    }),
+  listSessions: (accountId: number) =>
+    baseApi<{ sessions: AiChatSessionItem[] }>(`/accounts/${accountId}/ai-chat/sessions`),
+  getSession: (accountId: number, sessionId: number) =>
+    baseApi<AiChatSessionDetailResponse>(`/accounts/${accountId}/ai-chat/sessions/${sessionId}`),
+  renameSession: (accountId: number, sessionId: number, title: string) =>
+    baseApi<{ session: AiChatSessionItem }>(`/accounts/${accountId}/ai-chat/sessions/${sessionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title }),
+    }),
+  deleteSession: (accountId: number, sessionId: number) =>
+    baseApi<{ ok: boolean }>(`/accounts/${accountId}/ai-chat/sessions/${sessionId}`, {
+      method: 'DELETE',
     }),
 };

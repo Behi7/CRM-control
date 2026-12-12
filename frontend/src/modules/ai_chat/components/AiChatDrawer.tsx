@@ -3,12 +3,13 @@ import {
   AlertTriangle,
   Clock,
   Headphones,
+  History,
   Lightbulb,
   Loader2,
   Send,
   ShieldAlert,
   Sparkles,
-  Trash2,
+  SquarePen,
   TrendingDown,
   Users,
   X,
@@ -16,6 +17,7 @@ import {
 import { useLanguage } from '@/i18n/LanguageContext';
 import { TranslationKey } from '@/i18n/translations';
 import { useAiChat } from '../context/AiChatContext';
+import AiChatHistoryPanel from './AiChatHistoryPanel';
 
 interface AiChatDrawerProps {
   isAiEnabled?: boolean;
@@ -122,10 +124,13 @@ export default function AiChatDrawer({
     accountId,
     isOpen,
     closeChat,
+    isHistoryOpen,
+    setIsHistoryOpen,
+    isLoadingMessages,
     pageContext,
     messages,
     sendMessage,
-    clearHistory,
+    startNewChat,
     isSending,
   } = useAiChat();
 
@@ -305,16 +310,31 @@ export default function AiChatDrawer({
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={clearHistory}
-            title={t('ai_clear_dialog')}
-            className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
+            onClick={startNewChat}
+            title={t('ai_new_chat')}
+            aria-label={t('ai_new_chat')}
+            className="p-1.5 text-slate-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
           >
-            <Trash2 size={16} />
+            <SquarePen size={16} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsHistoryOpen(!isHistoryOpen)}
+            title={t('ai_history')}
+            aria-label={t('ai_history')}
+            className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+              isHistoryOpen
+                ? 'bg-white/20 text-white'
+                : 'text-slate-300 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <History size={17} />
           </button>
           <button
             type="button"
             onClick={closeChat}
             title={t('qc_close')}
+            aria-label={t('qc_close')}
             className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
           >
             <X size={20} />
@@ -334,112 +354,125 @@ export default function AiChatDrawer({
         </div>
       )}
 
-      {/* Messages */}
-      <div
-        ref={messagesContainerRef}
-        className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 bg-slate-50/50 dark:bg-slate-950/60"
-      >
-        {messages.map((m) => {
-          const isUser = m.role === 'user';
-          return (
-            <div
-              key={m.id}
-              className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
-            >
-              <div
-                className={`max-w-[88%] rounded-2xl px-4 py-3 shadow-xs ${
-                  isUser
-                    ? 'bg-blue-600 text-white rounded-tr-xs'
-                    : 'bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-900 dark:text-slate-100 rounded-tl-xs'
-                }`}
-              >
-                {isUser ? (
-                  <p className="text-sm whitespace-pre-wrap">{m.text}</p>
-                ) : (
-                  <FormattedMessage text={m.text} />
-                )}
-              </div>
-
-              {!isUser && m.usedTools && m.usedTools.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 mt-1.5 px-1 max-w-[88%]">
-                  <span className="text-[10px] text-slate-400 dark:text-slate-500 mr-0.5">
-                    {t('ai_used_tools_label')}:
-                  </span>
-                  {m.usedTools.map((toolKey) => {
-                    const labelKey = TOOL_KEY_MAP[toolKey];
-                    return (
-                      <span
-                        key={toolKey}
-                        className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700/70"
-                      >
-                        {labelKey ? t(labelKey) : toolKey}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-
-              <span className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 px-1">
-                {m.timestamp}
-              </span>
-            </div>
-          );
-        })}
-
-        {isSending && (
-          <div className="flex items-start gap-2">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl rounded-tl-xs px-4 py-3 shadow-xs flex items-center gap-2 text-slate-500 dark:text-slate-400 text-sm">
-              <Loader2 size={16} className="animate-spin text-purple-600 dark:text-purple-400" />
-              <span>{t('ai_analyzing')}</span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Quick prompt suggestions */}
-      <div className="px-4 py-2 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 flex gap-1.5 overflow-x-auto shrink-0 scrollbar-none">
-        {quickPrompts.map((qp, i) => {
-          const Icon = qp.icon;
-          return (
-            <button
-              key={i}
-              type="button"
-              onClick={() => handleSend(qp.query)}
-              disabled={isSending}
-              className="shrink-0 text-xs px-2.5 py-1.5 rounded-full bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/60 border border-purple-200/60 dark:border-purple-800/60 font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-            >
-              <Icon size={12} className="text-purple-600 dark:text-purple-400" />
-              <span>{qp.label}</span>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Input Box */}
-      <div className="p-3.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shrink-0">
-        <div className="relative flex items-center">
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            rows={1}
-            placeholder={t('ai_input_placeholder')}
-            disabled={isSending}
-            className="w-full pr-12 pl-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:bg-white dark:focus:bg-slate-800 resize-none transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500"
-          />
-          <button
-            type="button"
-            onClick={() => handleSend()}
-            disabled={!input.trim() || isSending}
-            className="absolute right-2 p-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed"
+      {isHistoryOpen ? (
+        <AiChatHistoryPanel />
+      ) : (
+        <>
+          {/* Messages */}
+          <div
+            ref={messagesContainerRef}
+            className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4 bg-slate-50/50 dark:bg-slate-950/60"
           >
-            {isSending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
-          </button>
-        </div>
-        <p className="text-[10px] text-slate-400 dark:text-slate-500 text-center mt-1.5">
-          {t('ai_footer_hint')}
-        </p>
-      </div>
+            {isLoadingMessages ? (
+              <div className="py-16 flex items-center justify-center gap-2 text-xs text-slate-400">
+                <Loader2 size={18} className="animate-spin text-purple-600" />
+                <span>{t('loading')}</span>
+              </div>
+            ) : (
+              messages.map((m) => {
+                const isUser = m.role === 'user';
+                return (
+                  <div
+                    key={m.id}
+                    className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
+                  >
+                    <div
+                      className={`max-w-[88%] rounded-2xl px-4 py-3 shadow-xs ${
+                        isUser
+                          ? 'bg-blue-600 text-white rounded-tr-xs'
+                          : 'bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-slate-900 dark:text-slate-100 rounded-tl-xs'
+                      }`}
+                    >
+                      {isUser ? (
+                        <p className="text-sm whitespace-pre-wrap">{m.text}</p>
+                      ) : (
+                        <FormattedMessage text={m.text} />
+                      )}
+                    </div>
+
+                    {!isUser && m.usedTools && m.usedTools.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1 mt-1.5 px-1 max-w-[88%]">
+                        <span className="text-[10px] text-slate-400 dark:text-slate-500 mr-0.5">
+                          {t('ai_used_tools_label')}:
+                        </span>
+                        {m.usedTools.map((toolKey) => {
+                          const labelKey = TOOL_KEY_MAP[toolKey];
+                          return (
+                            <span
+                              key={toolKey}
+                              className="px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-slate-100 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700/70"
+                            >
+                              {labelKey ? t(labelKey) : toolKey}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    <span className="text-[10px] text-slate-400 dark:text-slate-500 mt-1 px-1">
+                      {m.timestamp}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+
+            {isSending && (
+              <div className="flex items-start gap-2">
+                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl rounded-tl-xs px-4 py-3 shadow-xs flex items-center gap-2 text-slate-500 dark:text-slate-400 text-sm">
+                  <Loader2 size={16} className="animate-spin text-purple-600 dark:text-purple-400" />
+                  <span>{t('ai_analyzing')}</span>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Quick prompt suggestions */}
+          <div className="px-4 py-2 bg-white dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 flex gap-1.5 overflow-x-auto shrink-0 scrollbar-none">
+            {quickPrompts.map((qp, i) => {
+              const Icon = qp.icon;
+              return (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => handleSend(qp.query)}
+                  disabled={isSending}
+                  className="shrink-0 text-xs px-2.5 py-1.5 rounded-full bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 hover:bg-purple-100 dark:hover:bg-purple-900/60 border border-purple-200/60 dark:border-purple-800/60 font-medium flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <Icon size={12} className="text-purple-600 dark:text-purple-400" />
+                  <span>{qp.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Input Box */}
+          <div className="p-3.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 shrink-0">
+            <div className="relative flex items-center">
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={handleKeyDown}
+                rows={1}
+                placeholder={t('ai_input_placeholder')}
+                disabled={isSending}
+                className="w-full pr-12 pl-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-800 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100 rounded-xl focus:outline-none focus:ring-2 focus:ring-purple-500 focus:bg-white dark:focus:bg-slate-800 resize-none transition-all placeholder:text-slate-400 dark:placeholder:text-slate-500"
+              />
+              <button
+                type="button"
+                onClick={() => handleSend()}
+                disabled={!input.trim() || isSending}
+                className="absolute right-2 p-2 rounded-lg bg-purple-600 hover:bg-purple-700 text-white disabled:bg-slate-200 dark:disabled:bg-slate-800 disabled:text-slate-400 dark:disabled:text-slate-600 transition-colors cursor-pointer disabled:cursor-not-allowed"
+              >
+                {isSending ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-400 dark:text-slate-500 text-center mt-1.5">
+              {t('ai_footer_hint')}
+            </p>
+          </div>
+        </>
+      )}
     </div>
   );
 

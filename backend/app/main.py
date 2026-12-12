@@ -4,9 +4,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 from app.config import settings
-from app.core.database import AsyncSessionLocal
+from app.core.database import AsyncSessionLocal, async_engine, Base
 from app.core.security import hash_password
-from app.models import User
+from app.models import User, AiChatSession, AiChatMessage
 
 # Routers
 from app.modules.auth.router import router as auth_router
@@ -23,6 +23,16 @@ import asyncio
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    # Ensure AI chat history tables exist idempotently
+    try:
+        async with async_engine.begin() as conn:
+            await conn.run_sync(
+                Base.metadata.create_all,
+                tables=[AiChatSession.__table__, AiChatMessage.__table__],
+            )
+    except Exception as e:
+        print(f"[Core] Startup AI chat table check warning: {e}")
+
     # Startup: Seed admin user if not exists
     try:
         async with AsyncSessionLocal() as session:
