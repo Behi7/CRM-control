@@ -11,6 +11,7 @@ from app.core.security import (
     require_admin, hash_password, encrypt_token
 )
 from app.core.module_access import parse_module_settings, parse_qc_settings
+from app.modules.ai_chat.agent import normalize_thinking_level
 from app.core.crm_client import CrmClient
 from app.models import Account, User, Notification, QcSettings, CustomFieldDefinition, QcCallEvaluation
 from app.modules.admin.schemas import (
@@ -447,6 +448,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "chatEnabled": chat_enabled,
         "chatVisibility": chat_vis,
         "chatAiModel": chat_cfg.get("ai_model") or "",
+        "chatThinkingLevel": normalize_thinking_level(chat_cfg.get("thinking_level")),
         "chatSystemPrompt": chat_cfg.get("system_prompt"),
         "qcEnabled": qc_enabled,
         "qcVisibility": qc_vis,
@@ -497,6 +499,8 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         cur_chat["visibility_level"] = max(1, min(3, dto.chatVisibility))
     if dto.chatAiModel is not None:
         cur_chat["ai_model"] = dto.chatAiModel.strip() or None
+    if dto.chatThinkingLevel is not None:
+        cur_chat["thinking_level"] = normalize_thinking_level(dto.chatThinkingLevel)
     if dto.chatSystemPrompt is not None:
         cur_chat["system_prompt"] = dto.chatSystemPrompt.strip() or None
     acc.chat_settings = cur_chat
@@ -606,6 +610,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "chatEnabled": acc.chat_settings.get("is_enabled", False) if acc.chat_settings else False,
         "chatVisibility": acc.chat_settings.get("visibility_level", 3 if acc.chat_settings.get("is_enabled", False) else 1) if acc.chat_settings else 1,
         "chatAiModel": acc.chat_settings.get("ai_model") or "" if acc.chat_settings else "",
+        "chatThinkingLevel": normalize_thinking_level(acc.chat_settings.get("thinking_level") if acc.chat_settings else None),
         "chatSystemPrompt": acc.chat_settings.get("system_prompt") if acc.chat_settings else None,
         "qcEnabled": qc.is_enabled,
         "qcVisibility": qc.visibility_level,

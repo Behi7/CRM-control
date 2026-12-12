@@ -23,6 +23,7 @@ class UpdateAiSettingsDto(BaseModel):
     chatEnabled: Optional[bool] = None
     chatVisibility: Optional[int] = None
     chatAiModel: Optional[str] = None
+    chatThinkingLevel: Optional[str] = None
     chatSystemPrompt: Optional[str] = None
     qcEnabled: Optional[bool] = None
     qcVisibility: Optional[int] = None

@@ -18,6 +18,11 @@ from app.modules.quality_control.schemas import (
     CallEvaluationItemDto, CallEvaluationDetailDto,
     QcStatsDto
 )
+from app.modules.quality_control.service import (
+    fetch_qc_calls,
+    fetch_qc_call_detail,
+    fetch_qc_stats,
+)
 
 router = APIRouter(prefix="", tags=["Quality Control"])
 
@@ -445,123 +450,22 @@ async def list_qc_calls(
     await require_module_access_async(db, account_id, user, "qc")
 
     # Свежие звонки автоматически квалифицируются фоновым воркером qc_background_worker
-
-    # Base query joined with Lead, Pipeline, AmoUser
-    stmt = (
-        select(
-            QcCallEvaluation,
-            Lead.name.label("lead_name"),
-            Pipeline.name.label("pipeline_name"),
-            AmoUser.name.label("manager_name"),
-        )
-        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-        .outerjoin(Pipeline, QcCallEvaluation.pipeline_id == Pipeline.id)
-        .outerjoin(AmoUser, QcCallEvaluation.amo_user_id == AmoUser.id)
-        .where(QcCallEvaluation.account_id == account_id)
+    return await fetch_qc_calls(
+        db,
+        account_id,
+        page=page,
+        limit=limit,
+        score_filter=scoreFilter,
+        manager_id=managerId,
+        managers=managers,
+        pipeline_id=pipelineId,
+        status=status,
+        deal_status=dealStatus,
+        tags=tags,
+        search=search,
+        date_from=dateFrom,
+        date_to=dateTo,
     )
-
-    count_stmt = (
-        select(func.count(QcCallEvaluation.id))
-        .select_from(QcCallEvaluation)
-        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-        .where(QcCallEvaluation.account_id == account_id)
-    )
-
-    # Filters
-    if scoreFilter == "low":
-        stmt = stmt.where(QcCallEvaluation.overall_score < 50)
-        count_stmt = count_stmt.where(QcCallEvaluation.overall_score < 50)
-    elif scoreFilter == "med":
-        stmt = stmt.where(and_(QcCallEvaluation.overall_score >= 50, QcCallEvaluation.overall_score < 75))
-        count_stmt = count_stmt.where(and_(QcCallEvaluation.overall_score >= 50, QcCallEvaluation.overall_score < 75))
-    elif scoreFilter == "high":
-        stmt = stmt.where(QcCallEvaluation.overall_score >= 75)
-        count_stmt = count_stmt.where(QcCallEvaluation.overall_score >= 75)
-
-    m_ids = parse_ids_list(managers)
-    if m_ids:
-        stmt = stmt.where(QcCallEvaluation.amo_user_id.in_(m_ids))
-        count_stmt = count_stmt.where(QcCallEvaluation.amo_user_id.in_(m_ids))
-    elif managerId:
-        stmt = stmt.where(QcCallEvaluation.amo_user_id == managerId)
-        count_stmt = count_stmt.where(QcCallEvaluation.amo_user_id == managerId)
-
-    if pipelineId:
-        p_cond = or_(QcCallEvaluation.pipeline_id == pipelineId, Lead.pipeline_id == pipelineId)
-        stmt = stmt.where(p_cond)
-        count_stmt = count_stmt.where(p_cond)
-
-    if status and status != "all":
-        stmt = stmt.where(QcCallEvaluation.status == status)
-        count_stmt = count_stmt.where(QcCallEvaluation.status == status)
-
-    if dealStatus and dealStatus != "all":
-        statuses = [s.strip() for s in dealStatus.split(",") if s.strip() in ("open", "won", "lost")]
-        if statuses:
-            stmt = stmt.where(Lead.status.in_(statuses))
-            count_stmt = count_stmt.where(Lead.status.in_(statuses))
-
-    t_ids = parse_ids_list(tags)
-    if t_ids:
-        tag_subq = select(LeadTag.lead_id).where(LeadTag.tag_id.in_(t_ids))
-        stmt = stmt.where(Lead.id.in_(tag_subq))
-        count_stmt = count_stmt.where(Lead.id.in_(tag_subq))
-
-    if search and search.strip():
-        s_term = f"%{search.strip()}%"
-        stmt = stmt.where(or_(QcCallEvaluation.phone.ilike(s_term), Lead.name.ilike(s_term)))
-        count_stmt = count_stmt.where(or_(QcCallEvaluation.phone.ilike(s_term), Lead.name.ilike(s_term)))
-
-    d_from = parse_date_param(dateFrom, is_end=False)
-    if d_from:
-        stmt = stmt.where(QcCallEvaluation.call_date >= d_from)
-        count_stmt = count_stmt.where(QcCallEvaluation.call_date >= d_from)
-
-    d_to = parse_date_param(dateTo, is_end=True)
-    if d_to:
-        stmt = stmt.where(QcCallEvaluation.call_date <= d_to)
-        count_stmt = count_stmt.where(QcCallEvaluation.call_date <= d_to)
-
-    total = (await db.execute(count_stmt)).scalar() or 0
-
-    stmt = stmt.order_by(QcCallEvaluation.call_date.desc()).offset((page - 1) * limit).limit(limit)
-    res = await db.execute(stmt)
-    rows = res.all()
-
-    items = []
-    for call, lead_name, pipeline_name, manager_name in rows:
-        items.append(
-            CallEvaluationItemDto(
-                id=call.id,
-                externalCallId=call.external_call_id,
-                leadId=call.lead_id,
-                leadName=lead_name,
-                pipelineId=call.pipeline_id,
-                pipelineName=pipeline_name,
-                managerId=call.amo_user_id,
-                managerName=manager_name,
-                phone=call.phone,
-                callDirection=call.call_direction,
-                callDate=call.call_date,
-                durationSeconds=call.duration_seconds,
-                recordingUrl=call.recording_url,
-                status=call.status,
-                skipReason=call.skip_reason,
-                overallScore=call.overall_score,
-                rulesBreakdown=call.rules_breakdown,
-                errorsList=call.errors_list,
-                bottleneck=call.bottleneck,
-                summary=call.summary,
-                anomalyPoints=call.anomaly_points,
-            )
-        )
-
-    return {
-        "items": items,
-        "total": total,
-        "page": page,
-        "limit": limit,
-    }
 
 @router.get("/accounts/{account_id}/qc/calls/{call_id}", response_model=CallEvaluationDetailDto)
 async def get_qc_call_detail(
@@ -572,51 +476,10 @@ async def get_qc_call_detail(
 ):
     check_account_access(user, account_id)
     await require_module_access_async(db, account_id, user, "qc")
-    stmt = (
-        select(
-            QcCallEvaluation,
-            Lead.name.label("lead_name"),
-            Pipeline.name.label("pipeline_name"),
-            AmoUser.name.label("manager_name"),
-        )
-        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-        .outerjoin(Pipeline, QcCallEvaluation.pipeline_id == Pipeline.id)
-        .outerjoin(AmoUser, QcCallEvaluation.amo_user_id == AmoUser.id)
-        .where(QcCallEvaluation.id == call_id, QcCallEvaluation.account_id == account_id)
-    )
-    res = await db.execute(stmt)
-    row = res.first()
-
-    if not row:
+    detail = await fetch_qc_call_detail(db, account_id, call_id)
+    if not detail:
         raise HTTPException(status_code=404, detail="Запись звонка не найдена")
-
-    call, lead_name, pipeline_name, manager_name = row
-
-    return CallEvaluationDetailDto(
-        id=call.id,
-        externalCallId=call.external_call_id,
-        leadId=call.lead_id,
-        leadName=lead_name,
-        pipelineId=call.pipeline_id,
-        pipelineName=pipeline_name,
-        managerId=call.amo_user_id,
-        managerName=manager_name,
-        phone=call.phone,
-        callDirection=call.call_direction,
-        callDate=call.call_date,
-        durationSeconds=call.duration_seconds,
-        recordingUrl=call.recording_url,
-        status=call.status,
-        skipReason=call.skip_reason,
-        overallScore=call.overall_score,
-        rulesBreakdown=call.rules_breakdown,
-        errorsList=call.errors_list,
-        bottleneck=call.bottleneck,
-        summary=call.summary,
-        transcript=call.transcript,
-        recommendation=call.recommendation,
-        anomalyPoints=call.anomaly_points,
-    )
+    return detail
 
 # ==========================================
 # ==========================================
@@ -639,242 +502,15 @@ async def get_qc_stats(
     check_account_access(user, account_id)
     await require_module_access_async(db, account_id, user, "qc")
 
-    eff_pipeline_id = pipeline_id or pipelineId
-    m_ids = parse_ids_list(managers)
-    t_ids = parse_ids_list(tags)
-    statuses = [s.strip() for s in dealStatus.split(",") if s.strip() in ("won", "lost", "open")] if (dealStatus and dealStatus != "all") else []
-    d_from = parse_date_param(dateFrom, is_end=False)
-    d_to = parse_date_param(dateTo, is_end=True)
-
-    base_conditions = [QcCallEvaluation.account_id == account_id]
-    if eff_pipeline_id:
-        base_conditions.append(or_(QcCallEvaluation.pipeline_id == eff_pipeline_id, Lead.pipeline_id == eff_pipeline_id))
-    if m_ids:
-        base_conditions.append(QcCallEvaluation.amo_user_id.in_(m_ids))
-    if statuses:
-        base_conditions.append(Lead.status.in_(statuses))
-    if t_ids:
-        base_conditions.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(t_ids))))
-    if d_from:
-        base_conditions.append(QcCallEvaluation.call_date >= d_from)
-    if d_to:
-        base_conditions.append(QcCallEvaluation.call_date <= d_to)
-
-    # 1. Единый агрегированный SQL-запрос статистики вместо 4 раздельных
-    stats_stmt = (
-        select(
-            func.count(QcCallEvaluation.id).label("total_calls"),
-            func.count(case((QcCallEvaluation.status == "completed", 1))).label("analyzed_calls"),
-            func.coalesce(func.avg(case((QcCallEvaluation.status == "completed", QcCallEvaluation.overall_score))), 0).label("avg_score"),
-            func.coalesce(func.sum(case((QcCallEvaluation.status == "completed", QcCallEvaluation.anomaly_points))), 0).label("total_anomalies"),
-            func.count(case((and_(QcCallEvaluation.status == "completed", QcCallEvaluation.overall_score < 50), 1))).label("low_score_calls"),
-            func.count(case((and_(QcCallEvaluation.status == "completed", QcCallEvaluation.overall_score >= 75), 1))).label("high_score_calls"),
-        )
-        .select_from(QcCallEvaluation)
-        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-        .where(*base_conditions)
-    )
-    s_row = (await db.execute(stats_stmt)).first()
-    total_calls = s_row.total_calls or 0
-    analyzed_calls = s_row.analyzed_calls or 0
-    avg_score = float(s_row.avg_score or 0)
-    total_anomalies = int(s_row.total_anomalies or 0)
-    low_score_calls = s_row.low_score_calls or 0
-    high_score_calls = s_row.high_score_calls or 0
-
-    # 2. Top mistakes
-    mistakes_stmt = (
-        select(QcCallEvaluation.errors_list)
-        .select_from(QcCallEvaluation)
-        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-        .where(*base_conditions, QcCallEvaluation.status == "completed", QcCallEvaluation.errors_list.isnot(None))
-        .order_by(QcCallEvaluation.call_date.desc())
-        .limit(100)
-    )
-    m_res = await db.execute(mistakes_stmt)
-    m_rows = m_res.scalars().all()
-
-    from collections import Counter
-    mistakes_counter = Counter()
-    for err_list in m_rows:
-        if isinstance(err_list, list):
-            for err in err_list:
-                if isinstance(err, str) and err.strip():
-                    mistakes_counter[err.strip()] += 1
-
-    top_mistakes = [
-        {"mistake": m, "count": cnt}
-        for m, cnt in mistakes_counter.most_common(5)
-    ]
-
-    # 4. Manager-by-manager stats
-    mgr_stmt = (
-        select(
-            QcCallEvaluation.amo_user_id,
-            func.coalesce(AmoUser.name, "Не назначен").label("manager_name"),
-            func.count(QcCallEvaluation.id).label("total_calls"),
-            func.count(case((QcCallEvaluation.status == "completed", 1))).label("analyzed_calls"),
-            func.coalesce(func.sum(QcCallEvaluation.duration_seconds), 0).label("total_duration_sec"),
-            func.coalesce(func.avg(QcCallEvaluation.duration_seconds), 0).label("avg_duration_sec"),
-            func.coalesce(func.avg(case((QcCallEvaluation.status == "completed", QcCallEvaluation.overall_score))), 0).label("avg_score"),
-            func.count(case((and_(QcCallEvaluation.status == "completed", QcCallEvaluation.overall_score < 50), 1))).label("low_score_calls"),
-            func.count(case((and_(QcCallEvaluation.status == "completed", QcCallEvaluation.overall_score >= 75), 1))).label("high_score_calls"),
-        )
-        .select_from(QcCallEvaluation)
-        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-        .outerjoin(AmoUser, QcCallEvaluation.amo_user_id == AmoUser.id)
-        .where(*base_conditions)
-        .group_by(QcCallEvaluation.amo_user_id, AmoUser.name)
-        .order_by(func.count(QcCallEvaluation.id).desc())
-    )
-    mgr_res = await db.execute(mgr_stmt)
-
-    # 5. Per-manager compliance by each active rule (for Radar / Spider chart)
-    rules_meta_rows = []
-    if eff_pipeline_id:
-        p_rules_stmt = (
-            select(QcRule.id, QcRule.title)
-            .where(
-                QcRule.account_id == account_id,
-                QcRule.pipeline_id == eff_pipeline_id,
-                QcRule.is_active == True,
-            )
-            .order_by(QcRule.sort_order.asc(), QcRule.id.asc())
-        )
-        rules_meta_rows = (await db.execute(p_rules_stmt)).all()
-        if not rules_meta_rows:
-            g_rules_stmt = (
-                select(QcRule.id, QcRule.title)
-                .where(
-                    QcRule.account_id == account_id,
-                    QcRule.pipeline_id.is_(None),
-                    QcRule.is_active == True,
-                )
-                .order_by(QcRule.sort_order.asc(), QcRule.id.asc())
-            )
-            rules_meta_rows = (await db.execute(g_rules_stmt)).all()
-    else:
-        all_rules_stmt = (
-            select(QcRule.id, QcRule.title)
-            .where(QcRule.account_id == account_id, QcRule.is_active == True)
-            .order_by(QcRule.sort_order.asc(), QcRule.id.asc())
-        )
-        rules_meta_rows = (await db.execute(all_rules_stmt)).all()
-
-    rule_order_map: Dict[int, int] = {}
-    rule_title_map: Dict[int, str] = {}
-    for idx, (r_id, r_title) in enumerate(rules_meta_rows):
-        rule_order_map[r_id] = idx
-        if r_title:
-            rule_title_map[r_id] = r_title
-    active_rule_ids = set(rule_order_map.keys())
-    has_db_rules = len(active_rule_ids) > 0
-
-    rb_stmt = (
-        select(QcCallEvaluation.amo_user_id, QcCallEvaluation.rules_breakdown)
-        .select_from(QcCallEvaluation)
-        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-        .where(
-            *base_conditions,
-            QcCallEvaluation.status == "completed",
-            QcCallEvaluation.rules_breakdown.isnot(None),
-        )
-    )
-    rb_rows = (await db.execute(rb_stmt)).all()
-
-    # mgr_rules_agg[amo_user_id][rule_key] = {...}
-    mgr_rules_agg: Dict[Optional[int], Dict[str, Dict[str, Any]]] = {}
-    for amo_uid, breakdown in rb_rows:
-        if not isinstance(breakdown, list):
-            continue
-        mgr_bucket = mgr_rules_agg.setdefault(amo_uid, {})
-        for item in breakdown:
-            if not isinstance(item, dict):
-                continue
-            raw_title = str(item.get("rule_title") or "").strip()
-            raw_id = item.get("rule_id")
-            parsed_id: Optional[int] = None
-            if isinstance(raw_id, int) and raw_id > 0:
-                parsed_id = raw_id
-            elif isinstance(raw_id, str) and raw_id.isdigit() and int(raw_id) > 0:
-                parsed_id = int(raw_id)
-
-            if has_db_rules:
-                if parsed_id is None or parsed_id not in active_rule_ids:
-                    continue
-                rule_key = f"id:{parsed_id}"
-                canonical_title = rule_title_map.get(parsed_id) or raw_title or f"Правило #{parsed_id}"
-                sort_idx = rule_order_map[parsed_id]
-            else:
-                if not raw_title:
-                    continue
-                rule_key = f"title:{raw_title.lower()}"
-                canonical_title = raw_title
-                sort_idx = 200_000 + len(mgr_bucket)
-
-            entry = mgr_bucket.get(rule_key)
-            if entry is None:
-                entry = {
-                    "ruleId": parsed_id,
-                    "ruleTitle": canonical_title,
-                    "passed": 0,
-                    "total": 0,
-                    "sortIdx": sort_idx,
-                }
-                mgr_bucket[rule_key] = entry
-
-            raw_passed = item.get("passed")
-            is_passed = raw_passed is True or str(raw_passed).strip().lower() in ("true", "1", "yes")
-            entry["total"] += 1
-            if is_passed:
-                entry["passed"] += 1
-
-    managers_stats = []
-    for row in mgr_res.all():
-        m_total = row.total_calls or 0
-        m_analyzed = row.analyzed_calls or 0
-        m_high = row.high_score_calls or 0
-        comp_pct = round((m_high / m_analyzed * 100), 1) if m_analyzed > 0 else 0.0
-
-        mgr_bucket = mgr_rules_agg.get(row.amo_user_id, {})
-        sorted_rules = sorted(
-            mgr_bucket.values(),
-            key=lambda x: (x["sortIdx"], x["ruleTitle"].lower())
-        )
-        rules_compliance = [
-            {
-                "ruleId": r["ruleId"],
-                "ruleTitle": r["ruleTitle"],
-                "passedCount": r["passed"],
-                "totalCount": r["total"],
-                "compliancePercent": round((r["passed"] / r["total"]) * 100, 1) if r["total"] > 0 else 0.0,
-            }
-            for r in sorted_rules
-        ]
-
-        managers_stats.append({
-            "managerId": row.amo_user_id,
-            "managerName": row.manager_name or "Не назначен",
-            "totalCalls": m_total,
-            "analyzedCalls": m_analyzed,
-            "totalDurationSec": int(row.total_duration_sec or 0),
-            "avgDurationSec": int(row.avg_duration_sec or 0),
-            "avgScore": round(float(row.avg_score or 0), 1),
-            "lowScoreCalls": row.low_score_calls or 0,
-            "highScoreCalls": m_high,
-            "compliancePercent": comp_pct,
-            "rulesCompliance": rules_compliance,
-        })
-
-    return QcStatsDto(
-        totalCalls=total_calls,
-        analyzedCalls=analyzed_calls or 0,
-        avgScore=round(float(avg_score or 0), 1),
-        totalAnomalies=total_anomalies,
-        lowScoreCalls=low_score_calls,
-        highScoreCalls=high_score_calls,
-        topMistakes=top_mistakes,
-        managersStats=managers_stats,
+    return await fetch_qc_stats(
+        db,
+        account_id,
+        pipeline_id=pipeline_id or pipelineId,
+        managers=managers,
+        tags=tags,
+        deal_status=dealStatus,
+        date_from=dateFrom,
+        date_to=dateTo,
     )
 
 

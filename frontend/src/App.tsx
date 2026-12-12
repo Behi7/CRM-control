@@ -15,11 +15,14 @@ import AnomalyDealsPage from './modules/anomaly_deals/pages/AnomalyDealsPage';
 import ManagersPage from './modules/managers/pages/ManagersPage';
 import AppSidebarLayout from './components/AppSidebar';
 import { FilterProvider } from './shared/context/FilterContext';
+import { AiChatProvider } from './modules/ai_chat/context/AiChatContext';
 
 function WithSidebar({ children }: { children: React.ReactNode }) {
   return (
     <FilterProvider>
-      <AppSidebarLayout>{children}</AppSidebarLayout>
+      <AiChatProvider>
+        <AppSidebarLayout>{children}</AppSidebarLayout>
+      </AiChatProvider>
     </FilterProvider>
   );
 }

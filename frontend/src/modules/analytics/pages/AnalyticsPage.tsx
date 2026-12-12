@@ -26,8 +26,7 @@ import { analyticsApi, FilterParams } from '../api/analytics.api';
 import { userApi } from '@/api/client';
 import { useAuth } from '@/auth/AuthContext';
 import { useLanguage } from '@/i18n/LanguageContext';
-import AiChatDrawer from '@/modules/ai_chat/components/AiChatDrawer';
-import ModuleUpsellView from '@/components/ModuleUpsellView';
+import { useAiChat } from '@/modules/ai_chat/context/AiChatContext';
 import { useFilterContext } from '@/shared/context/FilterContext';
 import FilterBar from '@/shared/components/FilterBar';
 import MultiSelectDropdown from '@/shared/components/MultiSelectDropdown';
@@ -51,12 +50,8 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
   const { role } = useAuth();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatUpsellOpen, setChatUpsellOpen] = useState(false);
+  const { isOpen: chatOpen, openChat, setUpsellOpen: setChatUpsellOpen } = useAiChat();
   const [stagesViewMode, setStagesViewMode] = useState<'chart' | 'table'>('chart');
-  const [isWideScreen, setIsWideScreen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1280 : true,
-  );
 
   const paramTab = searchParams.get('tab') as AnalyticsTab | null;
   const [activeTab, setActiveTab] = useState<AnalyticsTab>(() => paramTab || defaultTab);
@@ -73,14 +68,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
     next.set('tab', tabId);
     setSearchParams(next, { replace: true });
   };
-
-  useEffect(() => {
-    const handleResize = () => {
-      setIsWideScreen(window.innerWidth >= 1280);
-    };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
-  }, []);
 
   const {
     effectiveAccountId,
@@ -258,7 +245,7 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
     <div className="ui-page space-y-6">
       <div className="flex gap-6 items-start">
         {/* Main Analytics Content */}
-        <div className={`space-y-6 ${chatOpen && isWideScreen ? 'flex-1 min-w-0' : 'w-full'}`}>
+        <div className="space-y-6 w-full">
           {/* Clean Linear Page Header */}
           <header className="flex flex-wrap items-center justify-between gap-4">
             <div>
@@ -273,7 +260,7 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
             {chatVis === 3 && aiStatus.data?.enabled && !chatOpen && (
               <button
                 type="button"
-                onClick={() => setChatOpen(true)}
+                onClick={openChat}
                 className="h-9 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[13px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
               >
                 <Sparkles size={15} />
@@ -581,86 +568,6 @@ export default function AnalyticsPage({ defaultTab = 'overview' }: AnalyticsPage
             </>
           )}
         </div>
-
-        {/* Docked AI Chat for Desktop (>= 1280px) - Only if Active (Level 3) */}
-        {chatVis === 3 && aiStatus.data?.enabled && effectiveAccountId && isWideScreen && chatOpen && (
-          <aside className="w-[420px] 2xl:w-[460px] shrink-0 sticky top-0 h-screen -my-6 lg:-my-8 -mr-4 sm:-mr-6 lg:-mr-8 flex flex-col border-l border-slate-200 dark:border-slate-800 z-30 transition-all bg-white dark:bg-slate-900 overflow-hidden">
-            <AiChatDrawer
-              accountId={effectiveAccountId}
-              isOpen={chatOpen}
-              onClose={() => setChatOpen(false)}
-              pipelineId={applied.pipelineId}
-              pipelineName={pipelines.find((p) => p.id === applied.pipelineId)?.name}
-              filters={{
-                managerIds: applied.managerIds,
-                tagIds: applied.tagIds,
-                dateFrom: applied.dateFrom || undefined,
-                dateTo: applied.dateTo || undefined,
-              }}
-              modelName={aiStatus.data?.model}
-              isAiEnabled={aiStatus.data?.enabled}
-              biData={biQuery.data}
-              activeBiTab={activeTab}
-              variant="docked"
-              pipelines={pipelines}
-            />
-          </aside>
-        )}
-
-        {/* AI Chat Upsell Modal (when Level 2 teaser is clicked) */}
-        {chatUpsellOpen && (
-          <div
-            className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
-            onClick={() => setChatUpsellOpen(false)}
-          >
-            <div
-              className="relative max-w-2xl w-full"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <button
-                type="button"
-                onClick={() => setChatUpsellOpen(false)}
-                className="absolute top-6 right-6 z-10 p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
-              >
-                <XCircle size={20} />
-              </button>
-              <ModuleUpsellView
-                icon={<Sparkles size={36} />}
-                moduleName={t('analytics_ai_upsell_name')}
-                tagline={t('analytics_ai_upsell_tagline')}
-                description={t('analytics_ai_upsell_desc')}
-                features={[
-                  t('analytics_ai_upsell_f1'),
-                  t('analytics_ai_upsell_f2'),
-                  t('analytics_ai_upsell_f3'),
-                ]}
-              />
-            </div>
-          </div>
-        )}
-
-        {/* Drawer overlay for non-wide screens - Only if Active (Level 3) */}
-        {chatVis === 3 && aiStatus.data?.enabled && effectiveAccountId && !isWideScreen && chatOpen && (
-          <AiChatDrawer
-            accountId={effectiveAccountId}
-            isOpen={chatOpen}
-            onClose={() => setChatOpen(false)}
-            pipelineId={applied.pipelineId}
-            pipelineName={pipelines.find((p) => p.id === applied.pipelineId)?.name}
-            filters={{
-              managerIds: applied.managerIds,
-              tagIds: applied.tagIds,
-              dateFrom: applied.dateFrom || undefined,
-              dateTo: applied.dateTo || undefined,
-            }}
-            modelName={aiStatus.data?.model}
-            isAiEnabled={aiStatus.data?.enabled}
-            biData={biQuery.data}
-            activeBiTab={activeTab}
-            variant="overlay"
-            pipelines={pipelines}
-          />
-        )}
       </div>
     </div>
   );

@@ -7,16 +7,30 @@ export interface SendAiChatPayload {
   pipelineId?: number;
   filters?: FilterParams;
   lang?: 'ru' | 'uz';
+  pageContext?: Record<string, any>;
   biData?: any;
   biSelectedBlocks?: string[];
   stagePipelineChoice?: number | 'all';
 }
 
+export interface AiStatusResponse {
+  enabled: boolean;
+  visibility?: number;
+  configured: boolean;
+  model: string;
+  thinkingLevel?: string;
+}
+
+export interface SendAiChatResponse {
+  reply: string;
+  usedTools?: string[];
+}
+
 export const aiChatApi = {
   getStatus: (accountId: number) =>
-    baseApi<{ enabled: boolean; configured: boolean; model: string }>(`/accounts/${accountId}/ai-status`),
+    baseApi<AiStatusResponse>(`/accounts/${accountId}/ai-status`),
   sendMessage: (accountId: number, data: SendAiChatPayload) =>
-    baseApi<{ reply: string }>(`/accounts/${accountId}/ai-chat`, {
+    baseApi<SendAiChatResponse>(`/accounts/${accountId}/ai-chat`, {
       method: 'POST',
       body: JSON.stringify(data),
     }),

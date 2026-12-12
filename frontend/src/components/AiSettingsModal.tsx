@@ -33,6 +33,15 @@ interface AiSettingsModalProps {
   initialTab?: 'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes';
 }
 
+const CHAT_MODEL_PRESETS = [
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash',
+] as const;
+
+type ChatThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high';
+
 const DEFAULT_CHAT_SYSTEM_PROMPT = `Ты — ведущий Бизнес-Аналитик (BI Analyst) и эксперт по воронкам продаж amoCRM.
 Твоя задача — помогать РОПу и руководству находить узкие места в воронках, анализировать динамику конверсий и давать конкретные практические рекомендации.
 
@@ -254,6 +263,7 @@ export default function AiSettingsModal({
   // AI Chat settings
   const [chatEnabled, setChatEnabled] = useState(false);
   const [chatModel, setChatModel] = useState('');
+  const [chatThinkingLevel, setChatThinkingLevel] = useState<ChatThinkingLevel>('low');
   const [chatSystemPrompt, setChatSystemPrompt] = useState('');
 
   // QC settings
@@ -312,6 +322,10 @@ export default function AiSettingsModal({
       // Chat settings
       setChatEnabled(settingsQuery.data.chatEnabled ?? false);
       setChatModel(settingsQuery.data.chatAiModel || '');
+      const lvl = (settingsQuery.data.chatThinkingLevel || 'low').toLowerCase();
+      setChatThinkingLevel(
+        (['off', 'minimal', 'low', 'medium', 'high'].includes(lvl) ? lvl : 'low') as ChatThinkingLevel
+      );
       setChatSystemPrompt(settingsQuery.data.chatSystemPrompt || '');
 
       // QC settings
@@ -419,6 +433,7 @@ export default function AiSettingsModal({
         chatEnabled: chatEnabled,
         chatVisibility: chatVisibility,
         chatAiModel: chatModel.trim() || null,
+        chatThinkingLevel: chatThinkingLevel,
         chatSystemPrompt: chatSystemPrompt.trim() || null,
         qcEnabled: qcEnabled,
         qcVisibility: qcVisibility,
@@ -703,7 +718,7 @@ export default function AiSettingsModal({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
                     <div className="space-y-4">
-                      {/* Chat Model input */}
+                      {/* Chat Model input + presets */}
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                           {t('ai_chat_model_label')}
@@ -712,13 +727,70 @@ export default function AiSettingsModal({
                           type="text"
                           value={chatModel}
                           onChange={(e) => setChatModel(e.target.value)}
-                          placeholder={model ? `${lang === 'uz' ? 'Asosiy sozlamalardan' : 'По умолчанию из общих'}: ${model}` : 'gemini-2.5-flash'}
+                          placeholder={model ? `${lang === 'uz' ? 'Asosiy sozlamalardan' : 'По умолчанию из общих'}: ${model}` : 'gemini-3.8-flash'}
                           className="w-full p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg text-xs bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-purple-500 focus:outline-none"
                         />
-                        <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
+                        <div className="mt-2 space-y-1.5">
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
+                            {t('ai_chat_model_presets_label')}
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {CHAT_MODEL_PRESETS.map((preset) => {
+                              const isActive = chatModel.trim() === preset;
+                              return (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setChatModel(preset)}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                                    isActive
+                                      ? 'bg-purple-600 text-white border-purple-600'
+                                      : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                  }`}
+                                >
+                                  {preset}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1.5">
                           {lang === 'uz'
-                            ? `Bo‘sh qoldirilsa, umumiy model (${model || 'gemini-2.5-flash'}) ishlatiladi.`
-                            : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${model || 'gemini-2.5-flash'}).`}
+                            ? `Bo‘sh qoldirilsa, umumiy model (${model || 'gemini-3.8-flash'}) ishlatiladi.`
+                            : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${model || 'gemini-3.8-flash'}).`}
+                        </p>
+                      </div>
+
+                      {/* Thinking Level selector */}
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                          {t('ai_chat_thinking_label')}
+                        </label>
+                        <div className="grid grid-cols-5 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700">
+                          {([
+                            { id: 'off', label: t('ai_thinking_off') },
+                            { id: 'minimal', label: t('ai_thinking_minimal') },
+                            { id: 'low', label: t('ai_thinking_low') },
+                            { id: 'medium', label: t('ai_thinking_medium') },
+                            { id: 'high', label: t('ai_thinking_high') },
+                          ] as const).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => setChatThinkingLevel(opt.id)}
+                              className={`py-1.5 px-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer truncate ${
+                                chatThinkingLevel === opt.id
+                                  ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-300 shadow-xs border border-purple-200 dark:border-purple-800'
+                                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                              }`}
+                              title={opt.label}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="text-[11px] text-slate-400 dark:text-slate-500">
+                          {t('ai_chat_thinking_desc')}
                         </p>
                       </div>
                     </div>

@@ -17,6 +17,7 @@ export interface AiSettingsResponse {
   chatEnabled?: boolean;
   chatVisibility?: number;
   chatAiModel?: string;
+  chatThinkingLevel?: string;
   chatSystemPrompt?: string | null;
   qcEnabled?: boolean;
   qcVisibility?: number;
@@ -46,6 +47,7 @@ export interface PatchAiSettingsDto {
   chatEnabled?: boolean;
   chatVisibility?: number;
   chatAiModel?: string;
+  chatThinkingLevel?: string;
   chatSystemPrompt?: string | null;
   qcEnabled?: boolean;
   qcVisibility?: number;
