@@ -25,6 +25,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
 
   const [copied, setCopied] = useState(false);
   const [pollMsg, setPollMsg] = useState<string | null>(null);
+  const [pollErr, setPollErr] = useState<string | null>(null);
 
   // Manual topic form
   const [mChatId, setMChatId] = useState('');
@@ -58,14 +59,27 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
     mutationFn: () => telegramBotsApi.pollUpdates(accountId),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['tg-topics', accountId] });
-      setPollMsg(
-        res.ok
-          ? lang === 'uz'
+      if (res.ok) {
+        setPollErr(null);
+        setPollMsg(
+          lang === 'uz'
             ? `Yangilandi: ${res.connected || 0} ulandi, ${res.pendingAdded || 0} kutilmoqda`
             : `Обновлено: подключено ${res.connected || 0}, заявок ${res.pendingAdded || 0}`
-          : res.reason || 'Error'
+        );
+        setTimeout(() => setPollMsg(null), 4000);
+      } else {
+        setPollMsg(null);
+        setPollErr(res.reason || (lang === 'uz' ? 'Yangilashda xatolik' : 'Ошибка при обновлении'));
+      }
+    },
+    onError: (e: any) => {
+      setPollMsg(null);
+      setPollErr(
+        e?.message ||
+          (lang === 'uz'
+            ? 'Telegram bilan sinxronlashda xatolik yuz berdi'
+            : 'Ошибка синхронизации с Telegram')
       );
-      setTimeout(() => setPollMsg(null), 4000);
     },
   });
 
@@ -128,9 +142,23 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
   const topics = topicsQuery.data || [];
   const pendingTopics = topics.filter((t) => t.status === 'pending');
   const activeTopics = topics.filter((t) => t.status === 'active');
+  const botPausedWarning = Boolean(
+    settingsQuery.data?.botConfigured && !settingsQuery.data?.botActive
+  );
 
   return (
     <div className="space-y-5">
+      {botPausedWarning && (
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+          <ShieldAlert size={16} className="shrink-0" />
+          <span>
+            {lang === 'uz'
+              ? 'Global bot hozir pauzada — admin paneldagi «TG-bot» tugmasida so‘rovni yoqing.'
+              : 'Глобальный бот сейчас на паузе — включите опрос в кнопке «TG-бот» в шапке админки.'}
+          </span>
+        </div>
+      )}
+
       {/* Connect command card */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -184,6 +212,12 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
         {pollMsg && (
           <div className="text-xs text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 px-3 py-2 rounded-xl">
             {pollMsg}
+          </div>
+        )}
+        {pollErr && (
+          <div className="text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 px-3 py-2 rounded-xl flex items-center gap-2">
+            <ShieldAlert size={14} className="shrink-0" />
+            <span>{pollErr}</span>
           </div>
         )}
       </div>

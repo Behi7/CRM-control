@@ -17,6 +17,8 @@ export interface AccountTgSettingsDto {
   connectCode: string;
   connectCommand: string;
   botUsername?: string | null;
+  botActive?: boolean;
+  botConfigured?: boolean;
   format: 'png' | 'jpg';
   language: 'ru' | 'uz';
   includeSales: boolean;

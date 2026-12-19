@@ -54,7 +54,7 @@ export default function GlobalTelegramBotModal({ onClose }: GlobalTelegramBotMod
 
   useEffect(() => {
     if (globalQuery.data) {
-      setBotActive(Boolean(globalQuery.data.isActive));
+      setBotActive(globalQuery.data.hasToken ? Boolean(globalQuery.data.isActive) : true);
     }
   }, [globalQuery.data]);
 

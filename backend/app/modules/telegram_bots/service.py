@@ -99,7 +99,13 @@ def default_tg_settings(existing: Optional[Dict[str, Any]] = None) -> Dict[str, 
     return cfg
 
 
-def serialize_tg_settings(cfg: Dict[str, Any], bot_username: Optional[str] = None) -> Dict[str, Any]:
+def serialize_tg_settings(
+    cfg: Dict[str, Any],
+    bot_username: Optional[str] = None,
+    *,
+    bot_active: bool = False,
+    bot_configured: bool = False,
+) -> Dict[str, Any]:
     code = cfg.get("connect_code") or ""
     return {
         "isEnabled": bool(cfg.get("is_enabled", False)),
@@ -107,6 +113,8 @@ def serialize_tg_settings(cfg: Dict[str, Any], bot_username: Optional[str] = Non
         "connectCode": code,
         "connectCommand": f"/start {code}" if code else "",
         "botUsername": bot_username,
+        "botActive": bool(bot_active),
+        "botConfigured": bool(bot_configured),
         "format": "jpg" if cfg.get("format") == "jpg" else "png",
         "language": "uz" if cfg.get("language") == "uz" else "ru",
         "includeSales": bool(cfg.get("include_sales", True)),
@@ -158,6 +166,8 @@ async def update_global_config(
     is_active: Optional[bool],
 ) -> Dict[str, Any]:
     cfg = await get_or_create_global_config(db)
+    was_configured = bool(cfg.encrypted_token)
+    token_saved = False
     if token is not None and token.strip():
         clean_tok = token.strip()
         try:
@@ -168,8 +178,12 @@ async def update_global_config(
         cfg.bot_username = me.get("username")
         cfg.bot_first_name = me.get("first_name")
         cfg.last_error = None
+        token_saved = True
     if is_active is not None:
         cfg.is_active = bool(is_active)
+    if token_saved and not was_configured and is_active is not False:
+        # First-time setup: auto-activate polling unless caller explicitly disabled it
+        cfg.is_active = True
     cfg.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(cfg)
@@ -207,7 +221,12 @@ async def get_account_tg_settings(db: AsyncSession, account_id: int) -> Dict[str
         flag_modified(acc, "telegram_bots_settings")
         await db.commit()
     gcfg = await get_or_create_global_config(db)
-    return serialize_tg_settings(cfg, gcfg.bot_username)
+    return serialize_tg_settings(
+        cfg,
+        gcfg.bot_username,
+        bot_active=bool(gcfg.is_active),
+        bot_configured=bool(gcfg.encrypted_token),
+    )
 
 
 async def update_account_tg_settings(db: AsyncSession, account_id: int, updates: Dict[str, Any]) -> Dict[str, Any]:
@@ -232,7 +251,12 @@ async def update_account_tg_settings(db: AsyncSession, account_id: int, updates:
     flag_modified(acc, "telegram_bots_settings")
     await db.commit()
     gcfg = await get_or_create_global_config(db)
-    return serialize_tg_settings(cfg, gcfg.bot_username)
+    return serialize_tg_settings(
+        cfg,
+        gcfg.bot_username,
+        bot_active=bool(gcfg.is_active),
+        bot_configured=bool(gcfg.encrypted_token),
+    )
 
 
 async def regenerate_connect_code(db: AsyncSession, account_id: int) -> Dict[str, Any]:
@@ -245,7 +269,12 @@ async def regenerate_connect_code(db: AsyncSession, account_id: int) -> Dict[str
     flag_modified(acc, "telegram_bots_settings")
     await db.commit()
     gcfg = await get_or_create_global_config(db)
-    return serialize_tg_settings(cfg, gcfg.bot_username)
+    return serialize_tg_settings(
+        cfg,
+        gcfg.bot_username,
+        bot_active=bool(gcfg.is_active),
+        bot_configured=bool(gcfg.encrypted_token),
+    )
 
 
 # =====================================================================
@@ -571,6 +600,7 @@ async def poll_telegram_updates(db: AsyncSession, *, force: bool = False) -> Dic
     max_uid = int(cfg.last_update_id or 0)
     connected = 0
     pending_added = 0
+    confirmed_topics: set[Tuple[int, str, Optional[int]]] = set()
 
     for upd in updates:
         uid = int(upd.get("update_id") or 0)
@@ -647,12 +677,14 @@ async def poll_telegram_updates(db: AsyncSession, *, force: bool = False) -> Dic
         allowed = await _is_sender_allowed(db, sender_id_str, sender_username)
 
         if allowed:
+            topic_key = (account_id, chat_id, thread_id)
             if existing:
                 existing.chat_title = chat_title or existing.chat_title
                 existing.topic_name = resolved_name
                 existing.status = "active"
                 existing.is_active = True
                 existing.updated_at = now
+                await db.flush()
             else:
                 db.add(
                     TgTopic(
@@ -670,12 +702,17 @@ async def poll_telegram_updates(db: AsyncSession, *, force: bool = False) -> Dic
                         updated_at=now,
                     )
                 )
-            connected += 1
-            confirm_txt = "✅ Mavzu ulandi" if acc_lang == "uz" else "✅ Топик подключён"
-            try:
-                await tg_client.send_message(token, chat_id, confirm_txt, message_thread_id=thread_id)
-            except Exception as exc:
-                logger.warning(f"Failed sending confirmation to {chat_id}/{thread_id}: {exc}")
+                # CRITICAL: AsyncSessionLocal has autoflush=False, so flush immediately
+                # to prevent duplicate INSERTs when the same topic appears twice in one batch.
+                await db.flush()
+            if topic_key not in confirmed_topics:
+                confirmed_topics.add(topic_key)
+                connected += 1
+                confirm_txt = "✅ Mavzu ulandi" if acc_lang == "uz" else "✅ Топик подключён"
+                try:
+                    await tg_client.send_message(token, chat_id, confirm_txt, message_thread_id=thread_id)
+                except Exception as exc:
+                    logger.warning(f"Failed sending confirmation to {chat_id}/{thread_id}: {exc}")
         else:
             # Unauthorized sender: store pending (cap 20) and stay silent
             if existing and existing.status == "active":
