@@ -11,36 +11,6 @@ export type ExportLang = 'ru' | 'uz';
 
 export type StatusLevel = 'good' | 'warn' | 'risk' | 'neutral';
 
-export type AccentKey = 'sales' | 'tasks' | 'calls' | 'qc' | 'risk' | 'warn' | 'good' | 'neutral';
-
-export type CardIconName =
-  | 'wallet'
-  | 'briefcase'
-  | 'trophy'
-  | 'medal'
-  | 'check_circle'
-  | 'check_square'
-  | 'x_circle'
-  | 'trending_up'
-  | 'clock'
-  | 'timer'
-  | 'phone'
-  | 'phone_call'
-  | 'phone_missed'
-  | 'list_checks'
-  | 'file_check'
-  | 'shield_check'
-  | 'target'
-  | 'alert_triangle'
-  | 'alert_circle'
-  | 'users'
-  | 'calendar'
-  | 'git_skip'
-  | 'flame'
-  | 'percent'
-  | 'receipt'
-  | 'sparkles';
-
 export interface ExportSections {
   teamSummary: boolean;
   sales: boolean;
@@ -193,16 +163,7 @@ export interface MetricTileData {
   value: string;
   subtitle?: string;
   status?: StatusLevel;
-  accent?: AccentKey;
-  icon?: CardIconName;
-}
-
-export interface DealShareSegment {
-  key: 'won' | 'open' | 'lost';
-  label: string;
-  count: number;
-  percent: number;
-  color: string;
+  subtitleStatus?: StatusLevel;
 }
 
 export interface LeaderboardRowData {
@@ -216,11 +177,10 @@ export interface LeaderboardRowData {
   winRate: number;
   callsAnswered: number;
   totalCalls: number;
-  avgDurationText: string;
-  tasksCompleted: number;
   overdueTasks: number;
-  noTaskLeads: number;
   qcScore: number | null;
+  qcAnalyzedCalls: number;
+  qcLowCalls: number;
   anomalyCount: number | null;
 }
 
@@ -234,10 +194,11 @@ export interface TeamShiftReportData {
   qcAvailable: boolean;
   anomalyAvailable: boolean;
   totalManagers: number;
-  kpis: MetricTileData[];
+  crmKpis: MetricTileData[];
+  qcKpis: MetricTileData[];
+  qcRows: LeaderboardRowData[];
   rows: LeaderboardRowData[];
-  criticalAlertCount: number;
-  criticalAlertNames: string[];
+  hasTeamQcData: boolean;
 }
 
 export interface RadarAxisData {
@@ -266,7 +227,6 @@ export interface ManagerShiftReportData {
   kind: 'manager';
   managerId: number;
   managerName: string;
-  initials: string;
   email?: string | null;
   brandName: string;
   periodLabel: string;
@@ -275,45 +235,34 @@ export interface ManagerShiftReportData {
   lang: ExportLang;
   overallStatus: StatusLevel;
   statusLabel: string;
-  heroBadgeLabel: string;
-  heroBadgeValue: string;
-  heroBadgeStatus: StatusLevel;
-  revenueShareText: string;
-  // Sales
-  totalLeads: number;
-  wonLeads: number;
-  openLeads: number;
-  lostLeads: number;
-  winRate: number;
-  salesTiles: MetricTileData[];
-  dealSegments: DealShareSegment[];
-  // Tasks
-  healthyPct: number;
-  taskTiles: MetricTileData[];
-  // Calls
-  answerRate: number;
-  callTiles: MetricTileData[];
-  // QC
+  // Pure CRM tiles (clean single metrics)
+  crmTiles: {
+    revenue: MetricTileData;
+    won: MetricTileData;
+    open: MetricTileData;
+    lost: MetricTileData;
+    calls: MetricTileData;
+    tasks: MetricTileData;
+  };
+  lossReasons: LossReasonRowData[];
+  // Our Paid Modules: QC
   qcAvailable: boolean;
   qcHasData: boolean;
   qcScore: number;
   qcCompliancePercent: number;
   qcAnalyzedCalls: number;
-  qcHighCalls: number;
-  qcMediumCalls: number;
   qcLowCalls: number;
-  qcSummaryTiles: MetricTileData[];
   radarAxes: RadarAxisData[];
   hasTeamAvg: boolean;
   mistakes: MistakeRowData[];
-  // Risks & Anomalies
+  // Our Paid Modules: Anomalies & Risk counters
   anomalyAvailable: boolean;
-  hasAnomaliesObject: boolean;
-  lostValueText: string;
+  hasAnomalyActivity: boolean;
+  anomalyDealsCount: number;
+  managerFaultCount: number;
   staleLeads: number;
+  noTaskLeads: number;
   stageSkipsCount: number;
-  riskTiles: MetricTileData[];
-  lossReasons: LossReasonRowData[];
 }
 
 export interface ShiftReportBundle {
@@ -331,7 +280,7 @@ export interface RenderedExportCard {
   fileName: string;
   title: string;
   subtitle: string;
-  kind: 'team' | 'manager' | 'qc';
+  kind: 'team' | 'team_qc' | 'manager' | 'qc';
   width: number;
   height: number;
   canvas: HTMLCanvasElement;

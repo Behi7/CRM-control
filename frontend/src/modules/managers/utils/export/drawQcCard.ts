@@ -1,413 +1,469 @@
 import {
-  ACCENTS,
+  CARD_HEIGHT,
   CARD_PAD,
   CARD_WIDTH,
   EXPORT_SCALE,
   INNER_WIDTH,
   PALETTE,
   createHiResCanvas,
-  drawAvatarCircle,
-  drawCardChrome,
-  drawCardFooter,
-  drawCardIcon,
-  drawInfoPill,
-  drawMetricTile,
+  drawCardBase,
+  drawCleanFooter,
+  drawCleanTile,
   drawProgressBar,
   drawRadarChart,
-  drawSectionHeader,
-  drawSmallLogo,
-  drawStackedBar,
+  drawSimplePill,
   ellipsize,
   fillRoundRect,
-  getScoreColor,
-  getStatusColors,
+  getScoreColors,
   setFont,
   strokeRoundRect,
+  wrapLines,
 } from './drawHelpers';
-import { getReportLabels, scoreStatus } from './reportData';
+import { getReportLabels } from './reportData';
 import { ExportSections, ManagerShiftReportData } from './types';
 
-export const QC_RULES_PER_PAGE = 8;
+export const QC_EXTRA_ITEMS_PER_PAGE = 6;
 
-export function countQcCardPages(
-  data: ManagerShiftReportData,
-  sections: ExportSections,
-  paginateAllRules: boolean
-): number {
-  if (!paginateAllRules || !sections.qcRules || data.radarAxes.length <= QC_RULES_PER_PAGE) {
-    return 1;
-  }
-  return Math.ceil(data.radarAxes.length / QC_RULES_PER_PAGE);
+export interface ContinuationItem {
+  kind: 'rule' | 'mistake';
+  title: string;
+  percent?: number;
+  teamAvgPercent?: number | null;
+  passedCount?: number;
+  totalCount?: number;
+  count?: number;
 }
 
-export function renderQcCardPage(
+export function buildQcContinuationItems(
   data: ManagerShiftReportData,
-  sections: ExportSections,
-  logoImg: HTMLImageElement | null,
-  options?: {
-    pageIndex?: number;
-    totalPages?: number;
-    paginateAllRules?: boolean;
-  }
-): { canvas: HTMLCanvasElement; width: number; height: number } {
-  const L = getReportLabels(data.lang);
-  const pageIndex = options?.pageIndex ?? 0;
-  const totalPages = options?.totalPages ?? 1;
-  const paginateAllRules = options?.paginateAllRules ?? false;
+  sections: ExportSections
+): ContinuationItem[] {
+  const items: ContinuationItem[] = [];
 
-  const isFirstPage = pageIndex === 0;
-  const hasAnyData = data.qcAvailable && data.qcHasData;
-  const allRules = data.radarAxes;
-  const pageRules = paginateAllRules
-    ? allRules.slice(pageIndex * QC_RULES_PER_PAGE, (pageIndex + 1) * QC_RULES_PER_PAGE)
-    : allRules.slice(0, QC_RULES_PER_PAGE);
-  const hiddenRulesCount = paginateAllRules
-    ? 0
-    : Math.max(0, allRules.length - pageRules.length);
-
-  const showSummary = isFirstPage && (sections.qcSummary || !sections.qcRules);
-  const showRadar = isFirstPage && sections.qcRules && allRules.length >= 3;
-  const showRules = sections.qcRules && pageRules.length > 0;
-  const showMistakes =
-    sections.qcMistakes &&
-    data.mistakes.length > 0 &&
-    (pageIndex === totalPages - 1 || !paginateAllRules);
-
-  // Measure clean height
-  const headerH = 148;
-  const footerH = 74;
-  let bodyH = 0;
-
-  if (!hasAnyData) {
-    bodyH = 380;
-  } else {
-    if (showSummary) bodyH += 106 + 18 + 26; // 4 KPI tiles + distribution bar
-    if (showRadar) bodyH += 50 + 468 + 26; // section header + large crisp radar
-    if (showRules) {
-      const rowsH = pageRules.length * 64 + Math.max(0, pageRules.length - 1) * 10;
-      const moreH = hiddenRulesCount > 0 ? 30 : 0;
-      bodyH += 50 + rowsH + moreH + 26;
-    }
-    if (showMistakes) {
-      const shown = Math.min(data.mistakes.length, 6);
-      const rows = Math.ceil(shown / 2);
-      const moreH = data.mistakes.length > 6 ? 28 : 0;
-      bodyH += 50 + rows * 62 + Math.max(0, rows - 1) * 12 + moreH + 10;
-    }
-  }
-
-  const logicalH = Math.max(hasAnyData ? 1120 : 680, headerH + bodyH + 26 + footerH);
-  const { canvas, ctx } = createHiResCanvas(CARD_WIDTH, logicalH, EXPORT_SCALE);
-
-  drawCardChrome(ctx, CARD_WIDTH, logicalH, ['#7c3aed', '#4f46e5']);
-
-  // === Header ===
-  let curY = 34;
-  const avatarR = 36;
-  drawAvatarCircle(ctx, CARD_PAD + avatarR, curY + avatarR, avatarR, data.initials, 'qc');
-
-  const nameX = CARD_PAD + avatarR * 2 + 20;
-  const heroBoxW = 160;
-  const maxNameW = INNER_WIDTH - (avatarR * 2 + 20) - heroBoxW - 22;
-
-  setFont(ctx, 35, 800);
-  ctx.fillStyle = PALETTE.text;
-  ctx.fillText(ellipsize(ctx, data.managerName, maxNameW), nameX, curY + 36);
-
-  let pillX = nameX;
-  const pillY = curY + 48;
-  pillX += drawInfoPill(ctx, pillX, pillY, L.secQc, 'shield_check', ACCENTS.qc.soft, ACCENTS.qc.text, 15) + 10;
-  pillX += drawInfoPill(ctx, pillX, pillY, data.periodLabel, 'calendar', PALETTE.surfaceAlt, PALETTE.textSecondary, 15) + 10;
-  if (totalPages > 1) {
-    drawInfoPill(ctx, pillX, pillY, L.pageOf(pageIndex + 1, totalPages), 'list_checks', ACCENTS.sales.soft, ACCENTS.sales.text, 15);
-  }
-
-  // Hero Score Badge
-  const qStatus = scoreStatus(data.qcScore);
-  const qColors = getStatusColors(qStatus);
-  const hbx = CARD_WIDTH - CARD_PAD - heroBoxW;
-  fillRoundRect(ctx, hbx, curY - 2, heroBoxW, 88, 20, qColors.soft);
-  strokeRoundRect(ctx, hbx, curY - 2, heroBoxW, 88, 20, qColors.border, 2);
-
-  setFont(ctx, 14, 700);
-  ctx.fillStyle = qColors.text;
-  ctx.textAlign = 'center';
-  ctx.fillText(L.heroQcLabel.toUpperCase(), hbx + heroBoxW / 2, curY + 24);
-  setFont(ctx, 38, 800);
-  ctx.fillText(data.qcScore > 0 ? `${data.qcScore}` : '—', hbx + heroBoxW / 2, curY + 66);
-  ctx.textAlign = 'left';
-
-  if (logoImg) {
-    drawSmallLogo(ctx, logoImg, nameX, pillY + 38, 16, 76);
-  }
-
-  curY = 146;
-  ctx.strokeStyle = PALETTE.border;
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.moveTo(CARD_PAD, curY);
-  ctx.lineTo(CARD_WIDTH - CARD_PAD, curY);
-  ctx.stroke();
-  curY += 22;
-
-  // === Empty State ===
-  if (!hasAnyData) {
-    fillRoundRect(ctx, CARD_PAD, curY + 20, INNER_WIDTH, 280, 22, PALETTE.surface);
-    strokeRoundRect(ctx, CARD_PAD, curY + 20, INNER_WIDTH, 280, 22, PALETTE.border, 1.5);
-    drawCardIcon(ctx, 'shield_check', CARD_WIDTH / 2 - 28, curY + 78, 56, PALETTE.textLight, 1.8);
-
-    setFont(ctx, 26, 800);
-    ctx.fillStyle = PALETTE.text;
-    ctx.textAlign = 'center';
-    ctx.fillText(L.qcNoDataTitle, CARD_WIDTH / 2, curY + 180);
-
-    setFont(ctx, 17, 500);
-    ctx.fillStyle = PALETTE.textMuted;
-    ctx.fillText(ellipsize(ctx, L.qcNoDataHint, INNER_WIDTH - 120), CARD_WIDTH / 2, curY + 220);
-    ctx.textAlign = 'left';
-
-    drawCardFooter(ctx, CARD_WIDTH, logicalH, data.brandName, data.generatedAt, L.secQc, logoImg);
-    return { canvas, width: CARD_WIDTH, height: logicalH };
-  }
-
-  // === Summary Tiles ===
-  if (showSummary) {
-    const gap = 14;
-    const tileW = (INNER_WIDTH - gap * 3) / 4;
-    data.qcSummaryTiles.slice(0, 4).forEach((tile, idx) => {
-      drawMetricTile(ctx, CARD_PAD + idx * (tileW + gap), curY, tileW, 102, tile, {
-        valueSize: 30,
-        emphasized: idx === 0,
+  if (sections.qcRules && data.radarAxes.length > 3) {
+    const sortedWeak = [...data.radarAxes].sort((a, b) => a.percent - b.percent);
+    sortedWeak.slice(3).forEach((ax) => {
+      items.push({
+        kind: 'rule',
+        title: ax.label,
+        percent: ax.percent,
+        teamAvgPercent: ax.teamAvgPercent,
+        passedCount: ax.passedCount,
+        totalCount: ax.totalCount,
       });
     });
-    curY += 116;
-
-    // Score distribution stacked bar
-    const totalA = Math.max(1, data.qcAnalyzedCalls);
-    const barW = INNER_WIDTH - 360;
-    drawStackedBar(ctx, CARD_PAD, curY + 4, barW, 12, [
-      { percent: (data.qcHighCalls / totalA) * 100, color: '#10b981' },
-      { percent: (data.qcMediumCalls / totalA) * 100, color: '#f59e0b' },
-      { percent: (data.qcLowCalls / totalA) * 100, color: '#ef4444' },
-    ]);
-
-    let lx = CARD_PAD + barW + 20;
-    const distLegend = [
-      { color: '#10b981', text: `${L.qcHighLabel}: ${data.qcHighCalls}` },
-      { color: '#f59e0b', text: `${L.qcMedLabel}: ${data.qcMediumCalls}` },
-      { color: '#ef4444', text: `${L.qcLowLabel}: ${data.qcLowCalls}` },
-    ];
-    distLegend.forEach((item) => {
-      ctx.beginPath();
-      ctx.arc(lx + 5, curY + 10, 5, 0, Math.PI * 2);
-      ctx.fillStyle = item.color;
-      ctx.fill();
-      setFont(ctx, 14, 700);
-      ctx.fillStyle = PALETTE.textSecondary;
-      ctx.fillText(item.text, lx + 14, curY + 15);
-      lx += ctx.measureText(item.text).width + 30;
-    });
-    curY += 36;
   }
 
-  // === Large Crisp Radar Chart ===
-  if (showRadar) {
-    curY = drawSectionHeader(
-      ctx,
-      CARD_PAD,
-      curY,
-      INNER_WIDTH,
-      L.secQc,
-      'qc',
-      'target',
-      `${allRules.length} ${data.lang === 'uz' ? 'qoida' : 'прав.'}`
-    );
+  if (sections.qcMistakes && data.mistakes.length > 0) {
+    data.mistakes.forEach((ms) => {
+      items.push({
+        kind: 'mistake',
+        title: ms.mistake,
+        count: ms.count,
+      });
+    });
+  }
 
-    const boxH = 456;
-    fillRoundRect(ctx, CARD_PAD, curY, INNER_WIDTH, boxH, 20, PALETTE.surface);
-    strokeRoundRect(ctx, CARD_PAD, curY, INNER_WIDTH, boxH, 20, PALETTE.border, 1.5);
+  return items;
+}
 
-    // Generous margins around radar (>= 50px outer clearance!)
-    drawRadarChart(ctx, {
-      axes: allRules.slice(0, 12),
-      cx: CARD_WIDTH / 2,
-      cy: curY + boxH / 2 - 12,
-      radius: 130,
-      boxLeft: CARD_PAD + 34,
-      boxRight: CARD_WIDTH - CARD_PAD - 34,
-      boxTop: curY + 16,
-      boxBottom: curY + boxH - 44,
-      score: data.qcScore,
-      showTeamAvg: data.hasTeamAvg,
-      labelFontSize: 16,
-      maxLabelWidth: 210,
+export function countQcExtraPages(
+  data: ManagerShiftReportData,
+  sections: ExportSections
+): number {
+  const items = buildQcContinuationItems(data, sections);
+  if (items.length === 0) return 0;
+  return Math.ceil(items.length / QC_EXTRA_ITEMS_PER_PAGE);
+}
+
+/**
+ * Per-Manager Modules / QC Card — strictly 800 × 1000 (4:5).
+ * Clean radar (18px labels), top 3 weakest rules, optional compact anomaly strip.
+ */
+export function renderManagerModulesCard(
+  data: ManagerShiftReportData,
+  sections: ExportSections,
+  options?: { isExplicitQcOnly?: boolean }
+): { canvas: HTMLCanvasElement; width: number; height: number } {
+  const L = getReportLabels(data.lang);
+  const { canvas, ctx } = createHiResCanvas(CARD_WIDTH, CARD_HEIGHT, EXPORT_SCALE);
+  drawCardBase(ctx);
+
+  const hasQc = data.qcAvailable && data.qcHasData;
+  const showAnomalyStrip =
+    sections.anomalies &&
+    data.anomalyAvailable &&
+    (data.anomalyDealsCount > 0 || data.managerFaultCount > 0);
+  const isQcOnly = Boolean(options?.isExplicitQcOnly);
+
+  // Header
+  let y = 50;
+  const scoreBlockW = hasQc ? 110 : 0;
+  setFont(ctx, 34, 800);
+  ctx.fillStyle = PALETTE.text;
+  ctx.fillText(
+    ellipsize(ctx, data.managerName, INNER_WIDTH - scoreBlockW - 12),
+    CARD_PAD,
+    y + 26
+  );
+
+  // Top-right big 48px QC score
+  if (hasQc) {
+    const sc = getScoreColors(data.qcScore);
+    ctx.textAlign = 'right';
+    setFont(ctx, 48, 800);
+    ctx.fillStyle = sc.text;
+    ctx.fillText(data.qcScore > 0 ? `${data.qcScore}` : '—', CARD_WIDTH - CARD_PAD, y + 36);
+    setFont(ctx, 18, 600);
+    ctx.fillStyle = PALETTE.textMuted;
+    ctx.fillText(L.qcScoreLabel, CARD_WIDTH - CARD_PAD, y + 64);
+    ctx.textAlign = 'left';
+  }
+
+  y += 50;
+  const pillLabel = showAnomalyStrip && hasQc ? L.modulesPill : hasQc || isQcOnly ? L.qcPill : L.anomTitle;
+  const pillW = drawSimplePill(ctx, CARD_PAD, y, pillLabel);
+  setFont(ctx, 18, 500);
+  ctx.fillStyle = PALETTE.textMuted;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(
+    ellipsize(ctx, data.periodLabel, INNER_WIDTH - pillW - 120),
+    CARD_PAD + pillW + 14,
+    y + 19
+  );
+  ctx.textBaseline = 'alphabetic';
+
+  y += 54;
+
+  // === Empty QC notice (only reachable on explicit qc_only preset) ===
+  if (!hasQc && !showAnomalyStrip) {
+    const boxY = 270;
+    const boxH = 340;
+    fillRoundRect(ctx, CARD_PAD, boxY, INNER_WIDTH, boxH, 24, PALETTE.surface);
+    strokeRoundRect(ctx, CARD_PAD, boxY, INNER_WIDTH, boxH, 24, PALETTE.border, 1.25);
+
+    setFont(ctx, 26, 700);
+    ctx.fillStyle = PALETTE.text;
+    ctx.textAlign = 'center';
+    const titleLines = wrapLines(ctx, L.qcNoDataTitle, INNER_WIDTH - 96, 2);
+    titleLines.forEach((line, i) => {
+      ctx.fillText(line, CARD_WIDTH / 2, boxY + 132 + i * 36);
     });
 
-    // Legend bar
-    const ly = curY + boxH - 24;
-    const sc = getStatusColors(qStatus);
-    const strokeMain = qStatus === 'neutral' ? '#7c3aed' : sc.main;
+    setFont(ctx, 19, 500);
+    ctx.fillStyle = PALETTE.textMuted;
+    const hintLines = wrapLines(ctx, L.qcNoDataHint, INNER_WIDTH - 96, 2);
+    hintLines.forEach((line, i) => {
+      ctx.fillText(line, CARD_WIDTH / 2, boxY + 218 + i * 28);
+    });
+    ctx.textAlign = 'left';
 
+    drawCleanFooter(ctx, data.brandName, data.generatedAt);
+    return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
+  }
+
+  // === Anomaly-only card (if client has anomalies > 0 without QC) ===
+  if (!hasQc && showAnomalyStrip) {
+    const tileGap = 18;
+    const tw = (INNER_WIDTH - tileGap) / 2;
+    drawCleanTile(ctx, CARD_PAD, y + 16, tw, 178, {
+      id: 'anom_deals',
+      label: L.lblAnomalies,
+      value: String(data.anomalyDealsCount),
+      status: data.anomalyDealsCount > 0 ? 'risk' : 'good',
+    });
+    drawCleanTile(ctx, CARD_PAD + tw + tileGap, y + 16, tw, 178, {
+      id: 'anom_fault',
+      label: L.lblFault,
+      value: String(data.managerFaultCount),
+      status: data.managerFaultCount > 0 ? 'risk' : 'good',
+    });
+    drawCleanTile(ctx, CARD_PAD, y + 214, tw, 178, {
+      id: 'anom_stale',
+      label: L.lblStale,
+      value: String(data.staleLeads),
+      status: data.staleLeads > 0 ? 'warn' : 'good',
+    });
+    drawCleanTile(ctx, CARD_PAD + tw + tileGap, y + 214, tw, 178, {
+      id: 'anom_skips',
+      label: L.lblSkips,
+      value: String(data.stageSkipsCount),
+      status: data.stageSkipsCount > 0 ? 'warn' : 'good',
+    });
+
+    drawCleanFooter(ctx, data.brandName, data.generatedAt);
+    return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
+  }
+
+  // === QC Radar Chart ===
+  const hasRadar = sections.qcRules && data.radarAxes.length >= 3;
+  const anomalyStripH = showAnomalyStrip ? 104 : 0;
+
+  if (hasRadar) {
+    const radarBoxH = showAnomalyStrip ? 378 : 426;
+    fillRoundRect(ctx, CARD_PAD, y, INNER_WIDTH, radarBoxH, 22, PALETTE.surface);
+    strokeRoundRect(ctx, CARD_PAD, y, INNER_WIDTH, radarBoxH, 22, PALETTE.border, 1.25);
+
+    const legendSpace = 38;
+    drawRadarChart(ctx, {
+      axes: data.radarAxes.slice(0, 8),
+      cx: CARD_WIDTH / 2,
+      cy: y + (radarBoxH - legendSpace) / 2 + 4,
+      radius: showAnomalyStrip ? 96 : 112,
+      boxLeft: CARD_PAD + 14,
+      boxRight: CARD_WIDTH - CARD_PAD - 14,
+      boxTop: y + 10,
+      boxBottom: y + radarBoxH - legendSpace,
+      score: data.qcScore,
+      showTeamAvg: data.hasTeamAvg,
+      maxLabelWidth: 196,
+    });
+
+    // Clean legend (18px)
+    const ly = y + radarBoxH - 22;
+    const sc = getScoreColors(data.qcScore);
     ctx.textBaseline = 'middle';
-    const leg1 = data.managerName;
-    setFont(ctx, 15, 700);
-    const leg1W = ctx.measureText(leg1).width;
-    const leg2 = data.hasTeamAvg ? L.teamAvgLegend : '';
-    const leg2W = leg2 ? ctx.measureText(leg2).width + 58 : 0;
-    const totalLegW = 28 + leg1W + (leg2 ? 32 + leg2W : 0);
+    setFont(ctx, 18, 600);
+    const legText = data.hasTeamAvg ? L.managerLegend : data.managerName;
+    const legW1 = ctx.measureText(legText).width + 26;
+    const legW2 = data.hasTeamAvg ? ctx.measureText(L.teamAvgLegend).width + 44 : 0;
+    const totalLegW = legW1 + (data.hasTeamAvg ? 28 + legW2 : 0);
     let lx = CARD_WIDTH / 2 - totalLegW / 2;
 
-    fillRoundRect(ctx, lx, ly - 7, 16, 14, 4, sc.fill);
-    strokeRoundRect(ctx, lx, ly - 7, 16, 14, 4, strokeMain, 2.2);
-    ctx.fillStyle = PALETTE.text;
-    ctx.fillText(ellipsize(ctx, leg1, 300), lx + 24, ly + 0.5);
+    fillRoundRect(ctx, lx, ly - 7, 14, 14, 4, sc.dot);
+    ctx.fillStyle = PALETTE.textSecondary;
+    ctx.fillText(legText, lx + 22, ly + 1);
 
     if (data.hasTeamAvg) {
-      lx += 24 + leg1W + 34;
+      lx += legW1 + 28;
       ctx.beginPath();
       ctx.strokeStyle = '#64748b';
       ctx.lineWidth = 2.6;
       ctx.setLineDash([7, 5]);
       ctx.moveTo(lx, ly);
-      ctx.lineTo(lx + 30, ly);
+      ctx.lineTo(lx + 26, ly);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = PALETTE.textMuted;
-      ctx.fillText(leg2, lx + 38, ly + 0.5);
+      ctx.fillText(L.teamAvgLegend, lx + 34, ly + 1);
     }
     ctx.textBaseline = 'alphabetic';
 
-    curY += boxH + 28;
-  } else if (isFirstPage && sections.qcRules && allRules.length > 0 && allRules.length < 3) {
-    fillRoundRect(ctx, CARD_PAD, curY, INNER_WIDTH, 48, 12, ACCENTS.qc.soft);
-    setFont(ctx, 15, 600);
-    ctx.fillStyle = ACCENTS.qc.text;
-    ctx.fillText(L.qcMinRulesHint, CARD_PAD + 20, curY + 30);
-    curY += 64;
+    y += radarBoxH + 28;
+  } else if (sections.qcRules && data.radarAxes.length > 0 && data.radarAxes.length < 3) {
+    fillRoundRect(ctx, CARD_PAD, y, INNER_WIDTH, 60, 16, PALETTE.surface);
+    setFont(ctx, 18, 600);
+    ctx.fillStyle = PALETTE.textMuted;
+    ctx.fillText(ellipsize(ctx, L.qcMinRulesHint, INNER_WIDTH - 40), CARD_PAD + 20, y + 36);
+    y += 80;
+  } else {
+    // No radar (qcRules off): show big audited/low summary tiles
+    const gap = 16;
+    const tw = (INNER_WIDTH - gap) / 2;
+    drawCleanTile(ctx, CARD_PAD, y, tw, 148, {
+      id: 'qc_audited',
+      label: L.kpiAudited,
+      value: String(data.qcAnalyzedCalls),
+      status: 'neutral',
+    });
+    drawCleanTile(ctx, CARD_PAD + tw + gap, y, tw, 148, {
+      id: 'qc_low',
+      label: L.kpiLowCalls,
+      value: String(data.qcLowCalls),
+      status: data.qcLowCalls > 0 ? 'risk' : 'good',
+    });
+    y += 180;
   }
 
-  // === Rules Compliance Bars ===
-  if (showRules) {
-    curY = drawSectionHeader(
-      ctx,
-      CARD_PAD,
-      curY,
-      INNER_WIDTH,
-      L.secRules,
-      'sales',
-      'list_checks',
-      `${allRules.length}`
-    );
+  // === Top 3 Weakest Rules (or top mistakes if no rules) ===
+  const sortedWeak = [...data.radarAxes].sort((a, b) => a.percent - b.percent);
+  const rulesMaxY = CARD_HEIGHT - 84 - anomalyStripH;
 
-    const rowH = 64;
-    pageRules.forEach((rule) => {
-      const pc = getScoreColor(rule.percent);
-      fillRoundRect(ctx, CARD_PAD, curY, INNER_WIDTH, rowH, 14, PALETTE.surface);
-      strokeRoundRect(ctx, CARD_PAD, curY, INNER_WIDTH, rowH, 14, PALETTE.border, 1.3);
+  if (sections.qcRules && sortedWeak.length > 0) {
+    setFont(ctx, 18, 600);
+    ctx.fillStyle = PALETTE.textMuted;
+    ctx.fillText(L.qcWeakRulesTitle, CARD_PAD, y);
 
-      // Left icon dot
-      const icName = rule.percent >= 75 ? 'check_circle' : rule.percent >= 50 ? 'alert_triangle' : 'alert_circle';
-      drawCardIcon(ctx, icName, CARD_PAD + 16, curY + 14, 20, pc.main, 2.2);
+    const hiddenCount = Math.max(0, sortedWeak.length - 3);
+    if (hiddenCount > 0) {
+      ctx.textAlign = 'right';
+      ctx.fillText(L.moreCount(hiddenCount), CARD_WIDTH - CARD_PAD, y);
+      ctx.textAlign = 'left';
+    }
 
-      // Rule title
-      setFont(ctx, 17, 700);
+    y += 28;
+    const shown = sortedWeak.slice(0, 3);
+    const step = Math.min(62, Math.floor((rulesMaxY - y) / Math.max(1, shown.length)));
+
+    shown.forEach((ax) => {
+      const pc = getScoreColors(ax.percent);
+      setFont(ctx, 20, 600);
       ctx.fillStyle = PALETTE.text;
-      ctx.fillText(ellipsize(ctx, rule.label, INNER_WIDTH - 240), CARD_PAD + 46, curY + 29);
+      ctx.fillText(ellipsize(ctx, ax.label, INNER_WIDTH - 96), CARD_PAD, y + 4);
 
-      // Right percent + counts
-      setFont(ctx, 19, 800);
+      setFont(ctx, 20, 800);
       ctx.fillStyle = pc.text;
       ctx.textAlign = 'right';
-      ctx.fillText(`${Math.round(rule.percent)}%`, CARD_PAD + INNER_WIDTH - 18, curY + 29);
+      ctx.fillText(`${Math.round(ax.percent)}%`, CARD_WIDTH - CARD_PAD, y + 4);
+      ctx.textAlign = 'left';
 
-      setFont(ctx, 14, 500);
+      drawProgressBar(ctx, CARD_PAD, y + 18, INNER_WIDTH, 12, ax.percent, pc.dot, '#f1f5f9', ax.teamAvgPercent);
+      y += Math.max(52, step);
+    });
+  } else if (sections.qcMistakes && data.mistakes.length > 0) {
+    setFont(ctx, 18, 600);
+    ctx.fillStyle = PALETTE.textMuted;
+    ctx.fillText(L.qcMistakesTitle, CARD_PAD, y);
+    const hiddenCount = Math.max(0, data.mistakes.length - 3);
+    if (hiddenCount > 0) {
+      ctx.textAlign = 'right';
+      ctx.fillText(L.moreCount(hiddenCount), CARD_WIDTH - CARD_PAD, y);
+      ctx.textAlign = 'left';
+    }
+    y += 28;
+    data.mistakes.slice(0, 3).forEach((ms) => {
+      setFont(ctx, 20, 600);
+      ctx.fillStyle = PALETTE.text;
+      ctx.fillText(ellipsize(ctx, ms.mistake, INNER_WIDTH - 90), CARD_PAD, y + 8);
+      setFont(ctx, 20, 800);
+      ctx.fillStyle = PALETTE.risk;
+      ctx.textAlign = 'right';
+      ctx.fillText(`×${ms.count}`, CARD_WIDTH - CARD_PAD, y + 8);
+      ctx.textAlign = 'left';
+      y += 48;
+    });
+  }
+
+  // === Compact Anomaly Footer Strip (ONLY if anomalies enabled & > 0) ===
+  if (showAnomalyStrip) {
+    const stripY = CARD_HEIGHT - 168;
+    ctx.strokeStyle = PALETTE.border;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(CARD_PAD, stripY);
+    ctx.lineTo(CARD_WIDTH - CARD_PAD, stripY);
+    ctx.stroke();
+
+    const stripItems = [
+      { label: L.lblAnomalies, value: data.anomalyDealsCount, color: data.anomalyDealsCount > 0 ? PALETTE.risk : PALETTE.text },
+      { label: L.lblFault, value: data.managerFaultCount, color: data.managerFaultCount > 0 ? PALETTE.risk : PALETTE.text },
+      { label: L.lblStale, value: data.staleLeads, color: data.staleLeads > 0 ? PALETTE.warn : PALETTE.textMuted },
+    ];
+    const colW = INNER_WIDTH / 3;
+    stripItems.forEach((it, idx) => {
+      const cx = CARD_PAD + idx * colW;
+      setFont(ctx, 28, 800);
+      ctx.fillStyle = it.color;
+      ctx.fillText(String(it.value), cx, stripY + 42);
+      setFont(ctx, 18, 600);
+      ctx.fillStyle = PALETTE.textMuted;
+      ctx.fillText(it.label, cx, stripY + 70);
+    });
+  }
+
+  drawCleanFooter(ctx, data.brandName, data.generatedAt);
+  return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
+}
+
+/**
+ * Continuation page for full_report mode — max 6 crisp 19–20px items per 800 × 1000 card.
+ */
+export function renderQcContinuationPage(
+  data: ManagerShiftReportData,
+  items: ContinuationItem[],
+  pageIndex: number,
+  totalExtraPages: number
+): { canvas: HTMLCanvasElement; width: number; height: number } {
+  const L = getReportLabels(data.lang);
+  const slice = items.slice(
+    pageIndex * QC_EXTRA_ITEMS_PER_PAGE,
+    (pageIndex + 1) * QC_EXTRA_ITEMS_PER_PAGE
+  );
+
+  const { canvas, ctx } = createHiResCanvas(CARD_WIDTH, CARD_HEIGHT, EXPORT_SCALE);
+  drawCardBase(ctx);
+
+  let y = 52;
+  const pageText = L.pageOf(pageIndex + 2, totalExtraPages + 1);
+  setFont(ctx, 18, 600);
+  const pw = Math.ceil(ctx.measureText(pageText).width + 28);
+
+  setFont(ctx, 34, 800);
+  ctx.fillStyle = PALETTE.text;
+  ctx.fillText(ellipsize(ctx, data.managerName, INNER_WIDTH - pw - 16), CARD_PAD, y + 26);
+  drawSimplePill(ctx, CARD_WIDTH - CARD_PAD - pw, y - 2, pageText);
+
+  y += 58;
+  const hasRules = slice.some((x) => x.kind === 'rule');
+  const hasMistakes = slice.some((x) => x.kind === 'mistake');
+  const subLabel =
+    hasRules && hasMistakes
+      ? `${L.qcRulesTitle} · ${L.qcMistakesTitle}`
+      : hasMistakes
+      ? L.qcMistakesTitle
+      : L.qcRulesTitle;
+  setFont(ctx, 20, 500);
+  ctx.fillStyle = PALETTE.textMuted;
+  ctx.fillText(subLabel, CARD_PAD, y);
+
+  y += 38;
+  const rowH = 112;
+
+  slice.forEach((item, idx) => {
+    const ry = y + idx * rowH;
+
+    if (item.kind === 'rule') {
+      const pct = item.percent ?? 0;
+      const pc = getScoreColors(pct);
+
+      setFont(ctx, 20, 700);
+      ctx.fillStyle = PALETTE.text;
+      ctx.fillText(ellipsize(ctx, item.title, INNER_WIDTH - 104), CARD_PAD, ry + 24);
+
+      setFont(ctx, 22, 800);
+      ctx.fillStyle = pc.text;
+      ctx.textAlign = 'right';
+      ctx.fillText(`${Math.round(pct)}%`, CARD_WIDTH - CARD_PAD, ry + 25);
+      ctx.textAlign = 'left';
+
+      drawProgressBar(ctx, CARD_PAD, ry + 42, INNER_WIDTH, 14, pct, pc.dot, '#f1f5f9', item.teamAvgPercent);
+
+      setFont(ctx, 18, 500);
       ctx.fillStyle = PALETTE.textMuted;
       const meta =
-        rule.teamAvgPercent != null
-          ? `${L.passedOf(rule.passedCount, rule.totalCount)} · ${L.teamShort(Math.round(rule.teamAvgPercent))}`
-          : L.passedOf(rule.passedCount, rule.totalCount);
-      ctx.fillText(meta, CARD_PAD + INNER_WIDTH - 18, curY + 51);
-      ctx.textAlign = 'left';
+        item.teamAvgPercent != null
+          ? `${L.passedOf(item.passedCount ?? 0, item.totalCount ?? 0)} · ${L.teamShort(Math.round(item.teamAvgPercent))}`
+          : L.passedOf(item.passedCount ?? 0, item.totalCount ?? 0);
+      ctx.fillText(meta, CARD_PAD, ry + 82);
+    } else {
+      fillRoundRect(ctx, CARD_PAD, ry + 6, INNER_WIDTH, 86, 16, PALETTE.surface);
+      strokeRoundRect(ctx, CARD_PAD, ry + 6, INNER_WIDTH, 86, 16, PALETTE.border, 1.25);
 
-      // Progress bar with team marker
-      drawProgressBar(
-        ctx,
-        CARD_PAD + 46,
-        curY + 42,
-        INNER_WIDTH - 280,
-        10,
-        rule.percent,
-        pc.main,
-        '#e2e8f0',
-        rule.teamAvgPercent
-      );
-
-      curY += rowH + 10;
-    });
-
-    if (hiddenRulesCount > 0) {
-      setFont(ctx, 16, 700);
-      ctx.fillStyle = ACCENTS.qc.main;
-      ctx.fillText(L.moreCount(hiddenRulesCount), CARD_PAD + 4, curY + 16);
-      curY += 28;
-    }
-
-    curY += 16;
-  }
-
-  // === Top Mistakes ===
-  if (showMistakes) {
-    curY = drawSectionHeader(
-      ctx,
-      CARD_PAD,
-      curY,
-      INNER_WIDTH,
-      L.secMistakes,
-      'risk',
-      'alert_circle',
-      `${data.mistakes.length}`
-    );
-
-    const maxShow = 6;
-    const shown = data.mistakes.slice(0, maxShow);
-    const colGap = 14;
-    const cardW = (INNER_WIDTH - colGap) / 2;
-    const cardH = 62;
-
-    shown.forEach((ms, idx) => {
-      const col = idx % 2;
-      const row = Math.floor(idx / 2);
-      const x = CARD_PAD + col * (cardW + colGap);
-      const y = curY + row * (cardH + 12);
-
-      fillRoundRect(ctx, x, y, cardW, cardH, 14, '#fff5f5');
-      strokeRoundRect(ctx, x, y, cardW, cardH, 14, '#fecaca', 1.3);
-      drawCardIcon(ctx, 'alert_triangle', x + 14, y + 20, 20, '#dc2626', 2.1);
-
-      setFont(ctx, 16, 600);
+      const lines = wrapLines(ctx, item.title, INNER_WIDTH - 130, 2);
+      setFont(ctx, 20, 600);
       ctx.fillStyle = PALETTE.text;
-      ctx.fillText(ellipsize(ctx, ms.mistake, cardW - 108), x + 44, y + 36);
+      const startY = lines.length > 1 ? ry + 40 : ry + 56;
+      lines.forEach((line, li) => {
+        ctx.fillText(line, CARD_PAD + 24, startY + li * 26);
+      });
 
-      fillRoundRect(ctx, x + cardW - 56, y + 16, 44, 30, 10, '#fee2e2');
-      setFont(ctx, 15, 800);
-      ctx.fillStyle = '#b91c1c';
-      ctx.textAlign = 'center';
-      ctx.fillText(`×${ms.count}`, x + cardW - 34, y + 36);
+      setFont(ctx, 22, 800);
+      ctx.fillStyle = PALETTE.risk;
+      ctx.textAlign = 'right';
+      ctx.fillText(`×${item.count ?? 0}`, CARD_WIDTH - CARD_PAD - 24, ry + 56);
       ctx.textAlign = 'left';
-    });
-
-    const rowsCount = Math.ceil(shown.length / 2);
-    curY += rowsCount * cardH + Math.max(0, rowsCount - 1) * 12;
-
-    const rem = data.mistakes.length - maxShow;
-    if (rem > 0) {
-      setFont(ctx, 15, 700);
-      ctx.fillStyle = ACCENTS.risk.main;
-      ctx.fillText(L.moreCount(rem), CARD_PAD + 4, curY + 20);
     }
-  }
 
-  drawCardFooter(ctx, CARD_WIDTH, logicalH, data.brandName, data.generatedAt, L.secQc, logoImg);
+    if (idx < slice.length - 1 && item.kind === 'rule') {
+      ctx.strokeStyle = PALETTE.border;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(CARD_PAD, ry + rowH - 8);
+      ctx.lineTo(CARD_WIDTH - CARD_PAD, ry + rowH - 8);
+      ctx.stroke();
+    }
+  });
 
-  return { canvas, width: CARD_WIDTH, height: logicalH };
+  drawCleanFooter(ctx, data.brandName, data.generatedAt);
+  return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
 }

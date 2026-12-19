@@ -221,9 +221,14 @@ export default function ExportManagersModal({
   const planSummaryText = useMemo(() => {
     if (planned.total === 0) return t('mgr_export_plan_empty');
     const parts: string[] = [];
-    if (planned.teamCards > 0) parts.push(t('mgr_export_plan_team', { count: planned.teamCards }));
-    if (planned.managerCards > 0) parts.push(t('mgr_export_plan_managers', { count: planned.managerCards }));
-    if (planned.qcCards > 0) parts.push(t('mgr_export_plan_qc', { count: planned.qcCards }));
+    if (planned.teamCrmCards > 0)
+      parts.push(t('mgr_export_plan_team_crm', { count: planned.teamCrmCards }));
+    if (planned.teamQcCards > 0)
+      parts.push(t('mgr_export_plan_team_qc', { count: planned.teamQcCards }));
+    if (planned.managerCrmCards > 0)
+      parts.push(t('mgr_export_plan_managers_crm', { count: planned.managerCrmCards }));
+    if (planned.moduleCards > 0)
+      parts.push(t('mgr_export_plan_modules', { count: planned.moduleCards }));
     const tail =
       format === 'pdf'
         ? t('mgr_export_plan_total_pdf', { count: planned.total })
@@ -268,7 +273,7 @@ export default function ExportManagersModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-6xl w-full border border-slate-200 dark:border-slate-800 flex flex-col max-h-[94vh] overflow-hidden"
+        className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl max-w-[1280px] w-full border border-slate-200 dark:border-slate-800 flex flex-col max-h-[95vh] overflow-hidden"
       >
         {/* Header */}
         <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/30 shrink-0">
@@ -299,7 +304,7 @@ export default function ExportManagersModal({
         <div className="flex-1 overflow-y-auto p-4 sm:p-5">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
             {/* Left: Controls */}
-            <div className="lg:col-span-5 space-y-4">
+            <div className="lg:col-span-4 space-y-4">
               {/* Presets */}
               <div className="space-y-2">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
@@ -533,7 +538,7 @@ export default function ExportManagersModal({
             </div>
 
             {/* Right: Live Card Preview Carousel */}
-            <div className="lg:col-span-7 flex flex-col gap-2">
+            <div className="lg:col-span-8 flex flex-col gap-2">
               <ExportPreviewCarousel
                 cards={previewCards}
                 format={format}

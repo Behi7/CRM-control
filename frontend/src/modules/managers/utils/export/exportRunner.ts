@@ -1,13 +1,23 @@
 import { jsPDF } from 'jspdf';
-import { loadLogoImage } from './drawHelpers';
-import { renderManagerCard } from './drawManagerCard';
-import { countQcCardPages, renderQcCardPage } from './drawQcCard';
+import { renderManagerCrmCard } from './drawManagerCard';
+import {
+  QC_EXTRA_ITEMS_PER_PAGE,
+  buildQcContinuationItems,
+  renderManagerModulesCard,
+  renderQcContinuationPage,
+} from './drawQcCard';
 import { buildShiftReportBundle, getReportLabels } from './reportData';
-import { countTeamSummaryPages, renderTeamSummaryPage } from './drawSummaryCard';
+import {
+  countTeamSummaryPages,
+  renderTeamCrmSummaryPage,
+  renderTeamQcSummaryPage,
+} from './drawSummaryCard';
 import {
   ExportFormat,
   ExportGenerationOptions,
+  ExportPreset,
   ExportSections,
+  ManagerShiftReportData,
   RenderedExportCard,
   cardToBlob,
   getDefaultPreset,
@@ -39,12 +49,11 @@ export function slugifyFilePart(input: string, fallback = 'item'): string {
 }
 
 export function resolveEffectiveSections(options: ExportGenerationOptions): {
-  preset: NonNullable<ExportGenerationOptions['preset']>;
+  preset: ExportPreset;
   sections: ExportSections;
 } {
   const preset = options.preset ?? getDefaultPreset(options.managers.length);
   const base = options.sections ?? getPresetSections(preset, options);
-  // Enforce capability guards so disabled modules never produce empty sections
   const sections: ExportSections = {
     ...base,
     anomalies: base.anomalies && options.anomalyAvailable,
@@ -55,63 +64,89 @@ export function resolveEffectiveSections(options: ExportGenerationOptions): {
   return { preset, sections };
 }
 
-function hasAnyManagerSection(sections: ExportSections): boolean {
-  return (
-    sections.sales ||
-    sections.tasks ||
-    sections.calls ||
-    sections.anomalies ||
-    sections.lossReasons ||
-    sections.qcSummary ||
-    sections.qcRules ||
-    sections.qcMistakes
-  );
+function hasAnyCrmSection(sections: ExportSections): boolean {
+  return sections.sales || sections.tasks || sections.calls || sections.lossReasons;
+}
+
+function hasAnyQcSection(sections: ExportSections): boolean {
+  return sections.qcSummary || sections.qcRules || sections.qcMistakes;
+}
+
+function shouldRenderManagerModuleCard(
+  m: ManagerShiftReportData,
+  sections: ExportSections,
+  preset: ExportPreset
+): boolean {
+  if (preset === 'qc_only') return true;
+  const wantQc = hasAnyQcSection(sections) && m.qcAvailable && m.qcHasData;
+  const wantAnom =
+    sections.anomalies &&
+    m.anomalyAvailable &&
+    (m.anomalyDealsCount > 0 || m.managerFaultCount > 0);
+  return wantQc || wantAnom;
+}
+
+function shouldRenderTeamQcCard(
+  preset: ExportPreset,
+  sections: ExportSections,
+  hasTeamQcData: boolean
+): boolean {
+  if (!hasTeamQcData || !sections.qcSummary) return false;
+  if (preset === 'team_only') return false;
+  if (preset === 'managers_only') return false;
+  return preset === 'team_and_managers' || preset === 'full_report' || preset === 'qc_only';
 }
 
 export interface PlannedCardCount {
-  teamCards: number;
-  managerCards: number;
-  qcCards: number;
+  teamCrmCards: number;
+  teamQcCards: number;
+  managerCrmCards: number;
+  moduleCards: number;
   total: number;
 }
 
 export function countPlannedCards(options: ExportGenerationOptions): PlannedCardCount {
   if (options.managers.length === 0) {
-    return { teamCards: 0, managerCards: 0, qcCards: 0, total: 0 };
+    return { teamCrmCards: 0, teamQcCards: 0, managerCrmCards: 0, moduleCards: 0, total: 0 };
   }
+
   const { preset, sections } = resolveEffectiveSections(options);
+  const bundle = buildShiftReportBundle(options);
 
-  const teamCards = sections.teamSummary ? countTeamSummaryPages(options.managers.length) : 0;
+  const teamCrmCards =
+    preset !== 'qc_only' && sections.teamSummary
+      ? countTeamSummaryPages(bundle.team.rows.length)
+      : 0;
 
-  let managerCards = 0;
-  let qcCards = 0;
+  const teamQcCards = shouldRenderTeamQcCard(preset, sections, bundle.team.hasTeamQcData)
+    ? countTeamSummaryPages(bundle.team.qcRows.length)
+    : 0;
 
-  if (preset === 'qc_only') {
-    for (const m of options.managers) {
-      const rulesCount = m.calls?.rulesCompliance?.length || 0;
-      if (rulesCount > 0 || options.qcAvailable) {
-        qcCards += 1;
-      }
+  let managerCrmCards = 0;
+  let moduleCards = 0;
+
+  bundle.managers.forEach((m) => {
+    if (preset !== 'qc_only' && hasAnyCrmSection(sections)) {
+      managerCrmCards += 1;
     }
-  } else if (hasAnyManagerSection(sections)) {
-    const anyQcEnabled = sections.qcSummary || sections.qcRules || sections.qcMistakes;
-    for (const m of options.managers) {
-      managerCards += 1;
-      if (preset === 'full_report' && options.qcAvailable && anyQcEnabled) {
-        const rulesLen = m.calls?.rulesCompliance?.length || 0;
-        const hasMistakes = (m.calls?.topMistakes?.length || 0) > 0;
-        if (rulesLen > 0 || hasMistakes) {
-          qcCards += sections.qcRules ? Math.max(1, Math.ceil(rulesLen / 8)) : 1;
+
+    if (shouldRenderManagerModuleCard(m, sections, preset)) {
+      moduleCards += 1;
+      if (preset === 'full_report' && m.qcAvailable && m.qcHasData) {
+        const contItems = buildQcContinuationItems(m, sections);
+        if (contItems.length > 0) {
+          moduleCards += Math.ceil(contItems.length / QC_EXTRA_ITEMS_PER_PAGE);
         }
       }
     }
-  }
+  });
 
   return {
-    teamCards,
-    managerCards,
-    qcCards,
-    total: teamCards + managerCards + qcCards,
+    teamCrmCards,
+    teamQcCards,
+    managerCrmCards,
+    moduleCards,
+    total: teamCrmCards + teamQcCards + managerCrmCards + moduleCards,
   };
 }
 
@@ -123,7 +158,7 @@ function makeCardRecord(
   kind: RenderedExportCard['kind'],
   rendered: { canvas: HTMLCanvasElement; width: number; height: number }
 ): RenderedExportCard {
-  const dataUrl = rendered.canvas.toDataURL('image/jpeg', 0.9);
+  const dataUrl = rendered.canvas.toDataURL('image/jpeg', 0.92);
   return {
     id,
     fileName: baseName,
@@ -139,8 +174,8 @@ function makeCardRecord(
 }
 
 /**
- * Generates crisp standalone cards in exact Telegram sendMediaGroup album order:
- * 00_komanda_<date>, 01_<slug>_<date>, 02_<slug>_<date>, ...
+ * Generates ultra-clean 800×1000 (1600×2000px) cards split into Pure CRM vs Our Modules,
+ * ordered for direct Telegram sendMediaGroup album posting.
  */
 export async function generateExportCards(
   options: ExportGenerationOptions
@@ -150,24 +185,23 @@ export async function generateExportCards(
   const { preset, sections } = resolveEffectiveSections(options);
   const bundle = buildShiftReportBundle(options);
   const L = getReportLabels(bundle.lang);
-  const logoImg = await loadLogoImage();
   const dateStamp = bundle.dateStamp;
   const cards: RenderedExportCard[] = [];
 
-  // 1. Team summary leaderboard card(s)
-  if (sections.teamSummary) {
+  // 1. Team CRM Card(s)
+  if (preset !== 'qc_only' && sections.teamSummary) {
     const teamPages = countTeamSummaryPages(bundle.team.rows.length);
     for (let p = 0; p < teamPages; p++) {
-      const rendered = renderTeamSummaryPage(bundle.team, p, teamPages, logoImg);
+      const rendered = renderTeamCrmSummaryPage(bundle.team, p, teamPages);
       const baseName =
         teamPages > 1
-          ? `00_komanda_${p + 1}_${dateStamp}`
-          : `00_komanda_${dateStamp}`;
+          ? `00_komanda_crm_${p + 1}_${dateStamp}`
+          : `00_komanda_crm_${dateStamp}`;
       cards.push(
         makeCardRecord(
-          `team-${p}`,
+          `team-crm-${p}`,
           baseName,
-          teamPages > 1 ? `00 ${L.shiftSummary} (${p + 1}/${teamPages})` : `00 ${L.shiftSummary}`,
+          teamPages > 1 ? `00 CRM (${p + 1}/${teamPages})` : '00 CRM',
           bundle.periodLabel,
           'team',
           rendered
@@ -176,78 +210,90 @@ export async function generateExportCards(
     }
   }
 
-  // Sort managers identically to team leaderboard so numbering matches 01, 02, ...
+  // 2. Team QC Card(s) — ONLY when at least 1 selected manager has QC data
+  if (shouldRenderTeamQcCard(preset, sections, bundle.team.hasTeamQcData)) {
+    const qcPages = countTeamSummaryPages(bundle.team.qcRows.length);
+    for (let p = 0; p < qcPages; p++) {
+      const rendered = renderTeamQcSummaryPage(bundle.team, p, qcPages);
+      const baseName =
+        qcPages > 1
+          ? `00_komanda_okk_${p + 1}_${dateStamp}`
+          : `00_komanda_okk_${dateStamp}`;
+      cards.push(
+        makeCardRecord(
+          `team-qc-${p}`,
+          baseName,
+          qcPages > 1 ? `00 ${L.qcScoreLabel} (${p + 1}/${qcPages})` : `00 ${L.qcScoreLabel}`,
+          L.qcPill,
+          'team_qc',
+          rendered
+        )
+      );
+    }
+  }
+
+  // Order managers consistently with leaderboard
   const rankOrder = new Map<number, number>();
   bundle.team.rows.forEach((r) => rankOrder.set(r.managerId, r.rank));
   const orderedManagers = [...bundle.managers].sort(
     (a, b) => (rankOrder.get(a.managerId) ?? 999) - (rankOrder.get(b.managerId) ?? 999)
   );
 
-  // 2. Per-manager cards & dedicated QC cards
+  // 3. Per-Manager CRM + Modules split cards
   orderedManagers.forEach((mData, idx) => {
     const numPrefix = String(idx + 1).padStart(2, '0');
     const slug = slugifyFilePart(mData.managerName, `manager_${mData.managerId}`);
 
-    if (preset === 'qc_only') {
-      const rendered = renderQcCardPage(mData, sections, logoImg, {
-        pageIndex: 0,
-        totalPages: 1,
-        paginateAllRules: false,
-      });
+    // Card 1: Pure CRM
+    if (preset !== 'qc_only' && hasAnyCrmSection(sections)) {
+      const rendered = renderManagerCrmCard(mData, sections);
       cards.push(
         makeCardRecord(
-          `qc-${mData.managerId}-0`,
-          `${numPrefix}_${slug}_okk_${dateStamp}`,
+          `mgr-crm-${mData.managerId}`,
+          `${numPrefix}_${slug}_crm_${dateStamp}`,
           `${numPrefix} ${mData.managerName}`,
-          L.secQc,
-          'qc',
-          rendered
-        )
-      );
-      return;
-    }
-
-    if (hasAnyManagerSection(sections)) {
-      const rendered = renderManagerCard(mData, sections, logoImg, {
-        isExpandedMode: preset === 'full_report',
-      });
-      cards.push(
-        makeCardRecord(
-          `mgr-${mData.managerId}`,
-          `${numPrefix}_${slug}_${dateStamp}`,
-          `${numPrefix} ${mData.managerName}`,
-          mData.statusLabel,
+          'CRM',
           'manager',
           rendered
         )
       );
     }
 
-    const anyQcEnabled = sections.qcSummary || sections.qcRules || sections.qcMistakes;
-    if (
-      preset === 'full_report' &&
-      mData.qcAvailable &&
-      anyQcEnabled &&
-      (mData.radarAxes.length > 0 || mData.mistakes.length > 0)
-    ) {
-      const qcPages = countQcCardPages(mData, sections, true);
-      for (let p = 0; p < qcPages; p++) {
-        const rendered = renderQcCardPage(mData, sections, logoImg, {
-          pageIndex: p,
-          totalPages: qcPages,
-          paginateAllRules: true,
-        });
-        const suffix = qcPages > 1 ? `okk_${p + 1}` : 'okk';
-        cards.push(
-          makeCardRecord(
-            `qc-${mData.managerId}-${p}`,
-            `${numPrefix}_${slug}_${suffix}_${dateStamp}`,
-            `${numPrefix} ${mData.managerName} · ОКК${qcPages > 1 ? ` (${p + 1}/${qcPages})` : ''}`,
-            L.secQc,
-            'qc',
-            rendered
-          )
-        );
+    // Card 2: Modules / QC (skipped completely if no module data!)
+    if (shouldRenderManagerModuleCard(mData, sections, preset)) {
+      const hasAnomOnly = !(mData.qcAvailable && mData.qcHasData) && mData.hasAnomalyActivity;
+      const suffix = hasAnomOnly ? 'modules' : 'okk';
+      const rendered = renderManagerModulesCard(mData, sections, {
+        isExplicitQcOnly: preset === 'qc_only',
+      });
+      cards.push(
+        makeCardRecord(
+          `mgr-mod-${mData.managerId}-0`,
+          `${numPrefix}_${slug}_${suffix}_${dateStamp}`,
+          `${numPrefix} ${mData.managerName} · ${hasAnomOnly ? L.modulesPill : L.qcScoreLabel}`,
+          L.qcPill,
+          'qc',
+          rendered
+        )
+      );
+
+      // Extra continuation pages in full_report mode (max 6 items/page)
+      if (preset === 'full_report' && mData.qcAvailable && mData.qcHasData) {
+        const contItems = buildQcContinuationItems(mData, sections);
+        const extraPages = Math.ceil(contItems.length / QC_EXTRA_ITEMS_PER_PAGE);
+        for (let p = 0; p < extraPages; p++) {
+          const contRendered = renderQcContinuationPage(mData, contItems, p, extraPages);
+          cards.push(
+            makeCardRecord(
+              `mgr-mod-${mData.managerId}-cont-${p}`,
+              `${numPrefix}_${slug}_okk_${p + 2}_${dateStamp}`,
+              `${numPrefix} ${mData.managerName} · ${L.qcScoreLabel} (${p + 2}/${extraPages + 1})`,
+              L.qcRulesTitle,
+              'qc',
+              contRendered
+            )
+          );
+        }
       }
     }
   });
@@ -334,7 +380,7 @@ export function exportCardsToPdf(
 
   const a4W = 210;
   const a4H = 297;
-  const margin = 8;
+  const margin = 10;
   const maxW = a4W - margin * 2;
   const maxH = a4H - margin * 2;
 
