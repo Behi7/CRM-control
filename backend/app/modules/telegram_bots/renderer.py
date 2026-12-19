@@ -14,8 +14,8 @@ CARD_H = 600
 SCALE = 2
 PX_W = CARD_W * SCALE
 PX_H = CARD_H * SCALE
-PAD = 26
-INNER_W = CARD_W - PAD * 2  # 908
+PAD = 28
+INNER_W = CARD_W - PAD * 2  # 904
 QC_EXTRA_ITEMS_PER_PAGE = 8
 MAX_TELEGRAM_ALBUM_CARDS = 10
 
@@ -257,16 +257,16 @@ def _get_labels(lang: str) -> Dict[str, Any]:
             "lbl_total_dur": "Jami vaqt",
             "lbl_avg_talk": "O'rt. suhbat",
             "lbl_no_task": "Vazifasiz",
-            "lbl_overdue": "Muddati o'tgan",
+            "lbl_overdue": "Kechikkan",
             "lbl_tasks": "Bajarildi",
             "lbl_skips": "Sakrashlar",
             "lbl_fields": "Maydonlar",
-            "loss_title": "Rad etish sabablari",
+            "loss_title": "RAD ETISH SABABLARI",
             "unit_pcs": "ta",
             "more_count": lambda n: f"Yana {n} ta",
-            "qc_pill": "OKK",
-            "modules_pill": "OKK va anomaliyalar",
-            "anom_title": "Anomaliyalar",
+            "qc_pill": "SIFAT NAZORATI (OKK)",
+            "modules_pill": "OKK VA ANOMALIYALAR",
+            "anom_title": "ANOMALIYALAR",
             "qc_score_label": "ball",
             "lbl_anomalies": "Anomaliyalar",
             "lbl_fault": "Menejer aybi",
@@ -308,12 +308,12 @@ def _get_labels(lang: str) -> Dict[str, Any]:
         "lbl_tasks": "Выполнено",
         "lbl_skips": "Пропуски",
         "lbl_fields": "Поля",
-        "loss_title": "Причины отказа",
+        "loss_title": "ПРИЧИНЫ ОТКАЗА",
         "unit_pcs": "шт.",
         "more_count": lambda n: f"Ещё {n}",
-        "qc_pill": "ОКК",
-        "modules_pill": "ОКК и аномалии",
-        "anom_title": "Аномалии",
+        "qc_pill": "КОНТРОЛЬ КАЧЕСТВА",
+        "modules_pill": "ОКК И АНОМАЛИИ",
+        "anom_title": "АНОМАЛИИ",
         "qc_score_label": "балл",
         "lbl_anomalies": "Аномалии",
         "lbl_fault": "Вина менеджера",
@@ -534,11 +534,54 @@ def _new_card() -> Tuple[Image.Image, ImageDraw.ImageDraw]:
     return img, draw
 
 
+def _draw_card_header(
+    draw: ImageDraw.ImageDraw,
+    canvas: Image.Image,
+    manager_name: str,
+    period_label: str,
+    *,
+    badge_text: Optional[str] = None,
+    badge_fg: Optional[str] = None,
+    badge_bg: Optional[str] = None,
+    badge_border: Optional[str] = None,
+    badge_size: float = 13.0,
+) -> None:
+    """Unified outer header frame (y=0..68) identical across all card types."""
+    # Single right-aligned calendar date pill
+    date_w = _pill(
+        draw, canvas, CARD_W - PAD, 34, period_label, 12.5,
+        TEXT_SECONDARY, SURFACE, BORDER,
+        icon="calendar", icon_color=TEXT_MUTED, icon_size=13,
+        bold=True, pad_x=11, h=28, align="right",
+    )
+    right_used = date_w
+    # Optional badge (e.g., QC score or continuation page number) neatly to the left of date pill
+    if badge_text:
+        bw = _pill(
+            draw, canvas, CARD_W - PAD - date_w - 10, 34, badge_text, badge_size,
+            badge_fg or TEXT_SECONDARY, badge_bg or SURFACE, badge_border or BORDER,
+            bold=True, pad_x=12, h=30, align="right",
+        )
+        right_used += 10 + bw
+
+    name_max_w = INNER_W - right_used - 20
+    mgr_raw = str(manager_name or "—")
+    name_size = 25.0
+    while name_size > 18.5 and _measure_w(draw, mgr_raw, _font(name_size, True)) > name_max_w:
+        name_size -= 1.0
+    _text(
+        draw, PAD, 34,
+        _ellipsize(draw, mgr_raw, _font(name_size, True), name_max_w),
+        name_size, TEXT, bold=True, anchor_y="m",
+    )
+    _line(draw, PAD, 68, CARD_W - PAD, 68, BORDER, 1.2)
+
+
 def _draw_footer(draw: ImageDraw.ImageDraw, brand_name: str, date_label: Optional[str] = None) -> None:
-    _line(draw, PAD, 556, CARD_W - PAD, 556, BORDER, 1.0)
-    _text(draw, PAD, 576, brand_name, 12.5, TEXT_MUTED, bold=True, anchor_y="m")
+    _line(draw, PAD, 552, CARD_W - PAD, 552, BORDER, 1.0)
+    _text(draw, PAD, 570, brand_name, 12.5, TEXT_MUTED, bold=True, anchor_y="m")
     if date_label:
-        _text(draw, CARD_W - PAD, 576, date_label, 12.5, TEXT_MUTED, align="right", anchor_y="m")
+        _text(draw, CARD_W - PAD, 570, date_label, 12.5, TEXT_MUTED, align="right", anchor_y="m")
 
 
 def _draw_progress_bar(
@@ -621,20 +664,8 @@ def render_manager_crm_card(
     L = _get_labels(lang)
     img, draw = _new_card()
 
-    # Header (y=0..66) with calendar icon pill
-    pill_w = _pill(
-        draw, img, CARD_W - PAD, 33, period_label, 12.5,
-        TEXT_SECONDARY, SURFACE, BORDER,
-        icon="calendar", icon_color=TEXT_MUTED, icon_size=13,
-        bold=True, pad_x=11, h=28, align="right",
-    )
-    name_max_w = INNER_W - pill_w - 20
-    mgr_raw = str(mgr.get("managerName") or "—")
-    name_size = 25.0
-    while name_size > 19 and _measure_w(draw, mgr_raw, _font(name_size, True)) > name_max_w:
-        name_size -= 1.5
-    _text(draw, PAD, 33, _ellipsize(draw, mgr_raw, _font(name_size, True), name_max_w), name_size, TEXT, bold=True, anchor_y="m")
-    _line(draw, PAD, 66, CARD_W - PAD, 66, BORDER, 1.2)
+    # Unified header (y=0..68)
+    _draw_card_header(draw, img, str(mgr.get("managerName") or "—"), period_label)
 
     bands: List[str] = []
     if include_sales:
@@ -645,7 +676,7 @@ def render_manager_crm_card(
         bands.append("tasks")
 
     body_y = 82
-    body_h = 460  # y=82..542
+    body_h = 458  # y=82..540
     gap = 16
     n = len(bands)
     col_w = (INNER_W - gap * (n - 1)) / float(n)
@@ -981,39 +1012,23 @@ def render_manager_modules_card(
     mistakes: List[Dict[str, Any]] = calls.get("topMistakes") or []
     has_team_avg = bool(mgr.get("hasTeamAvg"))
 
-    # Header (y=0..68)
-    score_block_w = 132 if want_qc else 0
+    # Unified header (y=0..68): manager name left, optional QC score badge left of single date pill right
     if want_qc:
         sc_fg, _, sc_bg, sc_bd, _ = _score_theme(qc_score)
         score_str = f"{qc_score:.0f}" if qc_score > 0 else "—"
-        _round_rect(draw, CARD_W - PAD - 116, 11, 116, 48, 12, fill=sc_bg, outline=sc_bd, width=1.2)
-        _text(draw, CARD_W - PAD - 58, 28, score_str, 26, sc_fg, bold=True, align="center", anchor_y="m")
-        _text(draw, CARD_W - PAD - 58, 49, L["qc_score_label"], 10, sc_fg, bold=True, align="center", anchor_y="m")
+        _draw_card_header(
+            draw, img, str(mgr.get("managerName") or "—"), period_label,
+            badge_text=f"{score_str} {L['qc_score_label']}",
+            badge_fg=sc_fg, badge_bg=sc_bg, badge_border=sc_bd, badge_size=14.0,
+        )
+    else:
+        _draw_card_header(draw, img, str(mgr.get("managerName") or "—"), period_label)
 
-    name_max_w = INNER_W - score_block_w - 18
-    mgr_raw = str(mgr.get("managerName") or "—")
-    name_size = 24.0
-    while name_size > 18 and _measure_w(draw, mgr_raw, _font(name_size, True)) > name_max_w:
-        name_size -= 1.5
-    _text(draw, PAD, 23, _ellipsize(draw, mgr_raw, _font(name_size, True), name_max_w), name_size, TEXT, bold=True, anchor_y="m")
-
-    pill_label = L["modules_pill"] if (want_qc and want_anom) else (L["qc_pill"] if want_qc else L["anom_title"])
-    p_w1 = _pill(
-        draw, img, PAD, 50, pill_label, 11,
-        GOOD if want_qc else DANGER,
-        GOOD_BG if want_qc else RISK_BG,
-        GOOD_BORDER if want_qc else RISK_BORDER,
-        icon="shield_check" if want_qc else "alert_triangle",
-        icon_color=GOOD if want_qc else DANGER,
-        icon_size=12,
-        bold=True, pad_x=9, h=20,
-    )
-    _draw_icon(img, "calendar", PAD + p_w1 + 14, 50, 12, TEXT_MUTED)
-    _text(draw, PAD + p_w1 + 24, 50, period_label, 11.5, TEXT_MUTED, bold=True, anchor_y="m")
-    _line(draw, PAD, 68, CARD_W - PAD, 68, BORDER, 1.2)
-
-    # Anomaly-only 4-column horizontal KPI row
+    # Anomaly-only 4-column horizontal KPI row (inside unified body y=82..540)
     if not want_qc and want_anom:
+        _draw_icon(img, "alert_triangle", PAD + 9, 102, 16, DANGER)
+        _text(draw, PAD + 24, 102, L["anom_title"], 13.5, DANGER, bold=True, anchor_y="m")
+        _line(draw, PAD, 122, CARD_W - PAD, 122, BORDER, 1.0)
         anom_deals = int(anom.get("anomalyDealsCount") or 0)
         fault = int(anom.get("managerFaultCount") or 0)
         stale = int(mgr.get("staleLeads") or 0)
@@ -1026,20 +1041,20 @@ def render_manager_modules_card(
         ]
         gap = 16
         tw = (INNER_W - gap * 3) / 4.0
-        ty = 198
-        th = 212
+        ty = 204
+        th = 224
         for i, (lbl, val, fg, bg, bd, ico) in enumerate(items):
             tx = PAD + i * (tw + gap)
             _round_rect(draw, tx, ty, tw, th, 18, fill=bg, outline=bd, width=1.4)
-            _draw_icon(img, ico, tx + tw / 2.0, ty + 42, 20, fg)
-            _text(draw, tx + tw / 2.0, ty + 78, lbl, 14, TEXT_SECONDARY, bold=True, align="center", anchor_y="m")
-            _text(draw, tx + tw / 2.0, ty + 140, val, 52, fg, bold=True, align="center", anchor_y="m")
+            _draw_icon(img, ico, tx + tw / 2.0, ty + 46, 20, fg)
+            _text(draw, tx + tw / 2.0, ty + 84, lbl, 14, TEXT_SECONDARY, bold=True, align="center", anchor_y="m")
+            _text(draw, tx + tw / 2.0, ty + 148, val, 52, fg, bold=True, align="center", anchor_y="m")
         _draw_footer(draw, brand_name, period_label)
         return img
 
-    # Two-column executive QC split (give radar 49% width so 2-line spoke labels breathe!)
+    # Two-column executive QC split inside unified bounds (y=82..540)
     body_top = 82
-    body_bottom = 476 if want_anom else 542
+    body_bottom = 474 if want_anom else 540
     body_h = body_bottom - body_top
     col_gap = 16
     left_w = int((INNER_W - col_gap) * 0.49)
@@ -1047,16 +1062,22 @@ def render_manager_modules_card(
     left_x = PAD
     right_x = PAD + left_w + col_gap
 
-    # LEFT COLUMN: Radar chart (or horizontal bars if 1-2 rules)
+    # LEFT COLUMN: Panel header matching CRM column headers + Radar chart (or bars if 1-2 rules)
     _round_rect(draw, left_x, body_top, left_w, body_h, 18, fill=SURFACE, outline=BORDER, width=1.2)
+    _draw_icon(img, "shield_check", left_x + 26, body_top + 28, 16, GOOD)
+    _text(draw, left_x + 41, body_top + 28, L["qc_pill"], 13.5, GOOD, bold=True, anchor_y="m")
+    _line(draw, left_x + 17, body_top + 48, left_x + left_w - 17, body_top + 48, BORDER, 1.0)
+    left_inner_top = body_top + 52
+    left_inner_h = body_bottom - left_inner_top
+
     if len(rules) >= 3:
-        # Leave generous horizontal room for 2-line wrapped spoke labels
-        rad = min(84.0, (body_h - 144) / 2.0, (left_w - 235) / 2.0)
-        rad = max(62.0, rad)
+        # Leave generous room for 3-line wrapped spoke labels below panel header hairline
+        rad = min(74.0, (left_inner_h - 134) / 2.0, (left_w - 235) / 2.0)
+        rad = max(56.0, rad)
         _draw_radar_chart(
             draw, rules,
             cx=left_x + left_w / 2.0,
-            cy=body_top + (body_h - 32) / 2.0 + 4,
+            cy=left_inner_top + (left_inner_h - 28) / 2.0 + 4,
             radius=rad,
             score=qc_score,
             show_team_avg=has_team_avg,
@@ -1077,9 +1098,7 @@ def render_manager_modules_card(
             _dashed_poly(draw, [(lx, ly), (lx + 18, ly)], "#64748b", width=2.2, dash=5, gap=3)
             _text(draw, lx + 24, ly, L["team_avg_legend"], 11.5, TEXT_MUTED, bold=True, anchor_y="m")
     elif rules:
-        _draw_icon(img, "shield_check", left_x + 26, body_top + 28, 15, INDIGO)
-        _text(draw, left_x + 40, body_top + 28, L["qc_weak_rules"], 14, TEXT_SECONDARY, bold=True, anchor_y="m")
-        ry = body_top + 66
+        ry = left_inner_top + 18
         r_fnt = _font(13, True)
         for ax in rules:
             pct = float(ax.get("compliancePercent") or 0)
@@ -1094,9 +1113,9 @@ def render_manager_modules_card(
     else:
         audited = int(calls.get("analyzedCalls") or 0)
         low_c = int(calls.get("lowScoreCalls") or 0)
-        _draw_stat_box(draw, img, left_x + 20, body_top + 42, left_w - 40, 112, L["kpi_audited"], str(audited), value_size=34, icon="shield_check", icon_color=GOOD)
+        _draw_stat_box(draw, img, left_x + 20, left_inner_top + 18, left_w - 40, 110, L["kpi_audited"], str(audited), value_size=34, icon="shield_check", icon_color=GOOD)
         _draw_stat_box(
-            draw, img, left_x + 20, body_top + 172, left_w - 40, 112, L["kpi_low_calls"], str(low_c),
+            draw, img, left_x + 20, left_inner_top + 144, left_w - 40, 110, L["kpi_low_calls"], str(low_c),
             value_color=RISK if low_c > 0 else GOOD, value_size=34,
             bg=RISK_BG if low_c > 0 else GOOD_BG,
             border=RISK_BORDER if low_c > 0 else GOOD_BORDER,
@@ -1214,9 +1233,9 @@ def render_manager_modules_card(
         _draw_icon(img, "check_circle", right_x + right_w / 2.0, list_top + list_h / 2.0 - 16, 18, GOOD)
         _text(draw, right_x + right_w / 2.0, list_top + list_h / 2.0 + 14, L["qc_no_mistakes"], 14.5, GOOD, bold=True, align="center", anchor_y="m")
 
-    # Bottom Anomaly Strip (only when want_qc and want_anom, y=488..544)
+    # Bottom Anomaly Strip (only when want_qc and want_anom, y=486..540)
     if want_anom:
-        sy = 488
+        sy = 486
         sh = 54
         _round_rect(draw, PAD, sy, INNER_W, sh, 14, fill=SURFACE, outline=BORDER, width=1.2)
         anom_deals = int(anom.get("anomalyDealsCount") or 0)
@@ -1256,16 +1275,13 @@ def render_loss_reasons_card(
     L = _get_labels(lang)
     img, draw = _new_card()
 
-    pill_w = _pill(
-        draw, img, CARD_W - PAD, 33, period_label, 12.5,
-        TEXT_SECONDARY, SURFACE, BORDER,
-        icon="calendar", icon_color=TEXT_MUTED, icon_size=13,
-        bold=True, pad_x=11, h=28, align="right",
-    )
-    _text(draw, PAD, 24, _ellipsize(draw, mgr.get("managerName", "—"), _font(24, True), INNER_W - pill_w - 20), 24, TEXT, bold=True, anchor_y="m")
-    _draw_icon(img, "loss_trend", PAD + 8, 51, 14, RISK)
-    _text(draw, PAD + 22, 51, L["loss_title"], 13, RISK, bold=True, anchor_y="m")
-    _line(draw, PAD, 68, CARD_W - PAD, 68, BORDER, 1.2)
+    # Unified header (y=0..68)
+    _draw_card_header(draw, img, str(mgr.get("managerName") or "—"), period_label)
+
+    # Section label inside body bounds (y=82..540)
+    _draw_icon(img, "loss_trend", PAD + 9, 98, 16, RISK)
+    _text(draw, PAD + 24, 98, L["loss_title"], 13.5, RISK, bold=True, anchor_y="m")
+    _line(draw, PAD, 116, CARD_W - PAD, 116, BORDER, 1.0)
 
     reasons: List[Dict[str, Any]] = mgr.get("topLossReasons") or []
     total_cnt = sum(int(r.get("count") or 0) for r in reasons) or 1
@@ -1276,9 +1292,9 @@ def render_loss_reasons_card(
     if use_two_cols:
         col_gap = 18
         cw = (INNER_W - col_gap) / 2.0
-        row_h = 98
+        row_h = 92
         row_gap = 12
-        start_y = 86
+        start_y = 130
         for idx, lr in enumerate(shown):
             col = idx % 2
             row = idx // 2
@@ -1286,14 +1302,14 @@ def render_loss_reasons_card(
             y = start_y + row * (row_h + row_gap)
             _draw_loss_row(draw, x, y, cw, row_h, lr, total_cnt, max_cnt, L)
     else:
-        y = 104
+        y = 136
         for lr in shown:
-            _draw_loss_row(draw, PAD, y, INNER_W, 118, lr, total_cnt, max_cnt, L)
-            y += 136
+            _draw_loss_row(draw, PAD, y, INNER_W, 114, lr, total_cnt, max_cnt, L)
+            y += 130
 
     rem = len(reasons) - len(shown)
     if rem > 0:
-        _text(draw, PAD, 534, L["more_count"](rem), 12.5, TEXT_MUTED, bold=True)
+        _text(draw, PAD, 526, L["more_count"](rem), 12.5, TEXT_MUTED, bold=True)
 
     _draw_footer(draw, brand_name, period_label)
     return img
@@ -1359,18 +1375,23 @@ def render_qc_continuation_page(
     L = _get_labels(lang)
     img, draw = _new_card()
 
+    # Unified header (y=0..68) with page pill left of single date pill
     page_txt = L["page_of"](page_num, total_pages)
-    pw = _pill(draw, img, CARD_W - PAD, 33, page_txt, 12, TEXT_SECONDARY, SURFACE, BORDER, bold=True, pad_x=12, h=26, align="right")
-    _text(draw, PAD, 24, _ellipsize(draw, mgr.get("managerName", "—"), _font(24, True), INNER_W - pw - 20), 24, TEXT, bold=True, anchor_y="m")
-    _draw_icon(img, "shield_check", PAD + 7, 51, 13, GOOD)
-    _text(draw, PAD + 20, 51, f"{L['qc_rules_all']} · {period_label}", 12, TEXT_MUTED, anchor_y="m")
-    _line(draw, PAD, 68, CARD_W - PAD, 68, BORDER, 1.2)
+    _draw_card_header(
+        draw, img, str(mgr.get("managerName") or "—"), period_label,
+        badge_text=page_txt, badge_fg=TEXT_SECONDARY, badge_bg=SURFACE, badge_border=BORDER, badge_size=12.0,
+    )
+
+    # Section label inside body bounds (y=82..540)
+    _draw_icon(img, "shield_check", PAD + 8, 96, 14, GOOD)
+    _text(draw, PAD + 22, 96, L["qc_rules_all"], 12.5, GOOD, bold=True, anchor_y="m")
+    _line(draw, PAD, 112, CARD_W - PAD, 112, BORDER, 1.0)
 
     col_gap = 16
-    row_gap = 12
+    row_gap = 10
     cw = (INNER_W - col_gap) / 2.0
-    ch = 106
-    start_y = 84
+    ch = 96
+    start_y = 126
     title_fnt = _font(12.2, True)
 
     for idx, it in enumerate(items_slice[:QC_EXTRA_ITEMS_PER_PAGE]):
