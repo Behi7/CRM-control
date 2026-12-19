@@ -92,7 +92,7 @@ export default function TelegramBotsPage() {
   }
 
   const tabs: Array<{ id: TgTab; label: string; icon: React.ReactNode }> = [
-    { id: 'topics', label: lang === 'uz' ? 'Mavzular va ruxsat' : 'Топики и доступ', icon: <MessageSquare size={14} /> },
+    { id: 'topics', label: lang === 'uz' ? 'Mavzular' : 'Топики', icon: <MessageSquare size={14} /> },
     { id: 'schedules', label: lang === 'uz' ? 'Jadval' : 'Расписание', icon: <Clock size={14} /> },
     { id: 'cards', label: lang === 'uz' ? 'Kartochkalar' : 'Карточки', icon: <LayoutGrid size={14} /> },
     { id: 'logs', label: lang === 'uz' ? 'Jurnal' : 'Журнал', icon: <History size={14} /> },
@@ -138,7 +138,7 @@ export default function TelegramBotsPage() {
 
       {tab === 'topics' && <TopicsSection accountId={accountId} />}
       {tab === 'schedules' && <SchedulesSection accountId={accountId} />}
-      {tab === 'cards' && <TelegramBotsSettingsTab accountId={accountId} showGlobalConfig={role === 'admin'} />}
+      {tab === 'cards' && <TelegramBotsSettingsTab accountId={accountId} />}
       {tab === 'logs' && <DeliveryLogsSection accountId={accountId} />}
     </div>
   );

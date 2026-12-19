@@ -6,7 +6,6 @@ import {
   RefreshCw,
   Plus,
   Trash2,
-  UserCheck,
   ShieldAlert,
   MessageSquare,
   CheckCircle2,
@@ -27,12 +26,6 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
   const [copied, setCopied] = useState(false);
   const [pollMsg, setPollMsg] = useState<string | null>(null);
 
-  // Allowlist form
-  const [auTgId, setAuTgId] = useState('');
-  const [auUsername, setAuUsername] = useState('');
-  const [auName, setAuName] = useState('');
-  const [auErr, setAuErr] = useState('');
-
   // Manual topic form
   const [mChatId, setMChatId] = useState('');
   const [mChatTitle, setMChatTitle] = useState('');
@@ -47,12 +40,6 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
   const settingsQuery = useQuery({
     queryKey: ['tg-settings', accountId],
     queryFn: () => telegramBotsApi.getSettings(accountId),
-    enabled: !!accountId,
-  });
-
-  const allowedQuery = useQuery({
-    queryKey: ['tg-allowed', accountId],
-    queryFn: () => telegramBotsApi.listAllowedUsers(accountId),
     enabled: !!accountId,
   });
 
@@ -71,7 +58,6 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
     mutationFn: () => telegramBotsApi.pollUpdates(accountId),
     onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['tg-topics', accountId] });
-      qc.invalidateQueries({ queryKey: ['tg-allowed', accountId] });
       setPollMsg(
         res.ok
           ? lang === 'uz'
@@ -81,28 +67,6 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
       );
       setTimeout(() => setPollMsg(null), 4000);
     },
-  });
-
-  const addAllowedMut = useMutation({
-    mutationFn: () =>
-      telegramBotsApi.addAllowedUser(accountId, {
-        telegramUserId: auTgId.trim() || undefined,
-        username: auUsername.trim() || undefined,
-        displayName: auName.trim() || undefined,
-      }),
-    onSuccess: () => {
-      setAuTgId('');
-      setAuUsername('');
-      setAuName('');
-      setAuErr('');
-      qc.invalidateQueries({ queryKey: ['tg-allowed', accountId] });
-    },
-    onError: (e: any) => setAuErr(e?.message || 'Error'),
-  });
-
-  const delAllowedMut = useMutation({
-    mutationFn: (id: number) => telegramBotsApi.deleteAllowedUser(accountId, id),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['tg-allowed', accountId] }),
   });
 
   const addTopicMut = useMutation({
@@ -129,7 +93,6 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
     mutationFn: (id: number) => telegramBotsApi.approveTopic(accountId, id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['tg-topics', accountId] });
-      qc.invalidateQueries({ queryKey: ['tg-allowed', accountId] });
     },
   });
 
@@ -165,7 +128,6 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
   const topics = topicsQuery.data || [];
   const pendingTopics = topics.filter((t) => t.status === 'pending');
   const activeTopics = topics.filter((t) => t.status === 'active');
-  const allowed = allowedQuery.data || [];
 
   return (
     <div className="space-y-5">
@@ -237,6 +199,11 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                 : `Ожидают подтверждения (${pendingTopics.length})`}
             </span>
           </div>
+          <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80">
+            {lang === 'uz'
+              ? 'Tasdiqlash faqat ushbu mavzuni faollashtiradi (foydalanuvchi global ro‘yxatga qo‘shilmaydi).'
+              : 'Одобрение подключает только этот топик и не добавляет отправителя в глобальный список доступа.'}
+          </p>
           <div className="space-y-2">
             {pendingTopics.map((t) => (
               <div
@@ -263,10 +230,15 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                   <button
                     type="button"
                     onClick={() => approveMut.mutate(t.id)}
+                    title={
+                      lang === 'uz'
+                        ? 'Faqat ushbu mavzuni tasdiqlash'
+                        : 'Одобрить только этот топик (без добавления в глобальный список)'
+                    }
                     className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
                   >
                     <CheckCircle2 size={13} />
-                    <span>{lang === 'uz' ? 'Tasdiqlash' : 'Одобрить'}</span>
+                    <span>{lang === 'uz' ? 'Mavzuni tasdiqlash' : 'Одобрить топик'}</span>
                   </button>
                   <button
                     type="button"
@@ -405,74 +377,6 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
           </div>
           {mErr && <div className="text-xs text-rose-600">{mErr}</div>}
         </div>
-      </div>
-
-      {/* Allowed Users */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
-        <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-          <UserCheck size={16} className="text-emerald-600" />
-          <span>{lang === 'uz' ? 'Ruxsat etilgan foydalanuvchilar (Allowlist)' : 'Разрешённые пользователи (Allowlist)'}</span>
-        </div>
-        <p className="text-xs text-slate-500">
-          {lang === 'uz'
-            ? 'Ushbu foydalanuvchilar guruhda /start buyrug‘ini yuborganda mavzu darhol tasdiqlanadi.'
-            : 'Их команды /start будут подключать топик сразу. Остальные попадут в очередь «Ожидают подтверждения».'}
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
-          <input
-            type="text"
-            value={auTgId}
-            onChange={(e) => setAuTgId(e.target.value)}
-            placeholder="Telegram User ID"
-            className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
-          />
-          <input
-            type="text"
-            value={auUsername}
-            onChange={(e) => setAuUsername(e.target.value)}
-            placeholder="@username"
-            className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
-          />
-          <input
-            type="text"
-            value={auName}
-            onChange={(e) => setAuName(e.target.value)}
-            placeholder={lang === 'uz' ? 'Izoh / Ism' : 'Имя / комментарий'}
-            className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
-          />
-          <button
-            type="button"
-            onClick={() => addAllowedMut.mutate()}
-            disabled={(!auTgId.trim() && !auUsername.trim()) || addAllowedMut.isPending}
-            className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <Plus size={13} />
-            <span>{lang === 'uz' ? 'Qo‘shish' : 'Добавить'}</span>
-          </button>
-        </div>
-        {auErr && <div className="text-xs text-rose-600">{auErr}</div>}
-
-        {allowed.length > 0 && (
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {allowed.map((u) => (
-              <div key={u.id} className="flex items-center justify-between py-2 text-xs">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="font-semibold text-slate-900 dark:text-white">{u.displayName || '—'}</span>
-                  {u.username && <span className="text-sky-600 dark:text-sky-400">@{u.username}</span>}
-                  {u.telegramUserId && <code className="text-slate-500">ID {u.telegramUserId}</code>}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => delAllowedMut.mutate(u.id)}
-                  className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                >
-                  <Trash2 size={13} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );

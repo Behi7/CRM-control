@@ -4,8 +4,10 @@ import { useNavigate } from 'react-router-dom';
 import { adminApi } from '@/api/client';
 import { useAuth } from '@/auth/AuthContext';
 import { useLanguage } from '@/i18n/LanguageContext';
-import { Bell, Play, Square, Eye, EyeOff, Settings, Trash2, Bot, RefreshCw, X } from 'lucide-react';
+import { Bell, Play, Square, Eye, EyeOff, Settings, Trash2, Bot, RefreshCw, X, Send } from 'lucide-react';
 import AiSettingsModal from '@/components/AiSettingsModal';
+import GlobalTelegramBotModal from '@/modules/telegram_bots/components/GlobalTelegramBotModal';
+import { telegramBotsApi } from '@/modules/telegram_bots/api/telegramBots.api';
 
 export default function AdminClientsPage() {
   const { logout } = useAuth();
@@ -15,9 +17,16 @@ export default function AdminClientsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [aiAccount, setAiAccount] = useState<{ id: number; subdomain: string } | null>(null);
+  const [showTgBotModal, setShowTgBotModal] = useState(false);
 
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: adminApi.listAccounts });
   const notifs = useQuery({ queryKey: ['notifs'], queryFn: () => adminApi.listNotifications(true) });
+  const tgGlobalConfig = useQuery({
+    queryKey: ['tg-global-config'],
+    queryFn: () => telegramBotsApi.getGlobalConfig(),
+    staleTime: 30_000,
+  });
+  const isTgBotHealthy = Boolean(tgGlobalConfig.data?.hasToken && tgGlobalConfig.data?.isActive);
   const createMut = useMutation({
     mutationFn: adminApi.createAccount,
     onSuccess: () => {
@@ -64,6 +73,20 @@ export default function AdminClientsPage() {
       <header className="bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-6 py-4 flex justify-between items-center">
         <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">{t('admin_clients_title')}</h1>
         <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setShowTgBotModal(true)}
+            className="flex items-center gap-2 px-3 py-1.5 text-xs font-semibold rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+            title={lang === 'uz' ? 'Global Telegram-bot sozlamalari' : 'Настройки глобального Telegram-бота'}
+          >
+            <Send size={14} className="text-sky-600 dark:text-sky-400" />
+            <span>{lang === 'uz' ? 'TG-bot' : 'TG-бот'}</span>
+            <span
+              className={`w-2 h-2 rounded-full ${
+                isTgBotHealthy ? 'bg-emerald-500' : 'bg-amber-500'
+              }`}
+            />
+          </button>
           <button
             onClick={() => nav('/admin/notifications')}
             className="relative p-2 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
@@ -282,6 +305,9 @@ export default function AdminClientsPage() {
             subdomain={aiAccount.subdomain}
             onClose={() => setAiAccount(null)}
           />
+        )}
+        {showTgBotModal && (
+          <GlobalTelegramBotModal onClose={() => setShowTgBotModal(false)} />
         )}
       </main>
     </div>

@@ -26,7 +26,6 @@ import {
   EyeOff,
 } from 'lucide-react';
 import RulesSettingsTab from '../modules/quality_control/components/RulesSettingsTab';
-import TelegramBotsSettingsTab from '../modules/telegram_bots/components/TelegramBotsSettingsTab';
 
 interface AiSettingsModalProps {
   accountId: number;
@@ -1412,7 +1411,11 @@ export default function AiSettingsModal({
                     disabledText={t('ai_status_disabled')}
                     disabledNotice={t('ai_module_disabled_hint')}
                   />
-                  <TelegramBotsSettingsTab accountId={accountId} showGlobalConfig={true} />
+                  <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 text-xs text-slate-500 dark:text-slate-400">
+                    {lang === 'uz'
+                      ? 'Token va ruxsat etilgan foydalanuvchilar — admin yuqori panelidagi «TG-bot» tugmasida. Mavzular, jadval va kartochkalar — «TG-botlar» bo‘limida.'
+                      : 'Токен и подтверждённые пользователи настраиваются кнопкой «TG-бот» в шапке админки. Топики, расписание и состав карточек — на странице модуля «TG-боты».'}
+                  </div>
                 </div>
               )}
             </div>

@@ -506,7 +506,7 @@ class TgAllowedUser(Base):
     __tablename__ = "tg_allowed_users"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=True)
     telegram_user_id = Column(Text, nullable=True)
     username = Column(Text, nullable=True)
     display_name = Column(Text, nullable=True)

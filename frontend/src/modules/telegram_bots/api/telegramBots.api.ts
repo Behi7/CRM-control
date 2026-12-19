@@ -29,7 +29,7 @@ export interface AccountTgSettingsDto {
 
 export interface TgAllowedUserDto {
   id: number;
-  accountId: number;
+  accountId: number | null;
   telegramUserId?: string | null;
   username?: string | null;
   displayName?: string | null;
@@ -115,6 +115,19 @@ export const telegramBotsApi = {
       { method: 'POST', body: JSON.stringify({ token: token || undefined }) }
     ),
 
+  // Global Allowed Users (Admin Only)
+  listAllowedUsers: () =>
+    baseApi<TgAllowedUserDto[]>('/admin/telegram-bot/allowed-users'),
+  addAllowedUser: (data: { telegramUserId?: string; username?: string; displayName?: string }) =>
+    baseApi<TgAllowedUserDto>('/admin/telegram-bot/allowed-users', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    }),
+  deleteAllowedUser: (allowedUserId: number) =>
+    baseApi<{ ok: boolean }>(`/admin/telegram-bot/allowed-users/${allowedUserId}`, {
+      method: 'DELETE',
+    }),
+
   // Account Settings
   getSettings: (accountId: number) =>
     baseApi<AccountTgSettingsDto>(`/accounts/${accountId}/telegram-bots/settings`),
@@ -147,22 +160,6 @@ export const telegramBotsApi = {
       `/accounts/${accountId}/telegram-bots/poll-updates`,
       { method: 'POST' }
     ),
-
-  // Allowed Users
-  listAllowedUsers: (accountId: number) =>
-    baseApi<TgAllowedUserDto[]>(`/accounts/${accountId}/telegram-bots/allowed-users`),
-  addAllowedUser: (
-    accountId: number,
-    data: { telegramUserId?: string; username?: string; displayName?: string }
-  ) =>
-    baseApi<TgAllowedUserDto>(`/accounts/${accountId}/telegram-bots/allowed-users`, {
-      method: 'POST',
-      body: JSON.stringify(data),
-    }),
-  deleteAllowedUser: (accountId: number, allowedId: number) =>
-    baseApi<{ ok: boolean }>(`/accounts/${accountId}/telegram-bots/allowed-users/${allowedId}`, {
-      method: 'DELETE',
-    }),
 
   // Topics
   listTopics: (accountId: number) =>

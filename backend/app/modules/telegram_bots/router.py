@@ -51,6 +51,26 @@ async def test_global_bot_token(dto: TestGlobalBotTokenDto, db: AsyncSession = D
     return await service.test_global_token(db, raw_token=dto.token)
 
 
+# --- Global Allowed Users (Admin Only) ---
+
+@admin_router.get("/allowed-users")
+async def get_global_allowed_users(db: AsyncSession = Depends(get_db)):
+    return await service.list_allowed_users(db)
+
+
+@admin_router.post("/allowed-users")
+async def add_global_allowed_user(dto: CreateAllowedUserDto, db: AsyncSession = Depends(get_db)):
+    return await service.create_allowed_user(
+        db, dto.telegramUserId, dto.username, dto.displayName
+    )
+
+
+@admin_router.delete("/allowed-users/{allowed_user_id}")
+async def remove_global_allowed_user(allowed_user_id: int, db: AsyncSession = Depends(get_db)):
+    await service.delete_allowed_user(db, allowed_user_id)
+    return {"ok": True}
+
+
 # =====================================================================
 # Account-Scoped Endpoints
 # =====================================================================
@@ -98,46 +118,6 @@ async def sync_updates(
     _check_account_access(user, account_id)
     await require_module_access_async(db, account_id, user, "telegram_bots")
     return await service.poll_telegram_updates(db, force=True)
-
-
-# --- Allowed Users ---
-
-@router.get("/accounts/{account_id}/telegram-bots/allowed-users")
-async def get_allowed_users(
-    account_id: int,
-    user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    _check_account_access(user, account_id)
-    await require_module_access_async(db, account_id, user, "telegram_bots")
-    return await service.list_allowed_users(db, account_id)
-
-
-@router.post("/accounts/{account_id}/telegram-bots/allowed-users")
-async def add_allowed_user(
-    account_id: int,
-    dto: CreateAllowedUserDto,
-    user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    _check_account_access(user, account_id)
-    await require_module_access_async(db, account_id, user, "telegram_bots")
-    return await service.create_allowed_user(
-        db, account_id, dto.telegramUserId, dto.username, dto.displayName
-    )
-
-
-@router.delete("/accounts/{account_id}/telegram-bots/allowed-users/{allowed_id}")
-async def remove_allowed_user(
-    account_id: int,
-    allowed_id: int,
-    user: dict = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    _check_account_access(user, account_id)
-    await require_module_access_async(db, account_id, user, "telegram_bots")
-    await service.delete_allowed_user(db, account_id, allowed_id)
-    return {"ok": True}
 
 
 # --- Topics ---

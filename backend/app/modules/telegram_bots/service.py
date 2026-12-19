@@ -249,7 +249,7 @@ async def regenerate_connect_code(db: AsyncSession, account_id: int) -> Dict[str
 
 
 # =====================================================================
-# Allowlist CRUD
+# Global Allowlist CRUD (account_id IS NULL)
 # =====================================================================
 
 def _serialize_allowed_user(u: TgAllowedUser) -> Dict[str, Any]:
@@ -263,11 +263,11 @@ def _serialize_allowed_user(u: TgAllowedUser) -> Dict[str, Any]:
     }
 
 
-async def list_allowed_users(db: AsyncSession, account_id: int) -> List[Dict[str, Any]]:
+async def list_allowed_users(db: AsyncSession) -> List[Dict[str, Any]]:
     rows = (
         await db.execute(
             select(TgAllowedUser)
-            .where(TgAllowedUser.account_id == account_id)
+            .where(TgAllowedUser.account_id.is_(None))
             .order_by(TgAllowedUser.created_at.desc())
         )
     ).scalars().all()
@@ -276,7 +276,6 @@ async def list_allowed_users(db: AsyncSession, account_id: int) -> List[Dict[str
 
 async def create_allowed_user(
     db: AsyncSession,
-    account_id: int,
     telegram_user_id: Optional[str],
     username: Optional[str],
     display_name: Optional[str],
@@ -292,7 +291,7 @@ async def create_allowed_user(
         existing = (
             await db.execute(
                 select(TgAllowedUser).where(
-                    TgAllowedUser.account_id == account_id,
+                    TgAllowedUser.account_id.is_(None),
                     TgAllowedUser.telegram_user_id == tg_id,
                 )
             )
@@ -310,7 +309,7 @@ async def create_allowed_user(
         existing_u = (
             await db.execute(
                 select(TgAllowedUser).where(
-                    TgAllowedUser.account_id == account_id,
+                    TgAllowedUser.account_id.is_(None),
                     func.lower(TgAllowedUser.username) == uname,
                 )
             )
@@ -325,7 +324,7 @@ async def create_allowed_user(
             return _serialize_allowed_user(existing_u)
 
     rec = TgAllowedUser(
-        account_id=account_id,
+        account_id=None,
         telegram_user_id=tg_id,
         username=uname,
         display_name=(display_name or None),
@@ -336,12 +335,12 @@ async def create_allowed_user(
     return _serialize_allowed_user(rec)
 
 
-async def delete_allowed_user(db: AsyncSession, account_id: int, allowed_id: int) -> None:
+async def delete_allowed_user(db: AsyncSession, allowed_id: int) -> None:
     rec = (
         await db.execute(
             select(TgAllowedUser).where(
                 TgAllowedUser.id == allowed_id,
-                TgAllowedUser.account_id == account_id,
+                TgAllowedUser.account_id.is_(None),
             )
         )
     ).scalar_one_or_none()
@@ -478,33 +477,7 @@ async def approve_topic(db: AsyncSession, account_id: int, topic_id: int) -> Dic
     rec.is_active = True
     rec.updated_at = datetime.now(timezone.utc)
 
-    # Auto-add requester into tg_allowed_users if not already present
-    req_tg_id = rec.requested_by_tg_id
-    req_uname = _normalize_username(rec.requested_by_username)
-    if req_tg_id or req_uname:
-        checks = []
-        if req_tg_id:
-            checks.append(TgAllowedUser.telegram_user_id == req_tg_id)
-        if req_uname:
-            checks.append(func.lower(TgAllowedUser.username) == req_uname)
-        exists = (
-            await db.execute(
-                select(TgAllowedUser).where(
-                    TgAllowedUser.account_id == account_id,
-                    or_(*checks),
-                )
-            )
-        ).scalar_one_or_none()
-        if not exists:
-            db.add(
-                TgAllowedUser(
-                    account_id=account_id,
-                    telegram_user_id=req_tg_id,
-                    username=req_uname,
-                    display_name=rec.requested_by_name,
-                )
-            )
-
+    # Do NOT auto-insert requester into the global allowlist; only approve this specific topic.
     await db.commit()
     await db.refresh(rec)
     return _serialize_topic(rec)
@@ -528,7 +501,6 @@ async def delete_topic(db: AsyncSession, account_id: int, topic_id: int) -> None
 
 async def _is_sender_allowed(
     db: AsyncSession,
-    account_id: int,
     tg_user_id: Optional[str],
     username: Optional[str],
 ) -> bool:
@@ -543,7 +515,7 @@ async def _is_sender_allowed(
     row = (
         await db.execute(
             select(TgAllowedUser.id).where(
-                TgAllowedUser.account_id == account_id,
+                TgAllowedUser.account_id.is_(None),
                 or_(*checks),
             ).limit(1)
         )
@@ -672,7 +644,7 @@ async def poll_telegram_updates(db: AsyncSession, *, force: bool = False) -> Dic
             resolved_name = f"Topic #{thread_id}"
 
         now = datetime.now(timezone.utc)
-        allowed = await _is_sender_allowed(db, account_id, sender_id_str, sender_username)
+        allowed = await _is_sender_allowed(db, sender_id_str, sender_username)
 
         if allowed:
             if existing:

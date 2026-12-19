@@ -18,6 +18,9 @@ SCALE_MIGRATION_STATEMENTS: tuple[str, ...] = (
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_schedules_manager ON tg_report_schedules (account_id, amo_user_id) WHERE amo_user_id IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_allowed_users_tg_id ON tg_allowed_users (account_id, telegram_user_id) WHERE telegram_user_id IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_allowed_users_username ON tg_allowed_users (account_id, LOWER(username)) WHERE username IS NOT NULL",
+    "ALTER TABLE tg_allowed_users ALTER COLUMN account_id DROP NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_allowed_users_global_tg_id ON tg_allowed_users (telegram_user_id) WHERE account_id IS NULL AND telegram_user_id IS NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_allowed_users_global_username ON tg_allowed_users (LOWER(username)) WHERE account_id IS NULL AND username IS NOT NULL",
 )
 
 
