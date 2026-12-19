@@ -95,6 +95,7 @@ def default_tg_settings(existing: Optional[Dict[str, Any]] = None) -> Dict[str, 
     cfg.setdefault("include_tasks", True)
     cfg.setdefault("include_loss_reasons", False)
     cfg.setdefault("include_qc", True)
+    cfg.setdefault("include_qc_details", False)
     cfg.setdefault("include_anomalies", True)
     return cfg
 
@@ -122,6 +123,7 @@ def serialize_tg_settings(
         "includeTasks": bool(cfg.get("include_tasks", True)),
         "includeLossReasons": bool(cfg.get("include_loss_reasons", False)),
         "includeQc": bool(cfg.get("include_qc", True)),
+        "includeQcDetails": bool(cfg.get("include_qc_details", False)),
         "includeAnomalies": bool(cfg.get("include_anomalies", True)),
     }
 
@@ -242,6 +244,7 @@ async def update_account_tg_settings(db: AsyncSession, account_id: int, updates:
         "includeTasks": "include_tasks",
         "includeLossReasons": "include_loss_reasons",
         "includeQc": "include_qc",
+        "includeQcDetails": "include_qc_details",
         "includeAnomalies": "include_anomalies",
     }
     for dto_key, db_key in mapping.items():

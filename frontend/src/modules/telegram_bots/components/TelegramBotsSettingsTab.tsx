@@ -29,13 +29,26 @@ export default function TelegramBotsSettingsTab({
 
   const s = settingsQuery.data;
 
-  const toggles: Array<{ key: keyof AccountTgSettingsDto; ru: string; uz: string }> = [
+  const toggles: Array<{
+    key: keyof AccountTgSettingsDto;
+    ru: string;
+    uz: string;
+    hintRu?: string;
+    hintUz?: string;
+  }> = [
     { key: 'includeSales', ru: 'Продажи', uz: 'Sotuvlar' },
     { key: 'includeCalls', ru: 'Звонки', uz: "Qo'ng'iroqlar" },
     { key: 'includeTasks', ru: 'Задачи и дисциплина', uz: 'Vazifalar va intizom' },
     { key: 'includeLossReasons', ru: 'Причины отказа (отд. карточка)', uz: 'Rad etish sabablari' },
     { key: 'includeQc', ru: 'Контроль качества (радар)', uz: 'Sifat nazorati (radar)' },
     { key: 'includeAnomalies', ru: 'Аномальные сделки', uz: 'Anomal bitimlar' },
+    {
+      key: 'includeQcDetails',
+      ru: 'Подробный отчёт ОКК (доп. страницы)',
+      uz: "Batafsil OKK hisoboti (qo'shimcha sahifalar)",
+      hintRu: 'Если выключено — отправляются только чистые карточки без простыни правил',
+      hintUz: "O'chirilgan bo'lsa — faqat toza kartochkalar yuboriladi",
+    },
   ];
 
   return (
@@ -126,9 +139,16 @@ export default function TelegramBotsSettingsTab({
                     onChange={(e) =>
                       patchMut.mutate({ [item.key]: e.target.checked } as Partial<AccountTgSettingsDto>)
                     }
-                    className="rounded border-slate-300 text-sky-600 focus:ring-sky-500"
+                    className="rounded border-slate-300 text-sky-600 focus:ring-sky-500 shrink-0"
                   />
-                  <span>{lang === 'uz' ? item.uz : item.ru}</span>
+                  <div className="min-w-0">
+                    <div>{lang === 'uz' ? item.uz : item.ru}</div>
+                    {(item.hintRu || item.hintUz) && (
+                      <div className="text-[10px] font-normal text-slate-400 dark:text-slate-500 leading-snug mt-0.5">
+                        {lang === 'uz' ? item.hintUz : item.hintRu}
+                      </div>
+                    )}
+                  </div>
                 </label>
               );
             })}

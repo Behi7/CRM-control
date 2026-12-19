@@ -26,6 +26,7 @@ export interface AccountTgSettingsDto {
   includeTasks: boolean;
   includeLossReasons: boolean;
   includeQc: boolean;
+  includeQcDetails: boolean;
   includeAnomalies: boolean;
 }
 
@@ -145,6 +146,7 @@ export const telegramBotsApi = {
         | 'includeTasks'
         | 'includeLossReasons'
         | 'includeQc'
+        | 'includeQcDetails'
         | 'includeAnomalies'
       >
     >

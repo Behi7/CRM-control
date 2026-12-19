@@ -1,5 +1,5 @@
 """
-Pillow-based high-DPI (1600x2000px, logical 800x1000 @ 2x) report card renderer.
+Pillow-based high-DPI 16:10 landscape (1920x1200px, logical 960x600 @ 2x) report card renderer.
 Supports Russian (Cyrillic) and Uzbek (Latin/Cyrillic) via DejaVuSans fonts.
 """
 import io
@@ -8,35 +8,42 @@ import os
 from typing import Any, Dict, List, Optional, Tuple
 from PIL import Image, ImageDraw, ImageFont
 
-CARD_W = 800
-CARD_H = 1000
+CARD_W = 960
+CARD_H = 600
 SCALE = 2
 PX_W = CARD_W * SCALE
 PX_H = CARD_H * SCALE
-PAD = 36
-INNER_W = CARD_W - PAD * 2  # 728
-QC_EXTRA_ITEMS_PER_PAGE = 6
+PAD = 28
+INNER_W = CARD_W - PAD * 2  # 904
+QC_EXTRA_ITEMS_PER_PAGE = 8
 MAX_TELEGRAM_ALBUM_CARDS = 10
 
-# Palette mirroring drawHelpers.ts
+# Palette
 BG = "#ffffff"
 SURFACE = "#f8fafc"
+SURFACE_ALT = "#f1f5f9"
 BORDER = "#e2e8f0"
 BORDER_STRONG = "#cbd5e1"
 TEXT = "#0f172a"
 TEXT_SECONDARY = "#334155"
 TEXT_MUTED = "#64748b"
 GOOD = "#059669"
+GOOD_BG = "#ecfdf5"
+GOOD_BORDER = "#a7f3d0"
 GOOD_BAR = "#10b981"
 WARN = "#b45309"
+WARN_BG = "#fffbeb"
+WARN_BORDER = "#fde68a"
 WARN_BAR = "#f59e0b"
 RISK = "#be123c"
+RISK_BG = "#fff1f2"
+RISK_BORDER = "#fecdd3"
 RISK_BAR = "#f43f5e"
 DANGER = "#dc2626"
 AMBER = "#d97706"
 INDIGO = "#4f46e5"
 SKY = "#0284c7"
-TRACK = "#f1f5f9"
+TRACK = "#e2e8f0"
 
 _FONT_REGULAR_CANDIDATES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -96,8 +103,8 @@ def _get_labels(lang: str) -> Dict[str, Any]:
         return {
             "band_sales": "SOTUVLAR",
             "band_calls": "QO'NG'IROQLAR",
-            "band_tasks": "VAZIFALAR VA INTIZOM",
-            "avg_cycle": lambda d: f"O'rt. sikl: {d} kun",
+            "band_tasks": "VAZIFALAR",
+            "avg_cycle": lambda d: f"Sikl: {d:.1f} kun",
             "lbl_revenue": "Tushum",
             "lbl_conversion": "Konversiya",
             "lbl_avg_check": "O'rt. chek",
@@ -105,39 +112,37 @@ def _get_labels(lang: str) -> Dict[str, Any]:
             "lbl_won": "Yutildi",
             "lbl_lost": "Yo'qotildi",
             "lbl_in_work": "Jarayonda",
-            "lbl_calls_total": "Jami",
+            "lbl_calls_total": "Jami qo'ng'iroqlar",
             "lbl_inbound": "Kiruvchi",
             "lbl_outbound": "Chiquvchi",
-            "lbl_answered": "Javob berildi",
+            "lbl_answered": "Javob",
             "lbl_missed": "O'tkazib yub.",
-            "lbl_on_line": "Liniyada",
-            "sub_avg_talk": lambda t: f"O'rt.: {t}",
-            "lbl_no_task": "Vazifasiz bitimlar",
+            "lbl_total_dur": "Jami davomiylik",
+            "lbl_avg_talk": "O'rt. suhbat",
+            "lbl_no_task": "Vazifasiz",
             "lbl_overdue": "Muddati o'tgan",
-            "lbl_tasks": "Vazifalar",
+            "lbl_tasks": "Bajarildi / Jami",
             "lbl_skips": "Bosqich sakrash",
             "lbl_fields": "Maydonlar",
             "loss_title": "Rad etish sabablari",
             "unit_pcs": "ta",
             "more_count": lambda n: f"Yana {n} ta",
-            "qc_pill": "Sifat nazorati",
-            "modules_pill": "Sifat nazorati va anomaliyalar",
+            "qc_pill": "Sifat nazorati (OKK)",
+            "modules_pill": "OKK va anomaliyalar",
             "anom_title": "Anomal bitimlar",
             "qc_score_label": "ball",
-            "lbl_anomalies": "Anomaliyalar",
+            "lbl_anomalies": "Anomal bitimlar",
             "lbl_fault": "Menejer aybi",
-            "lbl_stale": "Qotib qolgan",
+            "lbl_stale": "Qotib qolgan >14k",
             "manager_legend": "Menejer",
-            "team_avg_legend": "Jamoa o'rtachasi",
-            "qc_min_rules": "Radar uchun kamida 3 ta faol qoida kerak",
-            "kpi_audited": "Tahlil qilingan",
+            "team_avg_legend": "Jamoa",
+            "kpi_audited": "Tekshirildi",
             "kpi_low_calls": "Past ball (<50)",
-            "qc_weak_rules": "Eng zaif qoidalar",
+            "qc_weak_rules": "Zaif zonalar",
             "qc_mistakes": "Asosiy xatolar",
-            "qc_rules_all": "Qoidalar bo'yicha to'liq ro'yxat",
+            "qc_no_mistakes": "Kun davomida xatolar aniqlanmadi",
+            "qc_rules_all": "OKK batafsil: qoidalar va xatolar",
             "page_of": lambda p, tot: f"Sahifa {p} / {tot}",
-            "currency": "so'm",
-            "footer_brand": "CRM Control Analytics",
             "h": "s",
             "m": "daq",
             "s": "son",
@@ -146,47 +151,45 @@ def _get_labels(lang: str) -> Dict[str, Any]:
         "band_sales": "ПРОДАЖИ",
         "band_calls": "ЗВОНКИ",
         "band_tasks": "ЗАДАЧИ И ДИСЦИПЛИНА",
-        "avg_cycle": lambda d: f"Ср. цикл: {d} дн.",
+        "avg_cycle": lambda d: f"Цикл: {d:.1f} дн.",
         "lbl_revenue": "Выручка",
         "lbl_conversion": "Конверсия",
         "lbl_avg_check": "Ср. чек",
-        "lbl_deals_total": "Сделок",
-        "lbl_won": "Успешно",
-        "lbl_lost": "Отказы",
+        "lbl_deals_total": "Всего сделок",
+        "lbl_won": "Успешных",
+        "lbl_lost": "Проиграно",
         "lbl_in_work": "В работе",
-        "lbl_calls_total": "Всего",
+        "lbl_calls_total": "Всего звонков",
         "lbl_inbound": "Входящие",
         "lbl_outbound": "Исходящие",
-        "lbl_answered": "Отвеченные",
-        "lbl_missed": "Пропущенные",
-        "lbl_on_line": "На линии",
-        "sub_avg_talk": lambda t: f"Ср.: {t}",
+        "lbl_answered": "Отвечено",
+        "lbl_missed": "Пропущено",
+        "lbl_total_dur": "Общая длит.",
+        "lbl_avg_talk": "Ср. разговор",
         "lbl_no_task": "Без задач",
-        "lbl_overdue": "Просрочены",
-        "lbl_tasks": "Задачи",
-        "lbl_skips": "Пропуск этапов",
-        "lbl_fields": "Поля",
+        "lbl_overdue": "Просрочено",
+        "lbl_tasks": "Выполнено / Всего",
+        "lbl_skips": "Пропуски этапов",
+        "lbl_fields": "Заполнение полей",
         "loss_title": "Причины отказа",
         "unit_pcs": "шт.",
         "more_count": lambda n: f"Ещё {n}",
-        "qc_pill": "Контроль качества",
-        "modules_pill": "Контроль качества и аномалии",
+        "qc_pill": "ОКК",
+        "modules_pill": "ОКК и аномалии",
         "anom_title": "Аномальные сделки",
         "qc_score_label": "балл",
-        "lbl_anomalies": "Аномалии",
+        "lbl_anomalies": "Аномальные сделки",
         "lbl_fault": "Вина менеджера",
-        "lbl_stale": "Зависли (>14д)",
+        "lbl_stale": "Зависли >14 дн",
         "manager_legend": "Менеджер",
-        "team_avg_legend": "Среднее команды",
-        "qc_min_rules": "Для радара нужно минимум 3 активных правила",
+        "team_avg_legend": "Команда",
         "kpi_audited": "Проверено звонков",
         "kpi_low_calls": "Низкий балл (<50)",
-        "qc_weak_rules": "Слабые правила",
-        "qc_mistakes": "Частые ошибки",
-        "qc_rules_all": "Полный разбор по правилам и ошибкам",
+        "qc_weak_rules": "Слабые зоны",
+        "qc_mistakes": "Ключевые ошибки",
+        "qc_no_mistakes": "Ошибок за день не зафиксировано",
+        "qc_rules_all": "Подробный отчёт ОКК: правила и ошибки",
         "page_of": lambda p, tot: f"Стр. {p} / {tot}",
-        "currency": "",
-        "footer_brand": "CRM Control Analytics",
         "h": "ч",
         "m": "м",
         "s": "с",
@@ -198,7 +201,7 @@ def _fmt_money(val: float) -> str:
     abs_n = abs(n)
     sign = "-" if n < 0 else ""
     if abs_n >= 1_000_000_000:
-        return f"{sign}{abs_n / 1_000_000_000:.2f}B".rstrip("0").rstrip(".") + "B" if False else f"{sign}{abs_n / 1_000_000_000:.2f}B"
+        return f"{sign}{abs_n / 1_000_000_000:.2f}B"
     if abs_n >= 1_000_000:
         s = f"{abs_n / 1_000_000:.1f}"
         if s.endswith(".0"):
@@ -220,12 +223,13 @@ def _fmt_duration(sec: int, L: Dict[str, Any]) -> str:
     return f"{h}{L['h']} {rm:02d}{L['m']}"
 
 
-def _score_color(score: float) -> Tuple[str, str, Tuple[int, int, int, int]]:
+def _score_theme(score: float) -> Tuple[str, str, str, str, Tuple[int, int, int, int]]:
+    """Returns (text_col, bar_col, bg_col, border_col, radar_fill_rgba)."""
     if score >= 75:
-        return GOOD, GOOD_BAR, _hex_rgba(GOOD_BAR, 56)
+        return GOOD, GOOD_BAR, GOOD_BG, GOOD_BORDER, _hex_rgba(GOOD_BAR, 56)
     if score >= 50:
-        return WARN, WARN_BAR, _hex_rgba(WARN_BAR, 56)
-    return RISK, RISK_BAR, _hex_rgba(RISK_BAR, 56)
+        return WARN, WARN_BAR, WARN_BG, WARN_BORDER, _hex_rgba(WARN_BAR, 56)
+    return RISK, RISK_BAR, RISK_BG, RISK_BORDER, _hex_rgba(RISK_BAR, 56)
 
 
 def _measure_w(draw: ImageDraw.ImageDraw, text: str, fnt) -> float:
@@ -237,6 +241,8 @@ def _measure_w(draw: ImageDraw.ImageDraw, text: str, fnt) -> float:
 
 def _ellipsize(draw: ImageDraw.ImageDraw, text: str, fnt, max_w: float) -> str:
     s = str(text or "")
+    if max_w <= 10:
+        return "…"
     if _measure_w(draw, s, fnt) <= max_w:
         return s
     ell = "…"
@@ -251,18 +257,22 @@ def _wrap_lines(draw: ImageDraw.ImageDraw, text: str, fnt, max_w: float, max_lin
         return []
     lines: List[str] = []
     cur = words[0]
-    for w in words[1:]:
+    i = 1
+    while i < len(words):
+        w = words[i]
         candidate = f"{cur} {w}"
         if _measure_w(draw, candidate, fnt) <= max_w:
             cur = candidate
+            i += 1
         else:
-            lines.append(cur)
-            cur = w
             if len(lines) == max_lines - 1:
-                break
-    consumed = sum(len(l.split()) for l in lines)
-    rest = " ".join(words[consumed:]) if consumed < len(words) else cur
-    lines.append(_ellipsize(draw, rest, fnt, max_w))
+                rest = " ".join([cur] + words[i:])
+                lines.append(_ellipsize(draw, rest, fnt, max_w))
+                return lines
+            lines.append(_ellipsize(draw, cur, fnt, max_w))
+            cur = w
+            i += 1
+    lines.append(_ellipsize(draw, cur, fnt, max_w))
     return lines[:max_lines]
 
 
@@ -310,13 +320,41 @@ def _line(draw: ImageDraw.ImageDraw, x1: float, y1: float, x2: float, y2: float,
     )
 
 
+def _dot(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, color: str) -> None:
+    draw.ellipse(((cx - r) * SCALE, (cy - r) * SCALE, (cx + r) * SCALE, (cy + r) * SCALE), fill=color)
+
+
+def _pill(
+    draw: ImageDraw.ImageDraw,
+    x: float,
+    y: float,
+    text: str,
+    size: int,
+    fg: str,
+    bg: str,
+    border: Optional[str] = None,
+    bold: bool = True,
+    pad_x: float = 10,
+    h: float = 24,
+    align: str = "left",
+) -> float:
+    """Draws a rounded pill badge vertically centered at y. Returns rendered pill width."""
+    fnt = _font(size, bold)
+    tw = _measure_w(draw, text, fnt)
+    pw = tw + pad_x * 2
+    left = x if align == "left" else (x - pw if align == "right" else x - pw / 2.0)
+    _round_rect(draw, left, y - h / 2.0, pw, h, h / 2.0, fill=bg, outline=border, width=1.0)
+    _text(draw, left + pw / 2.0, y, text, size, fg, bold=bold, align="center", anchor_y="m")
+    return pw
+
+
 def _dashed_poly(
     draw: ImageDraw.ImageDraw,
     pts: List[Tuple[float, float]],
     color: str,
-    width: float = 2.2,
-    dash: float = 8.0,
-    gap: float = 5.0,
+    width: float = 2.0,
+    dash: float = 6.0,
+    gap: float = 4.0,
 ) -> None:
     n = len(pts)
     if n < 2:
@@ -347,40 +385,11 @@ def _new_card() -> Tuple[Image.Image, ImageDraw.ImageDraw]:
     return img, draw
 
 
-def _draw_footer(draw: ImageDraw.ImageDraw, brand_name: str, report_date_label: Optional[str] = None) -> None:
-    y = CARD_H - 56
-    _line(draw, PAD, y, CARD_W - PAD, y, BORDER, 1.0)
-    _text(draw, PAD, y + 18, brand_name, 16, TEXT_MUTED, bold=True)
-    if report_date_label:
-        _text(draw, CARD_W - PAD, y + 18, report_date_label, 16, TEXT_MUTED, align="right")
-
-
-def _draw_grid_cell(
-    draw: ImageDraw.ImageDraw,
-    x: float,
-    y: float,
-    max_w: float,
-    label: str,
-    value: str,
-    *,
-    value_size: int = 30,
-    value_color: str = TEXT,
-    subtitle: Optional[str] = None,
-    subtitle_color: str = TEXT_MUTED,
-    align: str = "left",
-) -> None:
-    lbl_fnt = _font(16, False)
-    lbl_txt = _ellipsize(draw, label, lbl_fnt, max_w)
-    _text(draw, x, y, lbl_txt, 16, TEXT_MUTED, bold=False, align=align)
-
-    val_fnt = _font(value_size, True)
-    val_txt = _ellipsize(draw, value, val_fnt, max_w)
-    _text(draw, x, y + 26, val_txt, value_size, value_color, bold=True, align=align)
-
-    if subtitle:
-        sub_fnt = _font(14, False)
-        sub_txt = _ellipsize(draw, subtitle, sub_fnt, max_w)
-        _text(draw, x, y + 26 + value_size + 6, sub_txt, 14, subtitle_color, align=align)
+def _draw_footer(draw: ImageDraw.ImageDraw, brand_name: str, date_label: Optional[str] = None) -> None:
+    _line(draw, PAD, 554, CARD_W - PAD, 554, BORDER, 1.0)
+    _text(draw, PAD, 574, brand_name, 13, TEXT_MUTED, bold=True, anchor_y="m")
+    if date_label:
+        _text(draw, CARD_W - PAD, 574, date_label, 13, TEXT_MUTED, align="right", anchor_y="m")
 
 
 def _draw_progress_bar(
@@ -403,10 +412,10 @@ def _draw_progress_bar(
     if marker_percent is not None:
         mp = max(0.0, min(100.0, float(marker_percent)))
         mx = x + (w * mp) / 100.0
-        _line(draw, mx, y - 3, mx, y + h + 3, "#475569", 2.2)
+        _line(draw, mx, y - 2.5, mx, y + h + 2.5, "#475569", 2.0)
 
 
-def _draw_tile(
+def _draw_stat_box(
     draw: ImageDraw.ImageDraw,
     x: float,
     y: float,
@@ -414,22 +423,26 @@ def _draw_tile(
     h: float,
     label: str,
     value: str,
-    color: str = TEXT,
-    dot_color: Optional[str] = None,
+    *,
+    value_color: str = TEXT,
+    value_size: int = 22,
+    subtitle: Optional[str] = None,
+    bg: str = BG,
+    border: str = BORDER,
 ) -> None:
-    _round_rect(draw, x, y, w, h, 20, fill=SURFACE, outline=BORDER, width=1.25)
-    lx = x + 22
-    if dot_color:
-        r = 6
-        draw.ellipse(
-            ((lx) * SCALE, (y + 30 - r) * SCALE, (lx + r * 2) * SCALE, (y + 30 + r) * SCALE),
-            fill=dot_color,
-        )
-        lx += 20
-    lbl_fnt = _font(17, True)
-    _text(draw, lx, y + 30, _ellipsize(draw, label, lbl_fnt, w - 56), 17, TEXT_MUTED, bold=True, anchor_y="m")
-    _text(draw, x + 22, y + 84, value, 46, color, bold=True)
+    _round_rect(draw, x, y, w, h, 12, fill=bg, outline=border, width=1.0)
+    lbl_fnt = _font(12, False)
+    _text(draw, x + 12, y + 12, _ellipsize(draw, label, lbl_fnt, w - 24), 12, TEXT_MUTED)
+    val_fnt = _font(value_size, True)
+    _text(draw, x + 12, y + 32, _ellipsize(draw, value, val_fnt, w - 24), value_size, value_color, bold=True)
+    if subtitle:
+        sub_fnt = _font(11, False)
+        _text(draw, x + 12, y + h - 18, _ellipsize(draw, subtitle, sub_fnt, w - 24), 11, TEXT_MUTED)
 
+
+# =====================================================================
+# Card 1: Manager CRM Card (16:10 Landscape, side-by-side columns)
+# =====================================================================
 
 def render_manager_crm_card(
     mgr: Dict[str, Any],
@@ -444,15 +457,15 @@ def render_manager_crm_card(
     L = _get_labels(lang)
     img, draw = _new_card()
 
-    # Header
-    per_fnt = _font(17, False)
-    per_txt = _ellipsize(draw, period_label, per_fnt, 260)
-    per_w = _measure_w(draw, per_txt, per_fnt)
-    name_fnt = _font(34, True)
-    mgr_name = _ellipsize(draw, mgr.get("managerName", "—"), name_fnt, INNER_W - per_w - 28)
-    _text(draw, PAD, 42, mgr_name, 34, TEXT, bold=True, anchor_y="m")
-    _text(draw, CARD_W - PAD, 42, per_txt, 17, TEXT_MUTED, bold=False, align="right", anchor_y="m")
-    _line(draw, PAD, 78, CARD_W - PAD, 78, BORDER, 1.2)
+    # Header (y=0..68)
+    pill_w = _pill(
+        draw, CARD_W - PAD, 34, period_label, 13,
+        TEXT_SECONDARY, SURFACE, BORDER, bold=True, pad_x=12, h=28, align="right",
+    )
+    name_fnt = _font(26, True)
+    mgr_name = _ellipsize(draw, mgr.get("managerName", "—"), name_fnt, INNER_W - pill_w - 20)
+    _text(draw, PAD, 34, mgr_name, 26, TEXT, bold=True, anchor_y="m")
+    _line(draw, PAD, 66, CARD_W - PAD, 66, BORDER, 1.2)
 
     bands: List[str] = []
     if include_sales:
@@ -462,96 +475,130 @@ def render_manager_crm_card(
     if include_tasks:
         bands.append("tasks")
 
-    top_y = 98
-    bottom_limit = CARD_H - 76
-    avail_h = bottom_limit - top_y
-    band_gap = 18
-    inner_px = 24
-    default_h = {"sales": 268, "calls": 252, "tasks": 254}
-    total_def = sum(default_h[b] for b in bands) + max(0, len(bands) - 1) * band_gap
-    extra = int((avail_h - total_def) / len(bands)) if (0 < len(bands) < 3) else 0
-
-    cur_y = top_y
+    body_y = 82
+    body_h = 458  # y=82..540
+    gap = 16
+    n = len(bands)
+    col_w = (INNER_W - gap * (n - 1)) / float(n)
     calls = mgr.get("calls") or {}
-    x0 = PAD + inner_px
-    xr = CARD_W - PAD - inner_px
-    cw = INNER_W - inner_px * 2
 
-    for band in bands:
-        bh = default_h[band] + min(120, max(0, extra))
-        _round_rect(draw, PAD, cur_y, INNER_W, bh, 20, fill=SURFACE, outline=BORDER, width=1.25)
+    for idx, band in enumerate(bands):
+        cx = PAD + idx * (col_w + gap)
+        _round_rect(draw, cx, body_y, col_w, body_h, 18, fill=SURFACE, outline=BORDER, width=1.2)
+        px = cx + 18
+        pw = col_w - 36
+        xr = cx + col_w - 18
 
         if band == "sales":
-            # Accent bar + section label
-            _round_rect(draw, x0, cur_y + 20, 6, 20, 3, fill=INDIGO)
-            _text(draw, x0 + 16, cur_y + 30, L["band_sales"], 17, INDIGO, bold=True, anchor_y="m")
-            cycle_days = float(mgr.get("avgCycleDays") or 0)
-            _text(draw, xr, cur_y + 30, L["avg_cycle"](cycle_days), 16, TEXT_MUTED, align="right", anchor_y="m")
+            _round_rect(draw, px, body_y + 20, 5, 18, 2.5, fill=INDIGO)
+            _text(draw, px + 13, body_y + 29, L["band_sales"], 14, INDIGO, bold=True, anchor_y="m")
+            _line(draw, px, body_y + 48, xr, body_y + 48, BORDER, 1.0)
 
-            hero_y = cur_y + 62
-            rev_text = _fmt_money(mgr.get("revenue") or 0)
+            # Hero Revenue + winRate pill
+            _text(draw, px, body_y + 64, L["lbl_revenue"], 13, TEXT_MUTED)
+            rev_txt = _fmt_money(mgr.get("revenue") or 0)
+            rev_fnt = _font(32, True)
+            _text(draw, px, body_y + 84, _ellipsize(draw, rev_txt, rev_fnt, pw), 32, TEXT, bold=True)
+
             win_rate = float(mgr.get("winRate") or 0)
-            wr_color = GOOD if win_rate >= 30 else (WARN if win_rate >= 15 else (RISK if (mgr.get("closedLeads") or 0) > 0 else TEXT))
-            avg_chk_text = _fmt_money(mgr.get("avgCheck") or 0)
+            closed_l = int(mgr.get("closedLeads") or 0)
+            if win_rate >= 30:
+                wr_fg, wr_bg, wr_bd = GOOD, GOOD_BG, GOOD_BORDER
+            elif win_rate >= 15:
+                wr_fg, wr_bg, wr_bd = WARN, WARN_BG, WARN_BORDER
+            elif closed_l > 0:
+                wr_fg, wr_bg, wr_bd = RISK, RISK_BG, RISK_BORDER
+            else:
+                wr_fg, wr_bg, wr_bd = TEXT_SECONDARY, SURFACE_ALT, BORDER
+            _pill(
+                draw, px, body_y + 144, f"{L['lbl_conversion']}: {win_rate:.1f}%", 12,
+                wr_fg, wr_bg, wr_bd, bold=True, pad_x=10, h=26,
+            )
 
-            _draw_grid_cell(draw, x0, hero_y, 290, L["lbl_revenue"], rev_text, value_size=36, value_color=TEXT)
-            _draw_grid_cell(draw, x0 + 306, hero_y, 170, L["lbl_conversion"], f"{win_rate:.1f}%", value_size=32, value_color=wr_color)
-            _draw_grid_cell(draw, xr, hero_y, 185, L["lbl_avg_check"], avg_chk_text, value_size=26, value_color=TEXT_SECONDARY, align="right")
+            # Avg check + cycle inline
+            avg_chk = _fmt_money(mgr.get("avgCheck") or 0)
+            cycle_d = float(mgr.get("avgCycleDays") or 0)
+            _text(draw, px, body_y + 174, f"{L['lbl_avg_check']}: {avg_chk}", 12, TEXT_SECONDARY, bold=True)
+            _text(draw, xr, body_y + 174, L["avg_cycle"](cycle_d), 12, TEXT_MUTED, align="right")
 
-            div_y = cur_y + 148
-            _line(draw, x0, div_y, xr, div_y, BORDER, 1.0)
+            _line(draw, px, body_y + 204, xr, body_y + 204, BORDER, 1.0)
 
-            sub_y = div_y + 22
-            col4 = cw / 4.0
+            # 2x2 stat grid
+            sg = 10
+            sw = (pw - sg) / 2.0
+            sh = 104
+            gy1 = body_y + 220
+            gy2 = gy1 + sh + sg
+            tot_l = int(mgr.get("totalLeads") or 0)
             won_l = int(mgr.get("wonLeads") or 0)
             lost_l = int(mgr.get("lostLeads") or 0)
             open_l = int(mgr.get("openLeads") or 0)
-            tot_l = int(mgr.get("totalLeads") or 0)
             lost_v = float(mgr.get("lostValue") or 0)
             open_v = float(mgr.get("openValue") or 0)
 
-            _draw_grid_cell(draw, x0, sub_y, col4 - 10, L["lbl_deals_total"], str(tot_l), value_size=28)
-            _draw_grid_cell(draw, x0 + col4, sub_y, col4 - 10, L["lbl_won"], str(won_l), value_size=28, value_color=GOOD if won_l > 0 else TEXT)
-            _draw_grid_cell(
-                draw, x0 + col4 * 2, sub_y, col4 - 10, L["lbl_lost"], str(lost_l),
-                value_size=28, value_color=DANGER if lost_l > 0 else TEXT,
+            _draw_stat_box(draw, px, gy1, sw, sh, L["lbl_deals_total"], str(tot_l), value_size=26)
+            _draw_stat_box(
+                draw, px + sw + sg, gy1, sw, sh, L["lbl_won"], str(won_l),
+                value_color=GOOD if won_l > 0 else TEXT, value_size=26,
+            )
+            _draw_stat_box(
+                draw, px, gy2, sw, sh, L["lbl_lost"], str(lost_l),
+                value_color=DANGER if lost_l > 0 else TEXT, value_size=26,
                 subtitle=_fmt_money(lost_v) if lost_v > 0 else None,
             )
-            _draw_grid_cell(
-                draw, x0 + col4 * 3, sub_y, col4 - 4, L["lbl_in_work"], str(open_l),
-                value_size=28,
+            _draw_stat_box(
+                draw, px + sw + sg, gy2, sw, sh, L["lbl_in_work"], str(open_l),
+                value_size=26,
                 subtitle=_fmt_money(open_v) if open_v > 0 else None,
             )
 
         elif band == "calls":
-            _round_rect(draw, x0, cur_y + 20, 6, 20, 3, fill=SKY)
-            _text(draw, x0 + 16, cur_y + 30, L["band_calls"], 17, SKY, bold=True, anchor_y="m")
+            _round_rect(draw, px, body_y + 20, 5, 18, 2.5, fill=SKY)
+            _text(draw, px + 13, body_y + 29, L["band_calls"], 14, SKY, bold=True, anchor_y="m")
+            _line(draw, px, body_y + 48, xr, body_y + 48, BORDER, 1.0)
 
-            col3 = cw / 3.0
-            r1_y = cur_y + 62
             tot_c = int(calls.get("totalCalls") or 0)
-            in_c = int(calls.get("inboundCalls") or 0)
-            out_c = int(calls.get("outboundCalls") or 0)
             ans_c = int(calls.get("answeredCalls") or 0)
             miss_c = int(calls.get("missedCalls") or 0)
+            in_c = int(calls.get("inboundCalls") or 0)
+            out_c = int(calls.get("outboundCalls") or 0)
             tot_dur = _fmt_duration(int(calls.get("totalDurationSec") or 0), L)
             avg_dur = _fmt_duration(int(calls.get("answeredAvgDurationSec") or calls.get("avgDurationSec") or 0), L)
 
-            _draw_grid_cell(draw, x0, r1_y, col3 - 10, L["lbl_calls_total"], str(tot_c), value_size=30)
-            _draw_grid_cell(draw, x0 + col3, r1_y, col3 - 10, L["lbl_inbound"], str(in_c), value_size=30, value_color=SKY)
-            _draw_grid_cell(draw, x0 + col3 * 2, r1_y, col3 - 4, L["lbl_outbound"], str(out_c), value_size=30, value_color=INDIGO)
+            _text(draw, px, body_y + 64, L["lbl_calls_total"], 13, TEXT_MUTED)
+            _text(draw, px, body_y + 84, str(tot_c), 34, TEXT, bold=True)
 
-            div_y = cur_y + 134
-            _line(draw, x0, div_y, xr, div_y, BORDER, 1.0)
-
-            r2_y = div_y + 22
-            miss_color = RISK if miss_c >= 5 else (WARN if miss_c > 0 else TEXT)
-            _draw_grid_cell(draw, x0, r2_y, col3 - 10, L["lbl_answered"], str(ans_c), value_size=28, value_color=GOOD if ans_c > 0 else TEXT)
-            _draw_grid_cell(draw, x0 + col3, r2_y, col3 - 10, L["lbl_missed"], str(miss_c), value_size=28, value_color=miss_color)
-            _draw_grid_cell(
-                draw, x0 + col3 * 2, r2_y, col3 - 4, L["lbl_on_line"], tot_dur,
-                value_size=26, subtitle=L["sub_avg_talk"](avg_dur),
+            # Answered / Missed pills
+            pw1 = _pill(
+                draw, px, body_y + 148, f"{L['lbl_answered']}: {ans_c}", 12,
+                GOOD if ans_c > 0 else TEXT_SECONDARY,
+                GOOD_BG if ans_c > 0 else SURFACE_ALT,
+                GOOD_BORDER if ans_c > 0 else BORDER,
+                bold=True, pad_x=10, h=26,
             )
+            if miss_c >= 5:
+                m_fg, m_bg, m_bd = RISK, RISK_BG, RISK_BORDER
+            elif miss_c > 0:
+                m_fg, m_bg, m_bd = WARN, WARN_BG, WARN_BORDER
+            else:
+                m_fg, m_bg, m_bd = TEXT_SECONDARY, SURFACE_ALT, BORDER
+            # Stack below if column narrow
+            if pw1 + 120 > pw:
+                _pill(draw, px, body_y + 180, f"{L['lbl_missed']}: {miss_c}", 12, m_fg, m_bg, m_bd, bold=True, pad_x=10, h=26)
+            else:
+                _pill(draw, px + pw1 + 8, body_y + 148, f"{L['lbl_missed']}: {miss_c}", 12, m_fg, m_bg, m_bd, bold=True, pad_x=10, h=26)
+
+            _line(draw, px, body_y + 204, xr, body_y + 204, BORDER, 1.0)
+
+            sg = 10
+            sw = (pw - sg) / 2.0
+            sh = 104
+            gy1 = body_y + 220
+            gy2 = gy1 + sh + sg
+            _draw_stat_box(draw, px, gy1, sw, sh, L["lbl_inbound"], str(in_c), value_color=SKY, value_size=26)
+            _draw_stat_box(draw, px + sw + sg, gy1, sw, sh, L["lbl_outbound"], str(out_c), value_color=INDIGO, value_size=26)
+            _draw_stat_box(draw, px, gy2, sw, sh, L["lbl_total_dur"], tot_dur, value_size=21)
+            _draw_stat_box(draw, px + sw + sg, gy2, sw, sh, L["lbl_avg_talk"], avg_dur, value_size=21)
 
         elif band == "tasks":
             no_task = int(mgr.get("noTaskLeads") or 0)
@@ -559,78 +606,53 @@ def render_manager_crm_card(
             has_issues = no_task > 0 or overdue > 0
             band_col = DANGER if has_issues else GOOD
 
-            _round_rect(draw, x0, cur_y + 20, 6, 20, 3, fill=band_col)
-            _text(draw, x0 + 16, cur_y + 30, L["band_tasks"], 17, band_col, bold=True, anchor_y="m")
+            _round_rect(draw, px, body_y + 20, 5, 18, 2.5, fill=band_col)
+            _text(draw, px + 13, body_y + 29, _ellipsize(draw, L["band_tasks"], _font(14, True), pw - 16), 14, band_col, bold=True, anchor_y="m")
+            _line(draw, px, body_y + 48, xr, body_y + 48, BORDER, 1.0)
 
-            col2 = cw / 2.0
-            r1_y = cur_y + 62
-            _draw_grid_cell(draw, x0, r1_y, col2 - 14, L["lbl_no_task"], str(no_task), value_size=34, value_color=DANGER if no_task > 0 else GOOD)
-            _draw_grid_cell(draw, x0 + col2, r1_y, col2 - 8, L["lbl_overdue"], str(overdue), value_size=34, value_color=DANGER if overdue > 0 else GOOD)
+            # Prominent 2-col alert boxes
+            sg = 10
+            sw = (pw - sg) / 2.0
+            _draw_stat_box(
+                draw, px, body_y + 66, sw, 114, L["lbl_no_task"], str(no_task),
+                value_color=DANGER if no_task > 0 else GOOD, value_size=34,
+                bg=RISK_BG if no_task > 0 else GOOD_BG,
+                border=RISK_BORDER if no_task > 0 else GOOD_BORDER,
+            )
+            _draw_stat_box(
+                draw, px + sw + sg, body_y + 66, sw, 114, L["lbl_overdue"], str(overdue),
+                value_color=DANGER if overdue > 0 else GOOD, value_size=34,
+                bg=RISK_BG if overdue > 0 else GOOD_BG,
+                border=RISK_BORDER if overdue > 0 else GOOD_BORDER,
+            )
 
-            div_y = cur_y + 144
-            _line(draw, x0, div_y, xr, div_y, BORDER, 1.0)
+            _line(draw, px, body_y + 204, xr, body_y + 204, BORDER, 1.0)
 
-            col3 = cw / 3.0
-            r2_y = div_y + 22
             t_comp = int(mgr.get("tasksCompleted") or 0)
             t_tot = int(mgr.get("tasksTotal") or 0)
             skips = int(mgr.get("stageSkipsCount") or 0)
             fill_pct = float(mgr.get("fieldsFillPercent") or 0)
             skips_col = DANGER if skips >= 4 else (AMBER if skips > 0 else TEXT)
             fields_col = GOOD if fill_pct >= 80 else (TEXT if fill_pct >= 50 else WARN)
+            fields_bar = GOOD_BAR if fill_pct >= 80 else (INDIGO if fill_pct >= 50 else WARN_BAR)
 
-            _draw_grid_cell(draw, x0, r2_y, col3 - 10, L["lbl_tasks"], f"{t_comp} / {t_tot}", value_size=26)
-            _draw_grid_cell(draw, x0 + col3, r2_y, col3 - 10, L["lbl_skips"], str(skips), value_size=28, value_color=skips_col)
-            _draw_grid_cell(draw, x0 + col3 * 2, r2_y, col3 - 4, L["lbl_fields"], f"{fill_pct:.0f}%", value_size=28, value_color=fields_col)
+            _draw_stat_box(draw, px, body_y + 220, sw, 98, L["lbl_tasks"], f"{t_comp} / {t_tot}", value_size=22)
+            _draw_stat_box(draw, px + sw + sg, body_y + 220, sw, 98, L["lbl_skips"], str(skips), value_color=skips_col, value_size=26)
 
-        cur_y += bh + band_gap
-
-    _draw_footer(draw, brand_name, period_label)
-    return img
-
-
-def render_loss_reasons_card(
-    mgr: Dict[str, Any],
-    *,
-    brand_name: str,
-    period_label: str,
-    lang: str = "ru",
-) -> Image.Image:
-    L = _get_labels(lang)
-    img, draw = _new_card()
-
-    name_fnt = _font(34, True)
-    _text(draw, PAD, 42, _ellipsize(draw, mgr.get("managerName", "—"), name_fnt, INNER_W), 34, TEXT, bold=True, anchor_y="m")
-    _text(draw, PAD, 84, f"{L['loss_title']}  ·  {period_label}", 18, TEXT_MUTED, anchor_y="m")
-    _line(draw, PAD, 112, CARD_W - PAD, 112, BORDER, 1.2)
-
-    reasons: List[Dict[str, Any]] = mgr.get("topLossReasons") or []
-    total_cnt = sum(int(r.get("count") or 0) for r in reasons) or 1
-    max_cnt = max([int(r.get("count") or 0) for r in reasons] or [1])
-    shown = reasons[:7]
-
-    y = 148
-    for lr in shown:
-        cnt = int(lr.get("count") or 0)
-        val_txt = _fmt_money(float(lr.get("lostValue") or 0))
-        share = round((cnt / total_cnt) * 100, 1)
-        reason_fnt = _font(20, True)
-        right_txt = f"{cnt} {L['unit_pcs']} · {val_txt}"
-        right_w = _measure_w(draw, right_txt, reason_fnt)
-        _text(draw, PAD, y, _ellipsize(draw, lr.get("reason", "—"), reason_fnt, INNER_W - right_w - 20), 20, TEXT, bold=True)
-        _text(draw, CARD_W - PAD, y, right_txt, 20, TEXT_SECONDARY, bold=True, align="right")
-
-        _draw_progress_bar(draw, PAD, y + 34, INNER_W, 14, max(4.0, (cnt / max_cnt) * 100.0), RISK_BAR, TRACK)
-        _text(draw, PAD, y + 58, f"{share:.0f}%", 17, TEXT_MUTED)
-        y += 102
-
-    rem = len(reasons) - len(shown)
-    if rem > 0:
-        _text(draw, PAD, y + 6, L["more_count"](rem), 18, TEXT_MUTED, bold=True)
+            # Fields fill % + bar
+            fy = body_y + 334
+            _round_rect(draw, px, fy, pw, 98, 12, fill=BG, outline=BORDER, width=1.0)
+            _text(draw, px + 14, fy + 16, L["lbl_fields"], 13, TEXT_MUTED)
+            _text(draw, xr - 14, fy + 14, f"{fill_pct:.0f}%", 24, fields_col, bold=True, align="right")
+            _draw_progress_bar(draw, px + 14, fy + 62, pw - 28, 12, fill_pct, fields_bar, TRACK)
 
     _draw_footer(draw, brand_name, period_label)
     return img
 
+
+# =====================================================================
+# Radar helper (compact for 16:10 left column)
+# =====================================================================
 
 def _draw_radar_chart(
     draw: ImageDraw.ImageDraw,
@@ -641,27 +663,27 @@ def _draw_radar_chart(
     radius: float,
     score: float,
     show_team_avg: bool,
+    box_w: float,
 ) -> None:
     axes = axes[:8]
     n = len(axes)
     if n < 3:
         return
 
-    # Concentric grid polygons
     for ring in (0.25, 0.5, 0.75, 1.0):
-        pts = []
-        for i in range(n):
-            ang = -math.pi / 2 + (2 * math.pi * i) / n
-            pts.append((cx + math.cos(ang) * radius * ring, cy + math.sin(ang) * radius * ring))
-        px_pts = [(p[0] * SCALE, p[1] * SCALE) for p in pts]
-        draw.polygon(px_pts, outline=BORDER_STRONG if ring == 1.0 else BORDER, width=max(1, int(SCALE)))
+        pts = [
+            (
+                cx + math.cos(-math.pi / 2 + 2 * math.pi * i / n) * radius * ring,
+                cy + math.sin(-math.pi / 2 + 2 * math.pi * i / n) * radius * ring,
+            )
+            for i in range(n)
+        ]
+        draw.polygon([(p[0] * SCALE, p[1] * SCALE) for p in pts], outline=BORDER_STRONG if ring == 1.0 else BORDER, width=max(1, SCALE))
 
-    # Radial spokes
     for i in range(n):
-        ang = -math.pi / 2 + (2 * math.pi * i) / n
+        ang = -math.pi / 2 + 2 * math.pi * i / n
         _line(draw, cx, cy, cx + math.cos(ang) * radius, cy + math.sin(ang) * radius, BORDER, 1.0)
 
-    # Team avg dashed overlay
     if show_team_avg:
         avg_pts = []
         has_any = False
@@ -670,31 +692,29 @@ def _draw_radar_chart(
             if t_pct is not None:
                 has_any = True
             frac = max(0.0, min(1.0, float(t_pct or 0) / 100.0))
-            ang = -math.pi / 2 + (2 * math.pi * i) / n
+            ang = -math.pi / 2 + 2 * math.pi * i / n
             avg_pts.append((cx + math.cos(ang) * radius * frac, cy + math.sin(ang) * radius * frac))
         if has_any:
-            _dashed_poly(draw, avg_pts, "#64748b", width=2.4, dash=7.0, gap=5.0)
+            _dashed_poly(draw, avg_pts, "#64748b", width=2.0, dash=6.0, gap=4.0)
 
-    # Manager polygon
-    _, bar_col, fill_rgba = _score_color(score)
+    _, bar_col, _, _, fill_rgba = _score_theme(score)
     mgr_pts = []
     for i, ax in enumerate(axes):
         frac = max(0.0, min(1.0, float(ax.get("compliancePercent") or 0) / 100.0))
-        ang = -math.pi / 2 + (2 * math.pi * i) / n
+        ang = -math.pi / 2 + 2 * math.pi * i / n
         mgr_pts.append((cx + math.cos(ang) * radius * frac, cy + math.sin(ang) * radius * frac))
-    px_mgr = [(p[0] * SCALE, p[1] * SCALE) for p in mgr_pts]
-    draw.polygon(px_mgr, fill=fill_rgba, outline=bar_col, width=max(2, int(2.6 * SCALE)))
+    draw.polygon([(p[0] * SCALE, p[1] * SCALE) for p in mgr_pts], fill=fill_rgba, outline=bar_col, width=max(2, int(2.2 * SCALE)))
     for px, py in mgr_pts:
-        r = 4.5
+        r = 3.8
         draw.ellipse(((px - r) * SCALE, (py - r) * SCALE, (px + r) * SCALE, (py + r) * SCALE), fill=bar_col, outline=BG, width=SCALE)
 
-    # Axis labels
-    lbl_fnt = _font(14, True)
-    pct_fnt = _font(14, False)
+    # Short crisp spoke labels + %
+    lbl_fnt = _font(11, True)
+    max_lbl_w = min(115, box_w * 0.28)
     for i, ax in enumerate(axes):
-        ang = -math.pi / 2 + (2 * math.pi * i) / n
-        lx = cx + math.cos(ang) * (radius + 26)
-        ly = cy + math.sin(ang) * (radius + 22)
+        ang = -math.pi / 2 + 2 * math.pi * i / n
+        lx = cx + math.cos(ang) * (radius + 16)
+        ly = cy + math.sin(ang) * (radius + 16)
         c = math.cos(ang)
         if c > 0.25:
             align = "left"
@@ -702,11 +722,15 @@ def _draw_radar_chart(
             align = "right"
         else:
             align = "center"
-        title = _ellipsize(draw, ax.get("ruleTitle") or "", lbl_fnt, 160)
+        title = _ellipsize(draw, ax.get("ruleTitle") or "", lbl_fnt, max_lbl_w)
         pct_val = f"{round(float(ax.get('compliancePercent') or 0))}%"
-        _text(draw, lx, ly - 8, title, 14, TEXT_SECONDARY, bold=True, align=align, anchor_y="m")
-        _text(draw, lx, ly + 10, pct_val, 14, TEXT_MUTED, bold=False, align=align, anchor_y="m")
+        _text(draw, lx, ly - 6, title, 11, TEXT_SECONDARY, bold=True, align=align, anchor_y="m")
+        _text(draw, lx, ly + 8, pct_val, 11, TEXT_MUTED, align=align, anchor_y="m")
 
+
+# =====================================================================
+# Card 2: Manager Modules Card (QC + Anomalies, 16:10 executive split)
+# =====================================================================
 
 def render_manager_modules_card(
     mgr: Dict[str, Any],
@@ -727,152 +751,298 @@ def render_manager_modules_card(
     mistakes: List[Dict[str, Any]] = calls.get("topMistakes") or []
     has_team_avg = bool(mgr.get("hasTeamAvg"))
 
-    # Header
-    score_block_w = 120 if want_qc else 0
-    name_fnt = _font(32, True)
-    _text(
-        draw, PAD, 48,
-        _ellipsize(draw, mgr.get("managerName", "—"), name_fnt, INNER_W - score_block_w - 16),
-        32, TEXT, bold=True, anchor_y="m",
-    )
-
+    # Header (y=0..68)
+    score_block_w = 132 if want_qc else 0
     if want_qc:
-        sc_txt_col, _, _ = _score_color(qc_score)
-        _text(draw, CARD_W - PAD, 44, f"{qc_score:.0f}" if qc_score > 0 else "—", 46, sc_txt_col, bold=True, align="right", anchor_y="m")
-        _text(draw, CARD_W - PAD, 80, L["qc_score_label"], 16, TEXT_MUTED, bold=True, align="right", anchor_y="m")
+        sc_fg, _, sc_bg, sc_bd, _ = _score_theme(qc_score)
+        score_str = f"{qc_score:.0f}" if qc_score > 0 else "—"
+        _round_rect(draw, CARD_W - PAD - 116, 12, 116, 46, 12, fill=sc_bg, outline=sc_bd, width=1.2)
+        _text(draw, CARD_W - PAD - 58, 29, score_str, 26, sc_fg, bold=True, align="center", anchor_y="m")
+        _text(draw, CARD_W - PAD - 58, 49, L["qc_score_label"], 10, sc_fg, bold=True, align="center", anchor_y="m")
 
+    name_fnt = _font(25, True)
     pill_label = L["modules_pill"] if (want_qc and want_anom) else (L["qc_pill"] if want_qc else L["anom_title"])
-    pill_col = GOOD if want_qc else DANGER
-    _round_rect(draw, PAD, 84, 6, 18, 3, fill=pill_col)
-    _text(draw, PAD + 14, 93, f"{pill_label}  ·  {period_label}", 17, TEXT_SECONDARY, bold=True, anchor_y="m")
+    mgr_name = _ellipsize(draw, mgr.get("managerName", "—"), name_fnt, INNER_W - score_block_w - 24)
+    _text(draw, PAD, 24, mgr_name, 25, TEXT, bold=True, anchor_y="m")
+    _pill(
+        draw, PAD, 50, f"{pill_label} · {period_label}", 11,
+        GOOD if want_qc else DANGER,
+        GOOD_BG if want_qc else RISK_BG,
+        GOOD_BORDER if want_qc else RISK_BORDER,
+        bold=True, pad_x=10, h=20,
+    )
+    _line(draw, PAD, 68, CARD_W - PAD, 68, BORDER, 1.2)
 
-    y = 124
-
-    # Anomaly-only 2x2 grid
+    # Anomaly-only 4-column horizontal KPI row
     if not want_qc and want_anom:
-        gap = 18
-        tw = (INNER_W - gap) / 2.0
         anom_deals = int(anom.get("anomalyDealsCount") or 0)
         fault = int(anom.get("managerFaultCount") or 0)
         stale = int(mgr.get("staleLeads") or 0)
         skips = int(mgr.get("stageSkipsCount") or 0)
-        _draw_tile(draw, PAD, y + 18, tw, 178, L["lbl_anomalies"], str(anom_deals), RISK if anom_deals > 0 else GOOD, RISK_BAR if anom_deals > 0 else GOOD_BAR)
-        _draw_tile(draw, PAD + tw + gap, y + 18, tw, 178, L["lbl_fault"], str(fault), RISK if fault > 0 else GOOD, RISK_BAR if fault > 0 else GOOD_BAR)
-        _draw_tile(draw, PAD, y + 214, tw, 178, L["lbl_stale"], str(stale), WARN if stale > 0 else GOOD, WARN_BAR if stale > 0 else GOOD_BAR)
-        _draw_tile(draw, PAD + tw + gap, y + 214, tw, 178, L["lbl_skips"], str(skips), WARN if skips > 0 else GOOD, WARN_BAR if skips > 0 else GOOD_BAR)
+        items = [
+            (L["lbl_anomalies"], str(anom_deals), RISK if anom_deals > 0 else GOOD, RISK_BG if anom_deals > 0 else GOOD_BG, RISK_BORDER if anom_deals > 0 else GOOD_BORDER),
+            (L["lbl_fault"], str(fault), RISK if fault > 0 else GOOD, RISK_BG if fault > 0 else GOOD_BG, RISK_BORDER if fault > 0 else GOOD_BORDER),
+            (L["lbl_stale"], str(stale), WARN if stale > 0 else GOOD, WARN_BG if stale > 0 else GOOD_BG, WARN_BORDER if stale > 0 else GOOD_BORDER),
+            (L["lbl_skips"], str(skips), WARN if skips > 0 else GOOD, WARN_BG if skips > 0 else GOOD_BG, WARN_BORDER if skips > 0 else GOOD_BORDER),
+        ]
+        gap = 16
+        tw = (INNER_W - gap * 3) / 4.0
+        ty = 204
+        th = 206
+        for i, (lbl, val, fg, bg, bd) in enumerate(items):
+            tx = PAD + i * (tw + gap)
+            _round_rect(draw, tx, ty, tw, th, 18, fill=bg, outline=bd, width=1.4)
+            _text(draw, tx + tw / 2.0, ty + 52, _ellipsize(draw, lbl, _font(14, True), tw - 24), 14, TEXT_SECONDARY, bold=True, align="center", anchor_y="m")
+            _text(draw, tx + tw / 2.0, ty + 126, val, 52, fg, bold=True, align="center", anchor_y="m")
         _draw_footer(draw, brand_name, period_label)
         return img
 
-    # QC Radar or Summary tiles
-    anom_strip_h = 104 if want_anom else 0
+    # Two-column executive QC split
+    body_top = 82
+    body_bottom = 474 if want_anom else 540
+    body_h = body_bottom - body_top
+    col_gap = 16
+    left_w = int((INNER_W - col_gap) * 0.47)
+    right_w = INNER_W - col_gap - left_w
+    left_x = PAD
+    right_x = PAD + left_w + col_gap
+
+    # LEFT COLUMN: Radar chart (or compact bars if 1-2 rules)
+    _round_rect(draw, left_x, body_top, left_w, body_h, 18, fill=SURFACE, outline=BORDER, width=1.2)
     if len(rules) >= 3:
-        box_h = 378 if want_anom else 424
-        _round_rect(draw, PAD, y, INNER_W, box_h, 22, fill=SURFACE, outline=BORDER, width=1.25)
-        rad = 94 if want_anom else 112
+        rad = min(104.0, (body_h - 118) / 2.0, (left_w - 190) / 2.0)
+        rad = max(72.0, rad)
         _draw_radar_chart(
             draw, rules,
-            cx=CARD_W / 2.0,
-            cy=y + (box_h - 38) / 2.0 + 4,
+            cx=left_x + left_w / 2.0,
+            cy=body_top + (body_h - 32) / 2.0 + 4,
             radius=rad,
             score=qc_score,
             show_team_avg=has_team_avg,
+            box_w=left_w,
         )
-        # Legend
-        ly = y + box_h - 22
-        _, bar_col, _ = _score_color(qc_score)
-        leg_fnt = _font(15, True)
-        leg1 = L["manager_legend"] if has_team_avg else _ellipsize(draw, mgr.get("managerName", ""), leg_fnt, 220)
-        w1 = _measure_w(draw, leg1, leg_fnt) + 22
-        w2 = (_measure_w(draw, L["team_avg_legend"], leg_fnt) + 38) if has_team_avg else 0
-        total_lw = w1 + (28 + w2 if has_team_avg else 0)
-        lx = CARD_W / 2.0 - total_lw / 2.0
-        _round_rect(draw, lx, ly - 6, 12, 12, 3, fill=bar_col)
-        _text(draw, lx + 18, ly, leg1, 15, TEXT_SECONDARY, bold=True, anchor_y="m")
+        # Compact legend
+        ly = body_top + body_h - 20
+        _, bar_col, _, _, _ = _score_theme(qc_score)
+        leg_fnt = _font(12, True)
+        w1 = _measure_w(draw, L["manager_legend"], leg_fnt) + 18
+        w2 = (_measure_w(draw, L["team_avg_legend"], leg_fnt) + 30) if has_team_avg else 0
+        total_lw = w1 + (20 + w2 if has_team_avg else 0)
+        lx = left_x + left_w / 2.0 - total_lw / 2.0
+        _round_rect(draw, lx, ly - 5, 10, 10, 3, fill=bar_col)
+        _text(draw, lx + 15, ly, L["manager_legend"], 12, TEXT_SECONDARY, bold=True, anchor_y="m")
         if has_team_avg:
-            lx += w1 + 28
-            _dashed_poly(draw, [(lx, ly), (lx + 24, ly)], "#64748b", width=2.4, dash=6, gap=4)
-            _text(draw, lx + 32, ly, L["team_avg_legend"], 15, TEXT_MUTED, bold=True, anchor_y="m")
-        y += box_h + 26
-    elif 0 < len(rules) < 3:
-        _round_rect(draw, PAD, y, INNER_W, 56, 16, fill=SURFACE, outline=BORDER, width=1.0)
-        _text(draw, PAD + 20, y + 28, L["qc_min_rules"], 17, TEXT_MUTED, bold=True, anchor_y="m")
-        y += 76
+            lx += w1 + 20
+            _dashed_poly(draw, [(lx, ly), (lx + 20, ly)], "#64748b", width=2.2, dash=5, gap=3)
+            _text(draw, lx + 26, ly, L["team_avg_legend"], 12, TEXT_MUTED, bold=True, anchor_y="m")
+    elif rules:
+        _text(draw, left_x + 20, body_top + 24, L["qc_weak_rules"], 14, TEXT_SECONDARY, bold=True)
+        ry = body_top + 64
+        for ax in rules:
+            pct = float(ax.get("compliancePercent") or 0)
+            tc, bc, _, _, _ = _score_theme(pct)
+            _text(draw, left_x + 20, ry, _ellipsize(draw, ax.get("ruleTitle") or "—", _font(14, True), left_w - 86), 14, TEXT, bold=True)
+            _text(draw, left_x + left_w - 20, ry, f"{round(pct)}%", 14, tc, bold=True, align="right")
+            _draw_progress_bar(draw, left_x + 20, ry + 26, left_w - 40, 10, pct, bc, TRACK, ax.get("teamAvgPercent"))
+            ry += 78
     else:
-        gap = 16
-        tw = (INNER_W - gap) / 2.0
         audited = int(calls.get("analyzedCalls") or 0)
         low_c = int(calls.get("lowScoreCalls") or 0)
-        _draw_tile(draw, PAD, y, tw, 152, L["kpi_audited"], str(audited), TEXT)
-        _draw_tile(draw, PAD + tw + gap, y, tw, 152, L["kpi_low_calls"], str(low_c), RISK if low_c > 0 else GOOD, RISK_BAR if low_c > 0 else GOOD_BAR)
-        y += 180
+        _draw_stat_box(draw, left_x + 20, body_top + 40, left_w - 40, 110, L["kpi_audited"], str(audited), value_size=34)
+        _draw_stat_box(
+            draw, left_x + 20, body_top + 170, left_w - 40, 110, L["kpi_low_calls"], str(low_c),
+            value_color=RISK if low_c > 0 else GOOD, value_size=34,
+            bg=RISK_BG if low_c > 0 else GOOD_BG,
+            border=RISK_BORDER if low_c > 0 else GOOD_BORDER,
+        )
 
-    # Top 3 weakest rules (or top 3 mistakes if no rules)
-    rules_max_y = CARD_H - 80 - anom_strip_h
-    if rules:
+    # RIGHT COLUMN: Mini-pills + Top 5 Mistakes (FIX: no longer hidden by rules!)
+    audited = int(calls.get("analyzedCalls") or 0)
+    low_c = int(calls.get("lowScoreCalls") or 0)
+    pill_gap = 10
+    p_w = (right_w - pill_gap) / 2.0
+    _round_rect(draw, right_x, body_top, p_w, 42, 12, fill=SURFACE, outline=BORDER, width=1.1)
+    _text(draw, right_x + 14, body_top + 21, L["kpi_audited"], 12, TEXT_MUTED, bold=True, anchor_y="m")
+    _text(draw, right_x + p_w - 14, body_top + 21, str(audited), 18, TEXT, bold=True, align="right", anchor_y="m")
+
+    _round_rect(
+        draw, right_x + p_w + pill_gap, body_top, p_w, 42, 12,
+        fill=RISK_BG if low_c > 0 else GOOD_BG,
+        outline=RISK_BORDER if low_c > 0 else GOOD_BORDER,
+        width=1.1,
+    )
+    _text(draw, right_x + p_w + pill_gap + 14, body_top + 21, L["kpi_low_calls"], 12, RISK if low_c > 0 else GOOD, bold=True, anchor_y="m")
+    _text(draw, right_x + right_w - 14, body_top + 21, str(low_c), 18, RISK if low_c > 0 else GOOD, bold=True, align="right", anchor_y="m")
+
+    list_top = body_top + 54
+    list_h = body_bottom - list_top
+    _round_rect(draw, right_x, list_top, right_w, list_h, 18, fill=SURFACE, outline=BORDER, width=1.2)
+
+    if mistakes:
+        _text(draw, right_x + 18, list_top + 20, L["qc_mistakes"], 14, TEXT_SECONDARY, bold=True, anchor_y="m")
+        hidden = max(0, len(mistakes) - 5)
+        if hidden > 0:
+            _text(draw, right_x + right_w - 18, list_top + 20, L["more_count"](hidden), 12, TEXT_MUTED, bold=True, align="right", anchor_y="m")
+
+        shown = mistakes[:5]
+        inner_top = list_top + 38
+        avail_h = list_h - 50
+        card_gap = 7
+        row_h = min(64, max(44, (avail_h - card_gap * (len(shown) - 1)) / float(len(shown))))
+        m_fnt = _font(13, True)
+        for idx, ms in enumerate(shown):
+            ry = inner_top + idx * (row_h + card_gap)
+            _round_rect(draw, right_x + 14, ry, right_w - 28, row_h, 10, fill=BG, outline=BORDER, width=1.0)
+            _dot(draw, right_x + 28, ry + row_h / 2.0, 4.0, RISK_BAR)
+            cnt_txt = f"×{int(ms.get('count') or 0)}"
+            badge_w = _pill(draw, right_x + right_w - 22, ry + row_h / 2.0, cnt_txt, 12, RISK, RISK_BG, RISK_BORDER, bold=True, pad_x=8, h=22, align="right")
+            text_max_w = right_w - 28 - 32 - badge_w - 16
+            lines = _wrap_lines(draw, ms.get("mistake") or "—", m_fnt, text_max_w, max_lines=2)
+            if len(lines) == 1:
+                _text(draw, right_x + 40, ry + row_h / 2.0, lines[0], 13, TEXT, bold=True, anchor_y="m")
+            else:
+                line_gap = 16
+                start_y = ry + row_h / 2.0 - line_gap / 2.0
+                _text(draw, right_x + 40, start_y, lines[0], 13, TEXT, bold=True, anchor_y="m")
+                _text(draw, right_x + 40, start_y + line_gap, lines[1], 13, TEXT, bold=True, anchor_y="m")
+    elif rules:
         sorted_weak = sorted(rules, key=lambda r: float(r.get("compliancePercent") or 0))
-        _text(draw, PAD, y, L["qc_weak_rules"], 17, TEXT_MUTED, bold=True)
-        hidden = max(0, len(sorted_weak) - 3)
+        _text(draw, right_x + 18, list_top + 20, L["qc_weak_rules"], 14, TEXT_SECONDARY, bold=True, anchor_y="m")
+        hidden = max(0, len(sorted_weak) - 4)
         if hidden > 0:
-            _text(draw, CARD_W - PAD, y, L["more_count"](hidden), 16, TEXT_MUTED, bold=True, align="right")
-        y += 32
-        shown = sorted_weak[:3]
-        step = max(58, min(72, int((rules_max_y - y) / max(1, len(shown)))))
-        rule_fnt = _font(19, True)
-        for ax in shown:
+            _text(draw, right_x + right_w - 18, list_top + 20, L["more_count"](hidden), 12, TEXT_MUTED, bold=True, align="right", anchor_y="m")
+        shown_r = sorted_weak[:4]
+        ry = list_top + 48
+        step = max(54, min(72, (list_h - 60) / float(len(shown_r))))
+        r_fnt = _font(13, True)
+        for ax in shown_r:
             pct = float(ax.get("compliancePercent") or 0)
-            tc, bc, _ = _score_color(pct)
-            _text(draw, PAD, y, _ellipsize(draw, ax.get("ruleTitle") or "—", rule_fnt, INNER_W - 90), 19, TEXT, bold=True)
-            _text(draw, CARD_W - PAD, y, f"{round(pct)}%", 19, tc, bold=True, align="right")
-            _draw_progress_bar(draw, PAD, y + 30, INNER_W, 12, pct, bc, TRACK, ax.get("teamAvgPercent"))
-            y += step
-    elif mistakes:
-        _text(draw, PAD, y, L["qc_mistakes"], 17, TEXT_MUTED, bold=True)
-        hidden = max(0, len(mistakes) - 3)
-        if hidden > 0:
-            _text(draw, CARD_W - PAD, y, L["more_count"](hidden), 16, TEXT_MUTED, bold=True, align="right")
-        y += 32
-        m_fnt = _font(19, True)
-        for ms in mistakes[:3]:
-            _text(draw, PAD, y, _ellipsize(draw, ms.get("mistake") or "—", m_fnt, INNER_W - 90), 19, TEXT, bold=True)
-            _text(draw, CARD_W - PAD, y, f"×{int(ms.get('count') or 0)}", 19, RISK, bold=True, align="right")
-            y += 50
+            tc, bc, _, _, _ = _score_theme(pct)
+            _text(draw, right_x + 18, ry, _ellipsize(draw, ax.get("ruleTitle") or "—", r_fnt, right_w - 86), 13, TEXT, bold=True)
+            _text(draw, right_x + right_w - 18, ry, f"{round(pct)}%", 13, tc, bold=True, align="right")
+            _draw_progress_bar(draw, right_x + 18, ry + 22, right_w - 36, 10, pct, bc, TRACK, ax.get("teamAvgPercent"))
+            ry += step
+    else:
+        _round_rect(draw, right_x + 20, list_top + list_h / 2.0 - 44, right_w - 40, 88, 14, fill=GOOD_BG, outline=GOOD_BORDER, width=1.2)
+        _text(draw, right_x + right_w / 2.0, list_top + list_h / 2.0, L["qc_no_mistakes"], 15, GOOD, bold=True, align="center", anchor_y="m")
 
-    # Compact Anomaly Footer Strip
+    # Bottom Anomaly Strip (only when want_qc and want_anom, y=486..544)
     if want_anom:
-        strip_y = CARD_H - 166
-        _line(draw, PAD, strip_y, CARD_W - PAD, strip_y, BORDER, 1.2)
+        sy = 486
+        sh = 56
+        _round_rect(draw, PAD, sy, INNER_W, sh, 14, fill=SURFACE, outline=BORDER, width=1.2)
         anom_deals = int(anom.get("anomalyDealsCount") or 0)
         fault = int(anom.get("managerFaultCount") or 0)
         stale = int(mgr.get("staleLeads") or 0)
+        skips = int(mgr.get("stageSkipsCount") or 0)
         strip_items = [
-            (L["lbl_anomalies"], str(anom_deals), RISK if anom_deals > 0 else TEXT),
-            (L["lbl_fault"], str(fault), RISK if fault > 0 else TEXT),
+            (L["lbl_anomalies"], str(anom_deals), RISK if anom_deals > 0 else GOOD),
+            (L["lbl_fault"], str(fault), RISK if fault > 0 else GOOD),
             (L["lbl_stale"], str(stale), WARN if stale > 0 else TEXT_MUTED),
+            (L["lbl_skips"], str(skips), WARN if skips > 0 else TEXT_MUTED),
         ]
-        col_w = INNER_W / 3.0
+        sw = INNER_W / 4.0
         for idx, (lbl, val, col) in enumerate(strip_items):
-            cx = PAD + idx * col_w
-            _text(draw, cx, strip_y + 18, val, 30, col, bold=True)
-            _text(draw, cx, strip_y + 56, lbl, 16, TEXT_MUTED, bold=True)
+            sx = PAD + idx * sw
+            if idx > 0:
+                _line(draw, sx, sy + 12, sx, sy + sh - 12, BORDER, 1.0)
+            _text(draw, sx + 18, sy + sh / 2.0, _ellipsize(draw, lbl, _font(12, True), sw - 68), 12, TEXT_MUTED, bold=True, anchor_y="m")
+            _text(draw, sx + sw - 18, sy + sh / 2.0, val, 22, col, bold=True, align="right", anchor_y="m")
 
     _draw_footer(draw, brand_name, period_label)
     return img
 
+
+# =====================================================================
+# Card 3: Loss Reasons Card (16:10 wide layout, up to 7 items)
+# =====================================================================
+
+def render_loss_reasons_card(
+    mgr: Dict[str, Any],
+    *,
+    brand_name: str,
+    period_label: str,
+    lang: str = "ru",
+) -> Image.Image:
+    L = _get_labels(lang)
+    img, draw = _new_card()
+
+    pill_w = _pill(draw, CARD_W - PAD, 34, period_label, 13, TEXT_SECONDARY, SURFACE, BORDER, bold=True, pad_x=12, h=28, align="right")
+    _text(draw, PAD, 26, _ellipsize(draw, mgr.get("managerName", "—"), _font(25, True), INNER_W - pill_w - 20), 25, TEXT, bold=True, anchor_y="m")
+    _text(draw, PAD, 52, L["loss_title"], 13, RISK, bold=True, anchor_y="m")
+    _line(draw, PAD, 68, CARD_W - PAD, 68, BORDER, 1.2)
+
+    reasons: List[Dict[str, Any]] = mgr.get("topLossReasons") or []
+    total_cnt = sum(int(r.get("count") or 0) for r in reasons) or 1
+    max_cnt = max([int(r.get("count") or 0) for r in reasons] or [1])
+    shown = reasons[:7]
+
+    use_two_cols = len(shown) > 3
+    if use_two_cols:
+        col_gap = 20
+        cw = (INNER_W - col_gap) / 2.0
+        row_h = 92
+        row_gap = 14
+        start_y = 92
+        for idx, lr in enumerate(shown):
+            col = idx % 2
+            row = idx // 2
+            x = PAD + col * (cw + col_gap)
+            y = start_y + row * (row_h + row_gap)
+            _draw_loss_row(draw, x, y, cw, row_h, lr, total_cnt, max_cnt, L)
+    else:
+        y = 108
+        for lr in shown:
+            _draw_loss_row(draw, PAD, y, INNER_W, 112, lr, total_cnt, max_cnt, L)
+            y += 130
+
+    rem = len(reasons) - len(shown)
+    if rem > 0:
+        _text(draw, PAD, 528, L["more_count"](rem), 13, TEXT_MUTED, bold=True)
+
+    _draw_footer(draw, brand_name, period_label)
+    return img
+
+
+def _draw_loss_row(
+    draw: ImageDraw.ImageDraw,
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    lr: Dict[str, Any],
+    total_cnt: int,
+    max_cnt: int,
+    L: Dict[str, Any],
+) -> None:
+    _round_rect(draw, x, y, w, h, 14, fill=SURFACE, outline=BORDER, width=1.1)
+    cnt = int(lr.get("count") or 0)
+    val_txt = _fmt_money(float(lr.get("lostValue") or 0))
+    share = (cnt / total_cnt) * 100.0
+    right_txt = f"{cnt} {L['unit_pcs']} · {val_txt}"
+    rfnt = _font(14, True)
+    rw = _measure_w(draw, right_txt, rfnt)
+    _text(draw, x + 16, y + 22, _ellipsize(draw, lr.get("reason", "—"), rfnt, w - rw - 44), 14, TEXT, bold=True, anchor_y="m")
+    _text(draw, x + w - 16, y + 22, right_txt, 14, TEXT_SECONDARY, bold=True, align="right", anchor_y="m")
+    _draw_progress_bar(draw, x + 16, y + h / 2.0 - 2, w - 32, 12, max(4.0, (cnt / max_cnt) * 100.0), RISK_BAR, TRACK)
+    _text(draw, x + 16, y + h - 18, f"{share:.0f}%", 12, TEXT_MUTED, bold=True, anchor_y="m")
+
+
+# =====================================================================
+# Card 4: QC Continuation Page (16:10 2-col grid, up to 8 items)
+# =====================================================================
 
 def _build_qc_continuation_items(mgr: Dict[str, Any]) -> List[Dict[str, Any]]:
     calls = mgr.get("calls") or {}
     rules = calls.get("rulesCompliance") or []
     mistakes = calls.get("topMistakes") or []
     items: List[Dict[str, Any]] = []
-    if len(rules) > 3:
-        sorted_weak = sorted(rules, key=lambda r: float(r.get("compliancePercent") or 0))
-        for r in sorted_weak[3:]:
-            items.append({"kind": "rule", "data": r})
-        for m in mistakes:
-            items.append({"kind": "mistake", "data": m})
-    elif not rules and len(mistakes) > 3:
-        for m in mistakes[3:]:
-            items.append({"kind": "mistake", "data": m})
+    # Include all remaining rules and extra mistakes (beyond top 5 shown on Card 2)
+    sorted_weak = sorted(rules, key=lambda r: float(r.get("compliancePercent") or 0))
+    for r in sorted_weak:
+        items.append({"kind": "rule", "data": r})
+    for m in mistakes[5:]:
+        items.append({"kind": "mistake", "data": m})
     return items
 
 
@@ -890,41 +1060,55 @@ def render_qc_continuation_page(
     img, draw = _new_card()
 
     page_txt = L["page_of"](page_num, total_pages)
-    p_fnt = _font(16, True)
-    pw = _measure_w(draw, page_txt, p_fnt) + 28
-    _round_rect(draw, CARD_W - PAD - pw, 32, pw, 32, 16, fill=SURFACE, outline=BORDER, width=1.0)
-    _text(draw, CARD_W - PAD - pw / 2.0, 48, page_txt, 16, TEXT_MUTED, bold=True, align="center", anchor_y="m")
+    pw = _pill(draw, CARD_W - PAD, 34, page_txt, 12, TEXT_SECONDARY, SURFACE, BORDER, bold=True, pad_x=12, h=26, align="right")
+    _text(draw, PAD, 25, _ellipsize(draw, mgr.get("managerName", "—"), _font(24, True), INNER_W - pw - 20), 24, TEXT, bold=True, anchor_y="m")
+    _text(draw, PAD, 51, f"{L['qc_rules_all']} · {period_label}", 12, TEXT_MUTED, anchor_y="m")
+    _line(draw, PAD, 68, CARD_W - PAD, 68, BORDER, 1.2)
 
-    name_fnt = _font(32, True)
-    _text(draw, PAD, 48, _ellipsize(draw, mgr.get("managerName", "—"), name_fnt, INNER_W - pw - 16), 32, TEXT, bold=True, anchor_y="m")
-    _text(draw, PAD, 86, f"{L['qc_rules_all']}  ·  {period_label}", 17, TEXT_MUTED, anchor_y="m")
-    _line(draw, PAD, 112, CARD_W - PAD, 112, BORDER, 1.2)
+    col_gap = 16
+    row_gap = 12
+    cw = (INNER_W - col_gap) / 2.0
+    ch = 104
+    start_y = 86
+    title_fnt = _font(13, True)
 
-    y = 144
-    item_fnt = _font(19, True)
-    for it in items_slice:
+    for idx, it in enumerate(items_slice[:QC_EXTRA_ITEMS_PER_PAGE]):
+        col = idx % 2
+        row = idx // 2
+        x = PAD + col * (cw + col_gap)
+        y = start_y + row * (ch + row_gap)
+        _round_rect(draw, x, y, cw, ch, 14, fill=SURFACE, outline=BORDER, width=1.1)
+
         if it["kind"] == "rule":
             r = it["data"]
             pct = float(r.get("compliancePercent") or 0)
-            tc, bc, _ = _score_color(pct)
-            _text(draw, PAD, y, _ellipsize(draw, r.get("ruleTitle") or "—", item_fnt, INNER_W - 96), 19, TEXT, bold=True)
-            _text(draw, CARD_W - PAD, y, f"{round(pct)}%", 19, tc, bold=True, align="right")
-            _draw_progress_bar(draw, PAD, y + 32, INNER_W, 12, pct, bc, TRACK, r.get("teamAvgPercent"))
+            tc, bc, _, _, _ = _score_theme(pct)
+            _text(draw, x + 16, y + 24, _ellipsize(draw, r.get("ruleTitle") or "—", title_fnt, cw - 84), 13, TEXT, bold=True, anchor_y="m")
+            _text(draw, x + cw - 16, y + 24, f"{round(pct)}%", 15, tc, bold=True, align="right", anchor_y="m")
+            _draw_progress_bar(draw, x + 16, y + 50, cw - 32, 10, pct, bc, TRACK, r.get("teamAvgPercent"))
             detail = f"{int(r.get('passedCount') or 0)} / {int(r.get('totalCount') or 0)}"
-            _text(draw, PAD, y + 52, detail, 15, TEXT_MUTED)
-            y += 120
+            _text(draw, x + 16, y + 80, detail, 12, TEXT_MUTED, anchor_y="m")
         else:
             m = it["data"]
-            _round_rect(draw, PAD, y - 4, INNER_W, 88, 16, fill=SURFACE, outline=BORDER, width=1.0)
-            lines = _wrap_lines(draw, m.get("mistake") or "—", item_fnt, INNER_W - 110, max_lines=2)
-            for li, line in enumerate(lines):
-                _text(draw, PAD + 20, y + 18 + li * 26, line, 19, TEXT, bold=True)
-            _text(draw, CARD_W - PAD - 20, y + 38, f"×{int(m.get('count') or 0)}", 22, RISK, bold=True, align="right", anchor_y="m")
-            y += 108
+            _dot(draw, x + 24, y + ch / 2.0, 4.0, RISK_BAR)
+            cnt_txt = f"×{int(m.get('count') or 0)}"
+            bw = _pill(draw, x + cw - 16, y + ch / 2.0, cnt_txt, 12, RISK, RISK_BG, RISK_BORDER, bold=True, pad_x=9, h=24, align="right")
+            lines = _wrap_lines(draw, m.get("mistake") or "—", title_fnt, cw - 52 - bw - 12, max_lines=3)
+            if len(lines) == 1:
+                _text(draw, x + 36, y + ch / 2.0, lines[0], 13, TEXT, bold=True, anchor_y="m")
+            else:
+                lg = 17
+                sy = y + ch / 2.0 - lg * (len(lines) - 1) / 2.0
+                for li, line in enumerate(lines):
+                    _text(draw, x + 36, sy + li * lg, line, 13, TEXT, bold=True, anchor_y="m")
 
     _draw_footer(draw, brand_name, period_label)
     return img
 
+
+# =====================================================================
+# Encoding & Album Builder
+# =====================================================================
 
 def _encode_image(img: Image.Image, fmt: str = "png") -> Tuple[bytes, str, str]:
     buf = io.BytesIO()
@@ -947,9 +1131,9 @@ def build_manager_report_cards(
     period_label: str,
 ) -> List[Tuple[str, bytes, str]]:
     """
-    Renders all enabled cards for a single manager and encodes them to PNG or JPG (quality 94).
-    Caps total cards to 10 (Telegram sendMediaGroup limit).
-    Returns list of (filename, image_bytes, mime_type).
+    Renders enabled 16:10 landscape cards (1920x1200px) for a single manager.
+    Continuation pages are ONLY rendered when settings['include_qc_details'] is True.
+    Caps total album cards to 10 (Telegram sendMediaGroup limit).
     """
     lang = "uz" if settings.get("language") == "uz" else "ru"
     fmt = "jpg" if settings.get("format") == "jpg" else "png"
@@ -958,6 +1142,7 @@ def build_manager_report_cards(
     inc_tasks = bool(settings.get("include_tasks", True))
     inc_loss = bool(settings.get("include_loss_reasons", False))
     inc_qc = bool(settings.get("include_qc", True))
+    inc_qc_details = bool(settings.get("include_qc_details", False))
     inc_anom = bool(settings.get("include_anomalies", True))
 
     slug = f"mgr_{mgr.get('managerId', 0)}"
@@ -1003,7 +1188,7 @@ def build_manager_report_cards(
         )
         images.append((f"{slug}_modules", mod_img))
 
-    if want_qc:
+    if want_qc and inc_qc_details:
         cont_items = _build_qc_continuation_items(mgr)
         if cont_items:
             total_extra = math.ceil(len(cont_items) / QC_EXTRA_ITEMS_PER_PAGE)

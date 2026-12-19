@@ -19,6 +19,7 @@ class UpdateAccountTgSettingsDto(BaseModel):
     includeTasks: Optional[bool] = None
     includeLossReasons: Optional[bool] = None
     includeQc: Optional[bool] = None
+    includeQcDetails: Optional[bool] = None
     includeAnomalies: Optional[bool] = None
 
 
