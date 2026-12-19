@@ -170,13 +170,16 @@ export interface LeaderboardRowData {
   rank: number;
   managerId: number;
   managerName: string;
-  status: StatusLevel;
   revenueValue: number;
   revenueText: string;
   wonDeals: number;
+  closedDeals: number;
   winRate: number;
+  inboundCalls: number;
+  outboundCalls: number;
   callsAnswered: number;
   totalCalls: number;
+  noTaskLeads: number;
   overdueTasks: number;
   qcScore: number | null;
   qcAnalyzedCalls: number;
@@ -223,6 +226,41 @@ export interface MistakeRowData {
   count: number;
 }
 
+export interface ManagerSalesBandData {
+  revenueText: string;
+  winRate: number;
+  winRateStatus: StatusLevel;
+  avgCheckText: string;
+  avgCycleDays: number;
+  totalLeads: number;
+  wonLeads: number;
+  closedLeads: number;
+  lostLeads: number;
+  openLeads: number;
+  openValueText: string;
+}
+
+export interface ManagerCallsBandData {
+  totalCalls: number;
+  inboundCalls: number;
+  outboundCalls: number;
+  answeredCalls: number;
+  missedCalls: number;
+  totalDurationText: string;
+  avgTalkText: string;
+}
+
+export interface ManagerTasksBandData {
+  noTaskLeads: number;
+  tasksOverdue: number;
+  overdueTasksLeads: number;
+  staleLeads: number;
+  tasksCompleted: number;
+  tasksTotal: number;
+  stageSkipsCount: number;
+  fieldsFillPercent: number;
+}
+
 export interface ManagerShiftReportData {
   kind: 'manager';
   managerId: number;
@@ -233,17 +271,10 @@ export interface ManagerShiftReportData {
   generatedAt: string;
   dateStamp: string;
   lang: ExportLang;
-  overallStatus: StatusLevel;
-  statusLabel: string;
-  // Pure CRM tiles (clean single metrics)
-  crmTiles: {
-    revenue: MetricTileData;
-    won: MetricTileData;
-    open: MetricTileData;
-    lost: MetricTileData;
-    calls: MetricTileData;
-    tasks: MetricTileData;
-  };
+  // Pure CRM 3-band structured data (no arbitrary status pill!)
+  sales: ManagerSalesBandData;
+  calls: ManagerCallsBandData;
+  tasks: ManagerTasksBandData;
   lossReasons: LossReasonRowData[];
   // Our Paid Modules: QC
   qcAvailable: boolean;

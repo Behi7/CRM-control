@@ -1,6 +1,7 @@
 import {
   ManagerOverviewItem,
   ManagerRuleCompliance,
+  fmtAvgCall,
   fmtCount,
   fmtDuration,
   fmtMoney,
@@ -22,43 +23,54 @@ import {
 export interface ReportLabels {
   teamCrmTitle: string;
   teamQcTitle: string;
-  shiftSummary: string;
   allPeriod: string;
   pageOf: (p: number, t: number) => string;
   // Team CRM KPIs
   kpiRevenue: string;
-  kpiWonDeals: string;
   kpiCalls: string;
-  // Team CRM table headers
+  kpiDiscipline: string;
+  subWonConv: (won: number, conv: number) => string;
+  subInOut: (inCnt: number, outCnt: number) => string;
+  subOverdue: (n: number) => string;
+  // Team CRM 5-col table headers
   colManager: string;
   colRevenue: string;
-  colWonPct: string;
-  colCalls: string;
-  colOverdue: string;
+  colWonClosed: string;
+  colInOut: string;
+  colNoTaskOverdue: string;
   // Team QC KPIs
   kpiAvgQc: string;
   kpiAudited: string;
   kpiLowCalls: string;
-  // Status labels
-  statusGood: string;
-  statusWarn: string;
-  statusRisk: string;
-  statusNeutral: string;
-  // Manager CRM tiles (6 clean tiles)
-  tileRevenue: string;
-  tileWonDeals: string;
-  tileOpen: string;
-  tileLost: string;
-  tileCalls: string;
-  tileTasksDone: string;
-  subShareDept: (pct: number) => string;
-  subConversion: (pct: number) => string;
-  subActiveDeals: string;
-  subAvgCycle: (days: number) => string;
-  subOnLine: (dur: string) => string;
-  subOverdue: (n: number) => string;
-  subNoOverdue: string;
-  // Loss reasons
+  // Band 1: Sales
+  bandSales: string;
+  avgCycleInline: (days: number) => string;
+  lblRevenue: string;
+  lblConversion: string;
+  lblAvgCheck: string;
+  lblTotal: string;
+  lblWon: string;
+  lblClosed: string;
+  lblInWork: string;
+  subLostCount: (n: number) => string;
+  // Band 2: Calls
+  bandCalls: string;
+  lblInbound: string;
+  lblOutbound: string;
+  lblAnswered: string;
+  lblMissed: string;
+  lblOnLine: string;
+  subAvgTalk: (t: string) => string;
+  // Band 3: Tasks & Discipline
+  bandTasks: string;
+  lblNoTask: string;
+  lblTasksOverdue: string;
+  subDealsCount: (n: number) => string;
+  lblStale: string;
+  lblTasks: string;
+  lblStageSkips: string;
+  lblFields: string;
+  // Optional Loss reasons card
   lossReasonsTitle: string;
   moreCount: (n: number) => string;
   // Modules / QC card
@@ -77,50 +89,57 @@ export interface ReportLabels {
   teamShort: (pct: number) => string;
   // Anomaly compact footer strip
   anomTitle: string;
-  lblStale: string;
-  lblNoTask: string;
   lblSkips: string;
   lblAnomalies: string;
   lblFault: string;
   unitPcs: string;
-  unitDays: string;
 }
 
 const RU_LABELS: ReportLabels = {
   teamCrmTitle: 'Сводка команды · CRM',
   teamQcTitle: 'Контроль качества · Команда',
-  shiftSummary: 'Сводка',
   allPeriod: 'Весь период',
   pageOf: (p, t) => `${p} / ${t}`,
   kpiRevenue: 'Выручка',
-  kpiWonDeals: 'Успешные сделки',
-  kpiCalls: 'Звонки сост.',
+  kpiCalls: 'Звонки',
+  kpiDiscipline: 'Без задач',
+  subWonConv: (won, conv) => `Усп.: ${won} · ${conv}%`,
+  subInOut: (inCnt, outCnt) => `Вх ${inCnt} · Исх ${outCnt}`,
+  subOverdue: (n) => `Просроч.: ${n}`,
   colManager: 'Менеджер',
   colRevenue: 'Выручка',
-  colWonPct: 'Усп. (%)',
-  colCalls: 'Звонки',
-  colOverdue: 'Просроч.',
+  colWonClosed: 'Усп./Закр.',
+  colInOut: 'Вх/Исх',
+  colNoTaskOverdue: 'Без з./Пр.',
   kpiAvgQc: 'Средний ОКК',
   kpiAudited: 'Оценено ИИ',
   kpiLowCalls: 'С ошибками',
-  statusGood: 'Хорошо',
-  statusWarn: 'Внимание',
-  statusRisk: 'Риск',
-  statusNeutral: 'Норма',
-  tileRevenue: 'Выручка',
-  tileWonDeals: 'Успешные сделки',
-  tileOpen: 'В работе',
-  tileLost: 'Отказы',
-  tileCalls: 'Звонки сост.',
-  tileTasksDone: 'Задачи выполн.',
-  subShareDept: (pct) => `Доля отдела ${pct}%`,
-  subConversion: (pct) => `Конверсия ${pct}%`,
-  subActiveDeals: 'Активные сделки',
-  subAvgCycle: (days) => `Ср. цикл ${days} дн.`,
-  subOnLine: (dur) => `На линии ${dur}`,
-  subOverdue: (n) => `Просрочено: ${n}`,
-  subNoOverdue: 'Просрочек нет',
-  lossReasonsTitle: 'Главные причины отказов',
+  bandSales: 'ПРОДАЖИ',
+  avgCycleInline: (days) => `Ср. цикл: ${days} дн.`,
+  lblRevenue: 'Выручка',
+  lblConversion: 'Конверсия',
+  lblAvgCheck: 'Ср. чек',
+  lblTotal: 'Всего',
+  lblWon: 'Успешные',
+  lblClosed: 'Закрытые',
+  lblInWork: 'В работе',
+  subLostCount: (n) => `отказов: ${n}`,
+  bandCalls: 'ЗВОНКИ',
+  lblInbound: 'Входящие',
+  lblOutbound: 'Исходящие',
+  lblAnswered: 'Состоявшиеся',
+  lblMissed: 'Недозвоны',
+  lblOnLine: 'На линии',
+  subAvgTalk: (t) => `ср. ${t}`,
+  bandTasks: 'ЗАДАЧИ И ДИСЦИПЛИНА',
+  lblNoTask: 'Без задач',
+  lblTasksOverdue: 'Просроч. задач',
+  subDealsCount: (n) => `сделок: ${n}`,
+  lblStale: 'Зависшие',
+  lblTasks: 'Задачи',
+  lblStageSkips: 'Пропуски этапов',
+  lblFields: 'Поля',
+  lossReasonsTitle: 'Причины отказов',
   moreCount: (n) => `+${n} ещё`,
   modulesPill: 'Модули',
   qcPill: 'Контроль качества',
@@ -136,50 +155,57 @@ const RU_LABELS: ReportLabels = {
   passedOf: (p, t) => `${p} из ${t}`,
   teamShort: (pct) => `ком. ${pct}%`,
   anomTitle: 'Аномалии и риски',
-  lblStale: 'Зависшие',
-  lblNoTask: 'Без задач',
   lblSkips: 'Пропуски',
   lblAnomalies: 'Аномалии',
   lblFault: 'По вине',
   unitPcs: 'шт.',
-  unitDays: 'дн.',
 };
 
 const UZ_LABELS: ReportLabels = {
   teamCrmTitle: 'Jamoa xulosasi · CRM',
   teamQcTitle: 'Sifat nazorati · Jamoa',
-  shiftSummary: 'Xulosa',
   allPeriod: 'Butun davr',
   pageOf: (p, t) => `${p} / ${t}`,
   kpiRevenue: 'Tushum',
-  kpiWonDeals: 'Yutilgan bitim',
-  kpiCalls: 'Suhbatlar',
+  kpiCalls: 'Qo‘ng‘iroqlar',
+  kpiDiscipline: 'Vazifasiz',
+  subWonConv: (won, conv) => `Yut.: ${won} · ${conv}%`,
+  subInOut: (inCnt, outCnt) => `Kir ${inCnt} · Chiq ${outCnt}`,
+  subOverdue: (n) => `Kechik.: ${n}`,
   colManager: 'Menejer',
   colRevenue: 'Tushum',
-  colWonPct: 'Yut. (%)',
-  colCalls: 'Qo‘ng‘.',
-  colOverdue: 'Kechik.',
+  colWonClosed: 'Yut./Yop.',
+  colInOut: 'Kir/Chiq',
+  colNoTaskOverdue: 'Vaz./Kech.',
   kpiAvgQc: 'O‘rtacha OKK',
   kpiAudited: 'SI baholagan',
   kpiLowCalls: 'Xatoli',
-  statusGood: 'Yaxshi',
-  statusWarn: 'Diqqat',
-  statusRisk: 'Xavf',
-  statusNeutral: 'Meʼyor',
-  tileRevenue: 'Tushum',
-  tileWonDeals: 'Yutilgan bitimlar',
-  tileOpen: 'Jarayonda',
-  tileLost: 'Rad etilgan',
-  tileCalls: 'Suhbatlar',
-  tileTasksDone: 'Bajarilgan vazifa',
-  subShareDept: (pct) => `Bo‘lim ulushi ${pct}%`,
-  subConversion: (pct) => `Konversiya ${pct}%`,
-  subActiveDeals: 'Faol bitimlar',
-  subAvgCycle: (days) => `O‘rt. sikl ${days} kun`,
-  subOnLine: (dur) => `Liniyada ${dur}`,
-  subOverdue: (n) => `Kechikkan: ${n}`,
-  subNoOverdue: 'Kechikish yo‘q',
-  lossReasonsTitle: 'Asosiy rad etish sabablari',
+  bandSales: 'SOTUV',
+  avgCycleInline: (days) => `O‘rt. sikl: ${days} kun`,
+  lblRevenue: 'Tushum',
+  lblConversion: 'Konversiya',
+  lblAvgCheck: 'O‘rt. chek',
+  lblTotal: 'Jami',
+  lblWon: 'Yutilgan',
+  lblClosed: 'Yopilgan',
+  lblInWork: 'Jarayonda',
+  subLostCount: (n) => `rad: ${n}`,
+  bandCalls: 'QO‘NG‘IROQLAR',
+  lblInbound: 'Kiruvchi',
+  lblOutbound: 'Chiquvchi',
+  lblAnswered: 'Suhbatlar',
+  lblMissed: 'Javobsiz',
+  lblOnLine: 'Liniyada',
+  subAvgTalk: (t) => `o‘rt. ${t}`,
+  bandTasks: 'VAZIFALAR',
+  lblNoTask: 'Vazifasiz',
+  lblTasksOverdue: 'Kechik. vazifa',
+  subDealsCount: (n) => `bitim: ${n}`,
+  lblStale: 'Harakatsiz',
+  lblTasks: 'Vazifalar',
+  lblStageSkips: 'Bosqich sakrashi',
+  lblFields: 'Maydonlar',
+  lossReasonsTitle: 'Rad etish sabablari',
   moreCount: (n) => `yana +${n}`,
   modulesPill: 'Modullar',
   qcPill: 'Sifat nazorati',
@@ -195,13 +221,10 @@ const UZ_LABELS: ReportLabels = {
   passedOf: (p, t) => `${p} / ${t}`,
   teamShort: (pct) => `jam. ${pct}%`,
   anomTitle: 'Anomaliyalar va xatarlar',
-  lblStale: 'Harakatsiz',
-  lblNoTask: 'Vazifasiz',
   lblSkips: 'Sakrash',
   lblAnomalies: 'Anomaliya',
   lblFault: 'Aybi bilan',
   unitPcs: 'ta',
-  unitDays: 'kun',
 };
 
 export function getReportLabels(lang: ExportLang): ReportLabels {
@@ -265,40 +288,11 @@ export function scoreStatus(score: number): StatusLevel {
   return 'risk';
 }
 
-export function computeManagerOverallStatus(
-  m: ManagerOverviewItem,
-  qcAvailable: boolean,
-  anomalyAvailable: boolean
-): StatusLevel {
-  const hasAny = m.totalLeads > 0 || (m.calls?.totalCalls || 0) > 0 || m.tasksTotal > 0;
-  if (!hasAny) return 'neutral';
-
-  let riskFlags = 0;
-  let warnFlags = 0;
-
-  if (qcAvailable && m.calls.analyzedCalls > 0) {
-    if (m.calls.avgScore < 50) riskFlags += 2;
-    else if (m.calls.avgScore < 75) warnFlags += 1;
-  }
-  if (m.overdueTasksLeads >= 5) riskFlags += 1;
-  else if (m.overdueTasksLeads >= 1) warnFlags += 1;
-
-  if (m.noTaskLeads >= 5) riskFlags += 1;
-  else if (m.noTaskLeads >= 2) warnFlags += 1;
-
-  if (anomalyAvailable && m.anomalies && m.anomalies.managerFaultCount > 0) {
-    if (m.anomalies.managerFaultCount >= 2 || m.anomalies.criticalCount > 0) riskFlags += 1;
-    else warnFlags += 1;
-  }
-
-  if (m.closedLeads >= 5) {
-    if (m.winRate < 10) riskFlags += 1;
-    else if (m.winRate < 20) warnFlags += 1;
-  }
-
-  if (riskFlags >= 2) return 'risk';
-  if (riskFlags === 1 || warnFlags >= 2) return 'warn';
-  return 'good';
+function conversionStatus(winRate: number, closedLeads: number): StatusLevel {
+  if (closedLeads < 2) return 'neutral';
+  if (winRate >= 25) return 'good';
+  if (winRate >= 12) return 'warn';
+  return 'risk';
 }
 
 function formatDateShort(lang: ExportLang, now: Date): string {
@@ -331,19 +325,20 @@ export function buildTeamShiftReportData(
     if (revDiff !== 0) return revDiff;
     const wonDiff = (b.wonLeads || 0) - (a.wonLeads || 0);
     if (wonDiff !== 0) return wonDiff;
-    return (b.calls?.avgScore || 0) - (a.calls?.avgScore || 0);
+    return (b.calls?.totalCalls || 0) - (a.calls?.totalCalls || 0);
   });
 
   const totalRevenue = sorted.reduce((acc, m) => acc + (m.revenue || 0), 0);
   const totalWon = sorted.reduce((acc, m) => acc + (m.wonLeads || 0), 0);
   const totalClosed = sorted.reduce((acc, m) => acc + (m.closedLeads || 0), 0);
-  const totalConv = totalClosed > 0 ? Math.round((totalWon / totalClosed) * 100) : 0;
-  const totalAnswered = sorted.reduce(
-    (acc, m) =>
-      acc +
-      (m.calls?.answeredCalls ?? Math.max(0, (m.calls?.totalCalls || 0) - (m.calls?.missedCalls || 0))),
-    0
-  );
+  const teamWinRate = totalClosed > 0 ? Math.round((totalWon / totalClosed) * 100) : 0;
+
+  const totalCalls = sorted.reduce((acc, m) => acc + (m.calls?.totalCalls || 0), 0);
+  const totalIn = sorted.reduce((acc, m) => acc + (m.calls?.inboundCalls || 0), 0);
+  const totalOut = sorted.reduce((acc, m) => acc + (m.calls?.outboundCalls || 0), 0);
+
+  const totalNoTask = sorted.reduce((acc, m) => acc + (m.noTaskLeads || 0), 0);
+  const totalOverdue = sorted.reduce((acc, m) => acc + (m.overdueTasksLeads || 0), 0);
 
   let weightedQcSum = 0;
   let weightedQcCnt = 0;
@@ -363,20 +358,23 @@ export function buildTeamShiftReportData(
       id: 'team_revenue',
       label: L.kpiRevenue,
       value: fmtCompactMoney(totalRevenue, lang),
+      subtitle: L.subWonConv(totalWon, teamWinRate),
       status: 'neutral',
-    },
-    {
-      id: 'team_won',
-      label: L.kpiWonDeals,
-      value: fmtCount(totalWon),
-      subtitle: totalClosed > 0 ? L.subConversion(totalConv) : undefined,
-      status: 'good',
     },
     {
       id: 'team_calls',
       label: L.kpiCalls,
-      value: fmtCount(totalAnswered),
+      value: fmtCount(totalCalls),
+      subtitle: L.subInOut(totalIn, totalOut),
       status: 'neutral',
+    },
+    {
+      id: 'team_discipline',
+      label: L.kpiDiscipline,
+      value: fmtCount(totalNoTask),
+      subtitle: L.subOverdue(totalOverdue),
+      status: totalNoTask > 0 ? 'risk' : 'good',
+      subtitleStatus: totalOverdue > 0 ? 'risk' : 'good',
     },
   ];
 
@@ -403,18 +401,22 @@ export function buildTeamShiftReportData(
 
   const rows: LeaderboardRowData[] = sorted.map((m, i) => {
     const answered =
-      m.calls?.answeredCalls ?? Math.max(0, (m.calls?.totalCalls || 0) - (m.calls?.missedCalls || 0));
+      m.calls?.answeredCalls ??
+      Math.max(0, (m.calls?.totalCalls || 0) - (m.calls?.missedCalls || 0));
     return {
       rank: i + 1,
       managerId: m.managerId,
       managerName: m.managerName,
-      status: computeManagerOverallStatus(m, qcAvailable, anomalyAvailable),
       revenueValue: m.revenue || 0,
       revenueText: fmtCompactMoney(m.revenue, lang),
       wonDeals: m.wonLeads || 0,
+      closedDeals: m.closedLeads || 0,
       winRate: m.winRate || 0,
+      inboundCalls: m.calls?.inboundCalls || 0,
+      outboundCalls: m.calls?.outboundCalls || 0,
       callsAnswered: answered,
       totalCalls: m.calls?.totalCalls || 0,
+      noTaskLeads: m.noTaskLeads || 0,
       overdueTasks: m.overdueTasksLeads || 0,
       qcScore: qcAvailable && m.calls?.avgScore > 0 ? Math.round(m.calls.avgScore) : null,
       qcAnalyzedCalls: m.calls?.analyzedCalls || 0,
@@ -470,7 +472,6 @@ export function buildManagerShiftReportData(
     generatedAt,
     dateStamp,
   } = options;
-  const L = getReportLabels(lang);
 
   const teamAvgMap =
     options.teamAvgMap !== undefined
@@ -479,66 +480,10 @@ export function buildManagerShiftReportData(
       ? computeTeamRuleAverages(allManagersForAvg)
       : null;
 
-  const overallStatus = computeManagerOverallStatus(m, qcAvailable, anomalyAvailable);
-  const statusLabel =
-    overallStatus === 'good'
-      ? L.statusGood
-      : overallStatus === 'warn'
-      ? L.statusWarn
-      : overallStatus === 'risk'
-      ? L.statusRisk
-      : L.statusNeutral;
-
   const totalCalls = m.calls?.totalCalls || 0;
   const answeredCalls =
     m.calls?.answeredCalls ?? Math.max(0, totalCalls - (m.calls?.missedCalls || 0));
-  const overdueCount = m.overdueTasksLeads || 0;
-
-  const crmTiles: ManagerShiftReportData['crmTiles'] = {
-    revenue: {
-      id: 'revenue',
-      label: L.tileRevenue,
-      value: fmtCompactMoney(m.revenue, lang),
-      subtitle: L.subShareDept(m.revenueSharePercent || 0),
-      status: 'neutral',
-    },
-    won: {
-      id: 'won',
-      label: L.tileWonDeals,
-      value: fmtCount(m.wonLeads),
-      subtitle: L.subConversion(m.winRate || 0),
-      status: m.winRate >= 25 ? 'good' : m.winRate >= 12 ? 'warn' : 'neutral',
-    },
-    open: {
-      id: 'open',
-      label: L.tileOpen,
-      value: fmtCount(m.openLeads),
-      subtitle: L.subActiveDeals,
-      status: 'neutral',
-    },
-    lost: {
-      id: 'lost',
-      label: L.tileLost,
-      value: fmtCount(m.lostLeads),
-      subtitle: L.subAvgCycle(m.avgCycleDays || 0),
-      status: 'neutral',
-    },
-    calls: {
-      id: 'calls',
-      label: L.tileCalls,
-      value: fmtCount(answeredCalls),
-      subtitle: L.subOnLine(fmtDuration(m.calls?.totalDurationSec || 0, lang)),
-      status: 'neutral',
-    },
-    tasks: {
-      id: 'tasks',
-      label: L.tileTasksDone,
-      value: fmtCount(m.tasksCompleted || 0),
-      subtitle: overdueCount > 0 ? L.subOverdue(overdueCount) : L.subNoOverdue,
-      status: 'neutral',
-      subtitleStatus: overdueCount >= 4 ? 'risk' : overdueCount > 0 ? 'warn' : 'good',
-    },
-  };
+  const avgTalkSec = m.calls?.answeredAvgDurationSec ?? m.calls?.avgDurationSec ?? 0;
 
   const totalLossCount = (m.topLossReasons || []).reduce((acc, r) => acc + (r.count || 0), 0);
   const lossReasons: LossReasonRowData[] = (m.topLossReasons || []).map((r) => ({
@@ -589,9 +534,38 @@ export function buildManagerShiftReportData(
     generatedAt,
     dateStamp,
     lang,
-    overallStatus,
-    statusLabel,
-    crmTiles,
+    sales: {
+      revenueText: fmtCompactMoney(m.revenue, lang),
+      winRate: m.winRate || 0,
+      winRateStatus: conversionStatus(m.winRate || 0, m.closedLeads || 0),
+      avgCheckText: fmtCompactMoney(m.avgCheck, lang),
+      avgCycleDays: m.avgCycleDays || 0,
+      totalLeads: m.totalLeads || 0,
+      wonLeads: m.wonLeads || 0,
+      closedLeads: m.closedLeads || 0,
+      lostLeads: m.lostLeads || 0,
+      openLeads: m.openLeads || 0,
+      openValueText: fmtCompactMoney(m.openValue, lang),
+    },
+    calls: {
+      totalCalls,
+      inboundCalls: m.calls?.inboundCalls || 0,
+      outboundCalls: m.calls?.outboundCalls || 0,
+      answeredCalls,
+      missedCalls: m.calls?.missedCalls || 0,
+      totalDurationText: fmtDuration(m.calls?.totalDurationSec || 0, lang),
+      avgTalkText: fmtAvgCall(avgTalkSec),
+    },
+    tasks: {
+      noTaskLeads,
+      tasksOverdue: m.tasksOverdue || 0,
+      overdueTasksLeads: m.overdueTasksLeads || 0,
+      staleLeads,
+      tasksCompleted: m.tasksCompleted || 0,
+      tasksTotal: m.tasksTotal || 0,
+      stageSkipsCount,
+      fieldsFillPercent: m.fieldsFillPercent || 0,
+    },
     lossReasons,
     qcAvailable,
     qcHasData,

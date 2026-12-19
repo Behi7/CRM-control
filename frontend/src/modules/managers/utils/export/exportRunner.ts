@@ -1,5 +1,5 @@
 import { jsPDF } from 'jspdf';
-import { renderManagerCrmCard } from './drawManagerCard';
+import { renderLossReasonsCard, renderManagerCrmCard } from './drawManagerCard';
 import {
   QC_EXTRA_ITEMS_PER_PAGE,
   buildQcContinuationItems,
@@ -65,7 +65,7 @@ export function resolveEffectiveSections(options: ExportGenerationOptions): {
 }
 
 function hasAnyCrmSection(sections: ExportSections): boolean {
-  return sections.sales || sections.tasks || sections.calls || sections.lossReasons;
+  return sections.sales || sections.tasks || sections.calls;
 }
 
 function hasAnyQcSection(sections: ExportSections): boolean {
@@ -127,6 +127,10 @@ export function countPlannedCards(options: ExportGenerationOptions): PlannedCard
 
   bundle.managers.forEach((m) => {
     if (preset !== 'qc_only' && hasAnyCrmSection(sections)) {
+      managerCrmCards += 1;
+    }
+
+    if (preset !== 'qc_only' && sections.lossReasons && m.lossReasons.length > 0) {
       managerCrmCards += 1;
     }
 
@@ -244,7 +248,7 @@ export async function generateExportCards(
     const numPrefix = String(idx + 1).padStart(2, '0');
     const slug = slugifyFilePart(mData.managerName, `manager_${mData.managerId}`);
 
-    // Card 1: Pure CRM
+    // Card 1: Pure CRM (3 clean bands: Sales, Calls, Tasks & Discipline)
     if (preset !== 'qc_only' && hasAnyCrmSection(sections)) {
       const rendered = renderManagerCrmCard(mData, sections);
       cards.push(
@@ -253,6 +257,21 @@ export async function generateExportCards(
           `${numPrefix}_${slug}_crm_${dateStamp}`,
           `${numPrefix} ${mData.managerName}`,
           'CRM',
+          'manager',
+          rendered
+        )
+      );
+    }
+
+    // Optional Loss Reasons Card (ONLY when explicitly enabled & non-empty)
+    if (preset !== 'qc_only' && sections.lossReasons && mData.lossReasons.length > 0) {
+      const rendered = renderLossReasonsCard(mData);
+      cards.push(
+        makeCardRecord(
+          `mgr-loss-${mData.managerId}`,
+          `${numPrefix}_${slug}_loss_${dateStamp}`,
+          `${numPrefix} ${mData.managerName} · ${L.lossReasonsTitle}`,
+          L.lossReasonsTitle,
           'manager',
           rendered
         )

@@ -2,8 +2,8 @@ import { MetricTileData, RadarAxisData, StatusLevel } from './types';
 
 export const CARD_WIDTH = 800;
 export const CARD_HEIGHT = 1000;
-export const CARD_PAD = 40;
-export const INNER_WIDTH = CARD_WIDTH - CARD_PAD * 2; // 720px
+export const CARD_PAD = 36;
+export const INNER_WIDTH = CARD_WIDTH - CARD_PAD * 2; // 728px
 export const EXPORT_SCALE = 2; // Always crisp 1600 × 2000px!
 
 export const FONT_FAMILY =
@@ -220,32 +220,31 @@ export function drawCardBase(ctx: CanvasRenderingContext2D) {
   ctx.fillRect(0, 0, CARD_WIDTH, CARD_HEIGHT);
 }
 
-export function drawStatusPill(
+export function drawBandBox(
   ctx: CanvasRenderingContext2D,
   x: number,
   y: number,
-  text: string,
-  status: StatusLevel
-): number {
-  setFont(ctx, 18, 700);
-  const c = getStatusColors(status);
-  const textW = ctx.measureText(text).width;
-  const pillW = Math.ceil(textW + 44);
-  const pillH = 38;
+  w: number,
+  h: number
+) {
+  fillRoundRect(ctx, x, y, w, h, 20, PALETTE.surface);
+  strokeRoundRect(ctx, x, y, w, h, 20, PALETTE.border, 1.25);
+}
 
-  fillRoundRect(ctx, x, y, pillW, pillH, pillH / 2, c.soft);
-  strokeRoundRect(ctx, x, y, pillW, pillH, pillH / 2, c.border, 1.25);
-
+export function drawHairline(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  color = PALETTE.border
+) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.25;
   ctx.beginPath();
-  ctx.arc(x + 18, y + pillH / 2, 5, 0, Math.PI * 2);
-  ctx.fillStyle = c.dot;
-  ctx.fill();
-
-  ctx.fillStyle = c.text;
-  ctx.textBaseline = 'middle';
-  ctx.fillText(text, x + 31, y + pillH / 2 + 1);
-  ctx.textBaseline = 'alphabetic';
-  return pillW;
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
 }
 
 export function drawSimplePill(
@@ -280,22 +279,22 @@ export function drawCleanTile(
   tile: MetricTileData,
   opts?: { valueSize?: number; labelSize?: number }
 ) {
-  fillRoundRect(ctx, x, y, w, h, 20, PALETTE.surface);
-  strokeRoundRect(ctx, x, y, w, h, 20, PALETTE.border, 1.25);
+  fillRoundRect(ctx, x, y, w, h, 18, PALETTE.surface);
+  strokeRoundRect(ctx, x, y, w, h, 18, PALETTE.border, 1.25);
 
-  const padX = 24;
+  const padX = 20;
   const maxW = w - padX * 2;
   const labelSize = Math.max(18, opts?.labelSize ?? 18);
 
   // Label
   setFont(ctx, labelSize, 600);
   ctx.fillStyle = PALETTE.textMuted;
-  ctx.fillText(ellipsize(ctx, tile.label, maxW), x + padX, y + (h >= 200 ? 52 : h >= 150 ? 44 : 38));
+  ctx.fillText(ellipsize(ctx, tile.label, maxW), x + padX, y + 36);
 
-  // Big primary value (auto-fit down to minimum 32px!)
-  let valSize = opts?.valueSize ?? (h >= 200 ? 50 : h >= 150 ? 46 : 40);
+  // Big primary value (auto-fit down to minimum 28px for ultra-long money values)
+  let valSize = opts?.valueSize ?? 36;
   setFont(ctx, valSize, 800);
-  while (valSize > 32 && ctx.measureText(tile.value).width > maxW) {
+  while (valSize > 28 && ctx.measureText(tile.value).width > maxW) {
     valSize -= 2;
     setFont(ctx, valSize, 800);
   }
@@ -308,9 +307,7 @@ export function drawCleanTile(
       ? PALETTE.good
       : PALETTE.text;
   ctx.fillStyle = valColor;
-  const valY = tile.subtitle
-    ? y + (h >= 200 ? 124 : h >= 150 ? 106 : 86)
-    : y + Math.round(h * 0.68);
+  const valY = tile.subtitle ? y + 84 : y + Math.round(h * 0.68);
   ctx.fillText(ellipsize(ctx, tile.value, maxW), x + padX, valY);
 
   // Optional clean subtitle (strictly >= 18px)
@@ -325,7 +322,7 @@ export function drawCleanTile(
         ? PALETTE.good
         : PALETTE.textMuted;
     ctx.fillStyle = subColor;
-    ctx.fillText(ellipsize(ctx, tile.subtitle, maxW), x + padX, y + h - (h >= 200 ? 36 : h >= 150 ? 28 : 20));
+    ctx.fillText(ellipsize(ctx, tile.subtitle, maxW), x + padX, y + h - 20);
   }
 }
 

@@ -63,26 +63,26 @@ export function renderTeamCrmSummaryPage(
   ctx.fillStyle = PALETTE.textMuted;
   ctx.fillText(ellipsize(ctx, data.periodLabel, INNER_WIDTH), CARD_PAD, y);
 
-  // 3 BIG KPI tiles
+  // 3 BIG KPI tiles (Выручка, Звонки, Дисциплина)
   y += 30;
-  const gap = 16;
+  const gap = 14;
   const tileW = (INNER_WIDTH - gap * 2) / 3;
-  const tileH = 148;
+  const tileH = 140;
   data.crmKpis.slice(0, 3).forEach((kpi, idx) => {
     drawCleanTile(ctx, CARD_PAD + idx * (tileW + gap), y, tileW, tileH, kpi, {
-      valueSize: 40,
+      valueSize: 36,
       labelSize: 18,
     });
   });
 
-  // Airy 5-column table
-  y += tileH + 40;
-  const colNameX = CARD_PAD + 12;
-  const colNameW = 248;
+  // Airy 5-column table: Менеджер | Выручка | Усп./Закр. | Вх/Исх | Без з./Пр.
+  y += tileH + 38;
+  const colNameX = CARD_PAD + 10;
+  const colNameW = 224;
   const colRevRight = colNameX + colNameW + 132;
   const colWonRight = colRevRight + 118;
-  const colCallsRight = colWonRight + 102;
-  const colOverdueRight = CARD_WIDTH - CARD_PAD - 12;
+  const colCallsRight = colWonRight + 116;
+  const colDiscRight = CARD_WIDTH - CARD_PAD - 10;
 
   // Table header (18px)
   setFont(ctx, 18, 600);
@@ -90,9 +90,9 @@ export function renderTeamCrmSummaryPage(
   ctx.fillText(L.colManager, colNameX, y);
   ctx.textAlign = 'right';
   ctx.fillText(L.colRevenue, colRevRight, y);
-  ctx.fillText(L.colWonPct, colWonRight, y);
-  ctx.fillText(L.colCalls, colCallsRight, y);
-  ctx.fillText(L.colOverdue, colOverdueRight, y);
+  ctx.fillText(L.colWonClosed, colWonRight, y);
+  ctx.fillText(L.colInOut, colCallsRight, y);
+  ctx.fillText(L.colNoTaskOverdue, colDiscRight, y);
   ctx.textAlign = 'left';
 
   y += 18;
@@ -103,7 +103,7 @@ export function renderTeamCrmSummaryPage(
   ctx.lineTo(CARD_WIDTH - CARD_PAD, y);
   ctx.stroke();
 
-  const rowH = 64;
+  const rowH = 66;
   pageRows.forEach((row, idx) => {
     const ry = y + idx * rowH;
 
@@ -126,25 +126,21 @@ export function renderTeamCrmSummaryPage(
     ctx.fillStyle = PALETTE.text;
     ctx.fillText(ellipsize(ctx, row.revenueText, 126), colRevRight, textY);
 
-    // Won (%) (20px)
+    // Won / Closed (20px)
     setFont(ctx, 20, 600);
     ctx.fillStyle = PALETTE.textSecondary;
-    ctx.fillText(`${row.wonDeals} (${row.winRate}%)`, colWonRight, textY);
+    ctx.fillText(`${row.wonDeals}/${row.closedDeals}`, colWonRight, textY);
 
-    // Calls answered (20px)
+    // Inbound / Outbound calls (20px)
     setFont(ctx, 20, 600);
     ctx.fillStyle = PALETTE.textSecondary;
-    ctx.fillText(`${row.callsAnswered}`, colCallsRight, textY);
+    ctx.fillText(`${row.inboundCalls}/${row.outboundCalls}`, colCallsRight, textY);
 
-    // Overdue tasks (20px, tinted rose when > 0)
-    setFont(ctx, 20, row.overdueTasks > 0 ? 800 : 500);
-    ctx.fillStyle =
-      row.overdueTasks >= 4
-        ? PALETTE.risk
-        : row.overdueTasks > 0
-        ? PALETTE.warn
-        : PALETTE.textMuted;
-    ctx.fillText(`${row.overdueTasks}`, colOverdueRight, textY);
+    // No-task / Overdue (20px, rose when either > 0!)
+    const hasIssue = row.noTaskLeads > 0 || row.overdueTasks > 0;
+    setFont(ctx, 20, hasIssue ? 800 : 500);
+    ctx.fillStyle = hasIssue ? '#dc2626' : PALETTE.good;
+    ctx.fillText(`${row.noTaskLeads}/${row.overdueTasks}`, colDiscRight, textY);
 
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
@@ -154,8 +150,8 @@ export function renderTeamCrmSummaryPage(
       ctx.strokeStyle = PALETTE.border;
       ctx.lineWidth = 1;
       ctx.beginPath();
-      ctx.moveTo(CARD_PAD + 12, ry + rowH);
-      ctx.lineTo(CARD_WIDTH - CARD_PAD - 12, ry + rowH);
+      ctx.moveTo(CARD_PAD + 10, ry + rowH);
+      ctx.lineTo(CARD_WIDTH - CARD_PAD - 10, ry + rowH);
       ctx.stroke();
     }
   });
