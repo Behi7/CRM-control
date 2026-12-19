@@ -17,12 +17,19 @@ import {
   Headphones,
   Network,
   AlertTriangle,
+  Send,
   Lock,
+  Sparkles,
+  XCircle,
 } from 'lucide-react';
 import { useAuth } from '../auth/AuthContext';
 import { useLanguage } from '../i18n/LanguageContext';
-import { adminApi, py2Api } from '../api/client';
+import { adminApi, py2Api, userApi } from '../api/client';
 import { decodeJwt } from '../lib/jwt';
+import { resolveModuleVisibility } from '../shared/lib/moduleVisibility';
+import { useAiChat } from '../modules/ai_chat/context/AiChatContext';
+import AiChatDrawer from '../modules/ai_chat/components/AiChatDrawer';
+import ModuleUpsellView from './ModuleUpsellView';
 import ThemeToggle from './ThemeToggle';
 import LanguageSwitcher from './LanguageSwitcher';
 
@@ -32,11 +39,18 @@ interface AppShellProps {
 
 export default function AppSidebarLayout({ children }: AppShellProps) {
   const { role, logout } = useAuth();
-  const { lang, setLang } = useLanguage();
+  const { lang, setLang, t } = useLanguage();
   const location = useLocation();
   const navigate = useNavigate();
   const params = useParams<{ accountId?: string }>();
   const [searchParams] = useSearchParams();
+  const {
+    isGlobalAdminRoute,
+    isOpen: isChatOpen,
+    openChat,
+    upsellOpen,
+    setUpsellOpen,
+  } = useAiChat();
 
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     return localStorage.getItem('sidebar_collapsed') === 'true';
@@ -109,6 +123,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
     const accountModulePrefixes = [
       '/admin/bi',
       '/admin/analytics',
+      '/admin/managers',
       '/admin/stats',
       '/admin/search',
       '/admin/qc',
@@ -116,6 +131,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
       '/admin/predictions',
       '/admin/crm-nodes',
       '/admin/anomaly-deals',
+      '/admin/telegram-bots',
     ];
     const matchedPrefix = accountModulePrefixes.find(
       (prefix) => p === prefix || p.startsWith(`${prefix}/`),
@@ -137,6 +153,9 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
 
   const analyticsUrl =
     role === 'admin' ? `/admin/bi/${activeAccountId}${buildSharedQuery()}` : `/bi${buildSharedQuery()}`;
+  const managersUrl =
+    role === 'admin' ? `/admin/managers/${activeAccountId}${buildSharedQuery()}` : `/managers${buildSharedQuery()}`;
+  const isManagersActive = isPathActive('/admin/managers') || isPathActive('/managers');
   const searchUrl =
     role === 'admin' ? `/admin/search/${activeAccountId}` : `/search`;
 
@@ -172,39 +191,67 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
     role === 'admin' ? `/admin/anomaly-deals/${activeAccountId}` : `/anomaly-deals`;
   const isAnomalyDealsActive = isPathActive('/admin/anomaly-deals') || isPathActive('/anomaly-deals');
 
+  const tgBotsUrl =
+    role === 'admin' ? `/admin/telegram-bots/${activeAccountId}` : `/telegram-bots`;
+  const isTgBotsActive = isPathActive('/admin/telegram-bots') || isPathActive('/telegram-bots');
+
   const currentAccObj = accounts.find((a: any) => a.id === activeAccountId) || accounts[0];
-  
+
   // 3-Level Visibility Resolution (1: Hidden, 2: Gray / Locked Teaser, 3: Active)
   // Admin always has full access (Level 3)
-  const qcVis = role === 'admin' ? 3 : Number(currentAccObj?.qcVisibility ?? (currentAccObj?.qcEnabled ? 3 : 1));
+  const qcVis = resolveModuleVisibility(role, currentAccObj, 'qc', true);
   const showQcItem = qcVis >= 2;
   const isQcLocked = role !== 'admin' && qcVis === 2;
 
-  const predVis = role === 'admin' ? 3 : Number(currentAccObj?.predictionsVisibility ?? (currentAccObj?.predictionsEnabled ? 3 : 1));
+  const predVis = resolveModuleVisibility(role, currentAccObj, 'predictions', true);
   const showPredictionsItem = predVis >= 2;
   const isPredictionsLocked = role !== 'admin' && predVis === 2;
 
-  const nodesVis = role === 'admin' ? 3 : Number(currentAccObj?.crmNodesVisibility ?? (currentAccObj?.crmNodesEnabled ? 3 : 1));
+  const nodesVis = resolveModuleVisibility(role, currentAccObj, 'crmNodes', false);
   const showCrmNodesItem = nodesVis >= 2;
   const isCrmNodesLocked = role !== 'admin' && nodesVis === 2;
 
-  const anomalyVis = role === 'admin' ? 3 : Number(currentAccObj?.anomalyVisibility ?? (currentAccObj?.anomalyEnabled ? 3 : 1));
+  const anomalyVis = resolveModuleVisibility(role, currentAccObj, 'anomaly', true);
   const showAnomalyItem = anomalyVis >= 2;
   const isAnomalyLocked = role !== 'admin' && anomalyVis === 2;
+
+  const tgBotsVis = resolveModuleVisibility(role, currentAccObj, 'telegramBots', false);
+  const showTgBotsItem = tgBotsVis >= 2;
+  const isTgBotsLocked = role !== 'admin' && tgBotsVis === 2;
+
+  const chatAccVis = resolveModuleVisibility(role, currentAccObj, 'chat', true);
+  const aiStatusQuery = useQuery({
+    queryKey: ['ai-status', activeAccountId],
+    queryFn: () => userApi.getAiStatus(activeAccountId),
+    enabled: !!activeAccountId && !isGlobalAdminRoute && chatAccVis >= 2,
+    staleTime: 60_000,
+  });
+  const effectiveChatVis =
+    role === 'admin'
+      ? 3
+      : Math.min(
+          chatAccVis,
+          Number(aiStatusQuery.data?.visibility ?? chatAccVis)
+        );
+  const showGlobalChatBtn = !isGlobalAdminRoute && !!activeAccountId && effectiveChatVis >= 2;
+  const isChatLocked = role !== 'admin' && effectiveChatVis === 2;
 
   const amoAccountName = currentAccObj?.subdomain || 'AmoCRM';
   const fullDomain = currentAccObj?.subdomain
     ? `${currentAccObj.subdomain}.${currentAccObj.baseDomain || 'amocrm.ru'}`
     : 'AmoCRM';
 
+  const proBadge = lang === 'uz' ? 'Maxsus' : 'ПРО';
   const labels = {
-    appAnalytics: lang === 'uz' ? 'AmoCRM Tahlil Markazi' : 'Аналитика продаж',
-    appAnalyticsSub: lang === 'uz' ? 'Moliya, Vaqt, Voronka, UTM' : 'Финансы, Время, Воронка, UTM',
-    qcApp: lang === 'uz' ? 'Sifat nazorati (QC)' : 'Контроль качества',
+    appAnalytics: lang === 'uz' ? 'Savdo tahlili' : 'Аналитика продаж',
+    appAnalyticsSub: lang === 'uz' ? 'Moliya, Vaqt, Voronka, Manbalar' : 'Финансы, Время, Воронка, Источники',
+    managersApp: lang === 'uz' ? 'Menejerlar' : 'Менеджеры',
+    qcApp: lang === 'uz' ? 'Sifat nazorati' : 'Контроль качества',
     search: lang === 'uz' ? 'Bitimlarni qidirish' : 'Поиск сделок',
-    app03: lang === 'uz' ? 'AI-Prognozlar' : 'AI-Прогнозы',
+    app03: lang === 'uz' ? 'SI-Prognozlar' : 'ИИ-Прогнозы',
     crmNodes: lang === 'uz' ? 'CRM Tugunlari' : 'CRM Ноды',
     anomalyDeals: lang === 'uz' ? 'Anomal bitimlar' : 'Аномальные сделки',
+    tgBots: lang === 'uz' ? 'Telegram-botlar' : 'TG-боты',
     clients: lang === 'uz' ? 'AmoCRM Mijozlar' : 'Клиенты AmoCRM',
     notifs: lang === 'uz' ? 'Bildirishnomalar' : 'Уведомления',
     activeAccount: lang === 'uz' ? 'Faol AmoCRM hisobi' : 'Активный аккаунт AmoCRM',
@@ -368,6 +415,30 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
               )}
             </button>
 
+            <button
+              onClick={() => {
+                setMobileOpen(false);
+                navigate(managersUrl);
+              }}
+              className={`${
+                collapsed
+                  ? 'w-10 h-10 mx-auto flex items-center justify-center rounded-xl shrink-0'
+                  : 'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left'
+              } transition-all cursor-pointer ${
+                isManagersActive
+                  ? 'bg-gradient-to-r from-indigo-600 to-blue-600 text-white shadow-md shadow-indigo-950/50'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
+              }`}
+              title={labels.managersApp}
+            >
+              <Users size={20} className="shrink-0" />
+              {!collapsed && (
+                <div className="overflow-hidden flex-1">
+                  <span className="text-xs font-semibold truncate">{labels.managersApp}</span>
+                </div>
+              )}
+            </button>
+
             {showQcItem && (
               <button
                 onClick={() => {
@@ -387,7 +458,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                     ? 'bg-gradient-to-r from-blue-600 to-cyan-600 text-white shadow-md shadow-blue-950/50'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
                 }`}
-                title={isQcLocked ? `${labels.qcApp} (PRO)` : labels.qcApp}
+                title={isQcLocked ? `${labels.qcApp} (${proBadge})` : labels.qcApp}
               >
                 <div className="relative">
                   <Headphones size={20} className={`shrink-0 ${isQcLocked ? 'grayscale opacity-70' : ''}`} />
@@ -405,7 +476,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                     {isQcLocked && (
                       <span className="shrink-0 flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700">
                         <Lock size={10} />
-                        <span>PRO</span>
+                        <span>{proBadge}</span>
                       </span>
                     )}
                   </div>
@@ -432,7 +503,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                     ? 'bg-gradient-to-r from-purple-600 to-indigo-600 text-white shadow-md shadow-purple-950/50'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
                 }`}
-                title={isPredictionsLocked ? `${labels.app03} (PRO)` : labels.app03}
+                title={isPredictionsLocked ? `${labels.app03} (${proBadge})` : labels.app03}
               >
                 <div className="relative">
                   <Cpu size={20} className={`shrink-0 ${isPredictionsLocked ? 'grayscale opacity-70' : ''}`} />
@@ -450,7 +521,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                     {isPredictionsLocked && (
                       <span className="shrink-0 flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700">
                         <Lock size={10} />
-                        <span>PRO</span>
+                        <span>{proBadge}</span>
                       </span>
                     )}
                   </div>
@@ -477,7 +548,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                     ? 'bg-gradient-to-r from-teal-600 to-emerald-600 text-white shadow-md shadow-teal-950/50'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
                 }`}
-                title={isCrmNodesLocked ? `${labels.crmNodes} (PRO)` : labels.crmNodes}
+                title={isCrmNodesLocked ? `${labels.crmNodes} (${proBadge})` : labels.crmNodes}
               >
                 <div className="relative">
                   <Network size={20} className={`shrink-0 ${isCrmNodesLocked ? 'grayscale opacity-70' : ''}`} />
@@ -495,7 +566,52 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                     {isCrmNodesLocked && (
                       <span className="shrink-0 flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700">
                         <Lock size={10} />
-                        <span>PRO</span>
+                        <span>{proBadge}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </button>
+            )}
+
+            {showTgBotsItem && (
+              <button
+                onClick={() => {
+                  setMobileOpen(false);
+                  navigate(tgBotsUrl);
+                }}
+                className={`${
+                  collapsed
+                    ? 'w-10 h-10 mx-auto flex items-center justify-center rounded-xl shrink-0'
+                    : 'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left'
+                } transition-all cursor-pointer ${
+                  isTgBotsLocked
+                    ? isTgBotsActive
+                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-600 dark:hover:text-slate-300 opacity-75 hover:opacity-100'
+                    : isTgBotsActive
+                    ? 'bg-gradient-to-r from-sky-600 to-indigo-600 text-white shadow-md shadow-sky-950/50'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
+                }`}
+                title={isTgBotsLocked ? `${labels.tgBots} (${proBadge})` : labels.tgBots}
+              >
+                <div className="relative">
+                  <Send size={20} className={`shrink-0 ${isTgBotsLocked ? 'grayscale opacity-70' : ''}`} />
+                  {collapsed && isTgBotsLocked && (
+                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center">
+                      <Lock size={8} />
+                    </span>
+                  )}
+                </div>
+                {!collapsed && (
+                  <div className="overflow-hidden flex-1 flex items-center justify-between gap-1.5">
+                    <span className={`text-xs font-semibold truncate ${isTgBotsLocked ? 'text-slate-500 dark:text-slate-400' : ''}`}>
+                      {labels.tgBots}
+                    </span>
+                    {isTgBotsLocked && (
+                      <span className="shrink-0 flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700">
+                        <Lock size={10} />
+                        <span>{proBadge}</span>
                       </span>
                     )}
                   </div>
@@ -522,7 +638,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                     ? 'bg-gradient-to-r from-amber-600 to-rose-600 text-white shadow-md shadow-amber-950/50'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
                 }`}
-                title={isAnomalyLocked ? `${labels.anomalyDeals} (PRO)` : labels.anomalyDeals}
+                title={isAnomalyLocked ? `${labels.anomalyDeals} (${proBadge})` : labels.anomalyDeals}
               >
                 <div className="relative">
                   <AlertTriangle size={20} className={`shrink-0 ${isAnomalyLocked ? 'grayscale opacity-70' : ''}`} />
@@ -540,7 +656,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                     {isAnomalyLocked && (
                       <span className="shrink-0 flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700">
                         <Lock size={10} />
-                        <span>PRO</span>
+                        <span>{proBadge}</span>
                       </span>
                     )}
                   </div>
@@ -699,7 +815,93 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
         </div>
       )}
 
-      <div className="flex-1 min-w-0 pt-14 lg:pt-0">{children}</div>
+      <div className="flex-1 min-w-0 pt-14 lg:pt-0 relative">
+        {/* Фоновый брендовый логотип (водяной знак) во всех модулях */}
+        <div
+          aria-hidden="true"
+          className={`fixed inset-y-0 right-0 pointer-events-none select-none flex items-center justify-center z-0 overflow-hidden transition-all duration-200 ${
+            collapsed ? 'left-16' : 'left-0 lg:left-64'
+          }`}
+        >
+          <img
+            src="/logo.png"
+            alt=""
+            className="w-[65vw] max-w-4xl max-h-[75vh] object-contain opacity-50 dark:opacity-[0.22] filter select-none transition-opacity"
+          />
+        </div>
+
+        <div className="relative z-10 min-h-full">
+          {children}
+        </div>
+      </div>
+
+      {/* Floating Global AI Chat Trigger (semi-transparent circle -> expands on hover) */}
+      {showGlobalChatBtn && !isChatOpen && (
+        <button
+          type="button"
+          onClick={() => (isChatLocked ? setUpsellOpen(true) : openChat())}
+          title={isChatLocked ? t('analytics_ai_upsell_title') : t('analytics_ai_btn')}
+          aria-label={isChatLocked ? t('analytics_ai_upsell_title') : t('analytics_ai_btn')}
+          className={`group fixed bottom-5 right-5 z-40 h-11 min-w-[44px] w-11 hover:w-auto px-0 hover:px-4 rounded-full shadow-lg inline-flex items-center justify-center text-xs font-semibold transition-all duration-200 cursor-pointer backdrop-blur-md opacity-75 hover:opacity-100 ${
+            isChatLocked
+              ? 'bg-white/65 dark:bg-slate-900/65 hover:bg-white dark:hover:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80'
+              : 'bg-gradient-to-r from-purple-600/65 to-indigo-600/65 hover:from-purple-600 hover:to-indigo-600 text-white shadow-purple-900/20'
+          }`}
+        >
+          {isChatLocked ? (
+            <>
+              <Lock size={16} className="shrink-0 text-slate-500 dark:text-slate-300" />
+              <span className="max-w-0 overflow-hidden opacity-0 group-hover:max-w-[240px] group-hover:opacity-100 group-hover:ml-2 transition-all duration-200 whitespace-nowrap flex items-center gap-1.5">
+                <span>{t('analytics_ai_btn')}</span>
+                <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 text-[10px] font-semibold">
+                  {proBadge}
+                </span>
+              </span>
+            </>
+          ) : (
+            <>
+              <Sparkles size={17} className="shrink-0 text-yellow-300 fill-yellow-300" />
+              <span className="max-w-0 overflow-hidden opacity-0 group-hover:max-w-[240px] group-hover:opacity-100 group-hover:ml-2 transition-all duration-200 whitespace-nowrap">
+                {t('analytics_ai_btn')}
+              </span>
+            </>
+          )}
+        </button>
+      )}
+
+      {/* Global AI Chat Drawer (Active Level 3) */}
+      {showGlobalChatBtn && !isChatLocked && (
+        <AiChatDrawer isAiEnabled={aiStatusQuery.data?.enabled} />
+      )}
+
+      {/* AI Chat Upsell Modal (Level 2 Teaser) */}
+      {upsellOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setUpsellOpen(false)}
+        >
+          <div className="relative max-w-2xl w-full" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setUpsellOpen(false)}
+              className="absolute top-6 right-6 z-10 p-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-500 hover:text-slate-800 dark:hover:text-white transition-colors cursor-pointer"
+            >
+              <XCircle size={20} />
+            </button>
+            <ModuleUpsellView
+              icon={<Sparkles size={36} />}
+              moduleName={t('analytics_ai_upsell_name')}
+              tagline={t('analytics_ai_upsell_tagline')}
+              description={t('analytics_ai_upsell_desc')}
+              features={[
+                t('analytics_ai_upsell_f1'),
+                t('analytics_ai_upsell_f2'),
+                t('analytics_ai_upsell_f3'),
+              ]}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

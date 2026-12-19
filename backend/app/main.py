@@ -9,7 +9,10 @@ from app.core.crm_client import close_crm_http_client
 from app.core.database import AsyncSessionLocal, async_engine, Base
 from app.core.db_migrations import apply_scale_migrations
 from app.core.security import hash_password
-from app.models import User, AiChatSession, AiChatMessage
+from app.models import (
+    User, AiChatSession, AiChatMessage,
+    TgBotConfig, TgAllowedUser, TgTopic, TgReportSchedule, TgDeliveryLog,
+)
 
 # Routers
 from app.modules.auth.router import router as auth_router
@@ -22,10 +25,14 @@ from app.modules.crm_nodes.router import router as crm_nodes_router
 from app.modules.anomaly_deals.router import router as anomaly_deals_router
 from app.modules.anomaly_deals.service import anomaly_background_worker
 from app.modules.managers.router import router as managers_router
+from app.modules.telegram_bots.router import admin_router as tg_admin_router, router as tg_router
+from app.modules.telegram_bots.worker import tg_bot_background_worker
+from app.modules.telegram_bots.client import close_tg_http_client
 import asyncio
 
 QC_WORKER_ADVISORY_LOCK_ID = 742001
 ANOMALY_WORKER_ADVISORY_LOCK_ID = 742002
+TG_BOT_WORKER_ADVISORY_LOCK_ID = 742003
 
 
 async def _run_with_advisory_lock(name: str, lock_id: int, worker_coro_factory) -> None:
@@ -57,15 +64,23 @@ async def _run_with_advisory_lock(name: str, lock_id: int, worker_coro_factory) 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Ensure AI chat history tables exist idempotently
+    # Ensure AI chat & Telegram bots tables exist idempotently (before migrations/indexes)
     try:
         async with async_engine.begin() as conn:
             await conn.run_sync(
                 Base.metadata.create_all,
-                tables=[AiChatSession.__table__, AiChatMessage.__table__],
+                tables=[
+                    AiChatSession.__table__,
+                    AiChatMessage.__table__,
+                    TgBotConfig.__table__,
+                    TgAllowedUser.__table__,
+                    TgTopic.__table__,
+                    TgReportSchedule.__table__,
+                    TgDeliveryLog.__table__,
+                ],
             )
     except Exception as e:
-        print(f"[Core] Startup AI chat table check warning: {e}")
+        print(f"[Core] Startup table check warning: {e}")
 
     # Apply idempotent scale migrations (columns, indexes, autovacuum tuning)
     try:
@@ -104,13 +119,23 @@ async def lifespan(app: FastAPI):
         _run_with_advisory_lock("Anomaly Background Worker", ANOMALY_WORKER_ADVISORY_LOCK_ID, anomaly_background_worker),
         name="anomaly_worker",
     )
+    tg_bot_task = asyncio.create_task(
+        _run_with_advisory_lock("TG Bot Background Worker", TG_BOT_WORKER_ADVISORY_LOCK_ID, tg_bot_background_worker),
+        name="tg_bot_worker",
+    )
 
     yield
 
     # Shutdown
     qc_task.cancel()
     anomaly_task.cancel()
-    await asyncio.gather(qc_task, anomaly_task, return_exceptions=True)
+    tg_bot_task.cancel()
+    await asyncio.gather(qc_task, anomaly_task, tg_bot_task, return_exceptions=True)
+
+    try:
+        await close_tg_http_client()
+    except Exception as e:
+        print(f"[Core] Error closing TG HTTP client: {e}")
 
     try:
         await close_qc_http_client()
@@ -151,7 +176,7 @@ def health():
         "version": "2.0.0",
         "modules": [
             "auth", "admin", "analytics", "managers", "ai_chat", "ai_predictions",
-            "quality_control", "crm_nodes", "anomaly_deals"
+            "quality_control", "crm_nodes", "anomaly_deals", "telegram_bots"
         ]
     }
 
@@ -164,6 +189,8 @@ app.include_router(ai_router)
 app.include_router(qc_router)
 app.include_router(crm_nodes_router)
 app.include_router(anomaly_deals_router)
+app.include_router(tg_admin_router)
+app.include_router(tg_router)
 
 # Mount Routers under /api prefix as well (for direct proxying without url rewriting)
 app.include_router(auth_router, prefix="/api")
@@ -176,3 +203,5 @@ app.include_router(ai_router, prefix="/api/py3")
 app.include_router(qc_router, prefix="/api")
 app.include_router(crm_nodes_router, prefix="/api")
 app.include_router(anomaly_deals_router, prefix="/api")
+app.include_router(tg_admin_router, prefix="/api")
+app.include_router(tg_router, prefix="/api")

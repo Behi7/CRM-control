@@ -3,5 +3,6 @@ from app.models.models import (
     Lead, LeadStageHistory, LeadStageSkip, Tag, LeadTag,
     Notification, CustomFieldDefinition, ProcessedCrmEvent,
     QcSettings, QcRule, QcCallEvaluation, DealAnomalyAudit, LeadTask,
-    AiChatSession, AiChatMessage
+    AiChatSession, AiChatMessage,
+    TgBotConfig, TgAllowedUser, TgTopic, TgReportSchedule, TgDeliveryLog
 )

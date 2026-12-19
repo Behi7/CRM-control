@@ -11,6 +11,13 @@ SCALE_MIGRATION_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_deal_anomaly_audits_acc_lead ON deal_anomaly_audits (account_id, lead_id)",
     "ALTER TABLE qc_call_evaluations SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
     "ALTER TABLE leads SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
+    "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS telegram_bots_settings JSONB DEFAULT '{}'::jsonb",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_topics_acc_chat_null_thread ON tg_topics (account_id, chat_id) WHERE thread_id IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_topics_acc_chat_thread ON tg_topics (account_id, chat_id, thread_id) WHERE thread_id IS NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_schedules_global ON tg_report_schedules (account_id) WHERE amo_user_id IS NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_schedules_manager ON tg_report_schedules (account_id, amo_user_id) WHERE amo_user_id IS NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_allowed_users_tg_id ON tg_allowed_users (account_id, telegram_user_id) WHERE telegram_user_id IS NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_allowed_users_username ON tg_allowed_users (account_id, LOWER(username)) WHERE username IS NOT NULL",
 )
 
 

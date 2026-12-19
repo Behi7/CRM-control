@@ -33,6 +33,7 @@ def list_accounts_bi(user: dict):
             a.anomaly_settings AS "anomalySettings",
             a.predictions_settings AS "predictionsSettings",
             a.crm_nodes_settings AS "crmNodesSettings",
+            a.telegram_bots_settings AS "telegramBotsSettings",
             COALESCE(q.is_enabled, false) AS "qcEnabled",
             COALESCE(q.visibility_level, 1) AS "qcVisibility",
             COUNT(l.id) AS "totalLeads",
@@ -56,10 +57,12 @@ def list_accounts_bi(user: dict):
             anom_s = d.pop("anomalySettings", None) or {}
             pred_s = d.pop("predictionsSettings", None) or {}
             nodes_s = d.pop("crmNodesSettings", None) or {}
+            tg_s = d.pop("telegramBotsSettings", None) or {}
             chat_enabled, chat_vis = parse_module_settings(chat_s)
             anom_enabled, anom_vis = parse_module_settings(anom_s)
             pred_enabled, pred_vis = parse_module_settings(pred_s)
             nodes_enabled, nodes_vis = parse_module_settings(nodes_s)
+            tg_enabled, tg_vis = parse_module_settings(tg_s)
 
             qc_enabled = bool(d.get("qcEnabled", False))
             qc_vis = clamp_visibility(d.get("qcVisibility"), qc_enabled)
@@ -72,6 +75,8 @@ def list_accounts_bi(user: dict):
             d["predictionsVisibility"] = pred_vis
             d["crmNodesEnabled"] = nodes_enabled
             d["crmNodesVisibility"] = nodes_vis
+            d["telegramBotsEnabled"] = tg_enabled
+            d["telegramBotsVisibility"] = tg_vis
             d["qcEnabled"] = qc_enabled
             d["qcVisibility"] = qc_vis
             d["aiEnabled"] = bool(d.get("aiEnabled", False))

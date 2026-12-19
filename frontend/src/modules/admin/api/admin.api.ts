@@ -36,6 +36,8 @@ export interface AiSettingsResponse {
   predictionsVisibility?: number;
   crmNodesEnabled?: boolean;
   crmNodesVisibility?: number;
+  telegramBotsEnabled?: boolean;
+  telegramBotsVisibility?: number;
   customFields?: CustomFieldDefinitionDto[];
 }
 
@@ -66,6 +68,8 @@ export interface PatchAiSettingsDto {
   predictionsVisibility?: number;
   crmNodesEnabled?: boolean;
   crmNodesVisibility?: number;
+  telegramBotsEnabled?: boolean;
+  telegramBotsVisibility?: number;
 }
 
 export const adminApi = {

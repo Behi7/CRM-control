@@ -32,6 +32,11 @@ MODULE_CONFIG: Dict[str, Dict[str, Any]] = {
         "jsonb_col": "crm_nodes_settings",
         "detail": "Модуль CRM Ноды отключен",
     },
+    "telegram_bots": {
+        "requires_ai": False,
+        "jsonb_col": "telegram_bots_settings",
+        "detail": "Модуль TG-ботов отключен",
+    },
 }
 
 

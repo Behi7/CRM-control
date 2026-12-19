@@ -1,4 +1,4 @@
-export type ModuleVisibilityKey = 'qc' | 'anomaly' | 'predictions' | 'crmNodes' | 'chat';
+export type ModuleVisibilityKey = 'qc' | 'anomaly' | 'predictions' | 'crmNodes' | 'chat' | 'telegramBots';
 export type VisibilityLevel = 1 | 2 | 3;
 
 /**

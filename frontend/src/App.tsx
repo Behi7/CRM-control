@@ -13,6 +13,7 @@ import PredictionsPage from './modules/03_ai_predictions/pages/PredictionsPage';
 import CrmNodesPage from './modules/crm_nodes/pages/CrmNodesPage';
 import AnomalyDealsPage from './modules/anomaly_deals/pages/AnomalyDealsPage';
 import ManagersPage from './modules/managers/pages/ManagersPage';
+import TelegramBotsPage from './modules/telegram_bots/pages/TelegramBotsPage';
 import AppSidebarLayout from './components/AppSidebar';
 import { FilterProvider } from './shared/context/FilterContext';
 import { AiChatProvider } from './modules/ai_chat/context/AiChatContext';
@@ -58,6 +59,7 @@ export default function App() {
           <Route path="/admin/predictions/:accountId" element={<WithSidebar><PredictionsPage /></WithSidebar>} />
           <Route path="/admin/crm-nodes/:accountId" element={<WithSidebar><CrmNodesPage /></WithSidebar>} />
           <Route path="/admin/anomaly-deals/:accountId" element={<WithSidebar><AnomalyDealsPage /></WithSidebar>} />
+          <Route path="/admin/telegram-bots/:accountId" element={<WithSidebar><TelegramBotsPage /></WithSidebar>} />
         </>
       )}
       {role === 'viewer' && (
@@ -74,6 +76,7 @@ export default function App() {
           <Route path="/predictions" element={<WithSidebar><PredictionsPage /></WithSidebar>} />
           <Route path="/crm-nodes" element={<WithSidebar><CrmNodesPage /></WithSidebar>} />
           <Route path="/anomaly-deals" element={<WithSidebar><AnomalyDealsPage /></WithSidebar>} />
+          <Route path="/telegram-bots" element={<WithSidebar><TelegramBotsPage /></WithSidebar>} />
         </>
       )}
       <Route

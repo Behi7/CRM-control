@@ -21,16 +21,18 @@ import {
   MessageSquare,
   Cpu,
   Network,
+  Send,
   Lock,
   EyeOff,
 } from 'lucide-react';
 import RulesSettingsTab from '../modules/quality_control/components/RulesSettingsTab';
+import TelegramBotsSettingsTab from '../modules/telegram_bots/components/TelegramBotsSettingsTab';
 
 interface AiSettingsModalProps {
   accountId: number;
   subdomain?: string;
   onClose: () => void;
-  initialTab?: 'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes';
+  initialTab?: 'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes' | 'telegram_bots';
 }
 
 const CHAT_MODEL_PRESETS = [
@@ -247,8 +249,8 @@ export default function AiSettingsModal({
   const qc = useQueryClient();
   const { t, lang } = useLanguage();
 
-  const [activeTab, setActiveTab] = useState<'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes'>(
-    initialTab === 'general' || initialTab === 'chat' || initialTab === 'qc' || initialTab === 'anomalies' || initialTab === 'predictions' || initialTab === 'crm_nodes'
+  const [activeTab, setActiveTab] = useState<'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes' | 'telegram_bots'>(
+    initialTab === 'general' || initialTab === 'chat' || initialTab === 'qc' || initialTab === 'anomalies' || initialTab === 'predictions' || initialTab === 'crm_nodes' || initialTab === 'telegram_bots'
       ? initialTab
       : 'general'
   );
@@ -288,12 +290,16 @@ export default function AiSettingsModal({
   // CRM Nodes settings
   const [crmNodesEnabled, setCrmNodesEnabled] = useState(false);
 
+  // Telegram Bots settings
+  const [telegramBotsEnabled, setTelegramBotsEnabled] = useState(false);
+
   // 3-Level Visibility settings for Client Account (1: Hidden, 2: Gray Teaser, 3: Active)
   const [chatVisibility, setChatVisibility] = useState<1 | 2 | 3>(1);
   const [qcVisibility, setQcVisibility] = useState<1 | 2 | 3>(1);
   const [anomalyVisibility, setAnomalyVisibility] = useState<1 | 2 | 3>(1);
   const [predictionsVisibility, setPredictionsVisibility] = useState<1 | 2 | 3>(1);
   const [crmNodesVisibility, setCrmNodesVisibility] = useState<1 | 2 | 3>(1);
+  const [telegramBotsVisibility, setTelegramBotsVisibility] = useState<1 | 2 | 3>(1);
 
   // Status & tests
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -358,9 +364,10 @@ export default function AiSettingsModal({
         }
       }
 
-      // Predictions & CRM Nodes settings
+      // Predictions, CRM Nodes & Telegram Bots settings
       setPredictionsEnabled(settingsQuery.data.predictionsEnabled ?? false);
       setCrmNodesEnabled(settingsQuery.data.crmNodesEnabled ?? false);
+      setTelegramBotsEnabled(settingsQuery.data.telegramBotsEnabled ?? false);
 
       // Visibility levels (1: Hidden, 2: Gray Teaser, 3: Active)
       setChatVisibility((settingsQuery.data.chatVisibility as 1 | 2 | 3) || (settingsQuery.data.chatEnabled ? 3 : 1));
@@ -368,6 +375,7 @@ export default function AiSettingsModal({
       setAnomalyVisibility((settingsQuery.data.anomalyVisibility as 1 | 2 | 3) || (settingsQuery.data.anomalyEnabled ? 3 : 1));
       setPredictionsVisibility((settingsQuery.data.predictionsVisibility as 1 | 2 | 3) || (settingsQuery.data.predictionsEnabled ? 3 : 1));
       setCrmNodesVisibility((settingsQuery.data.crmNodesVisibility as 1 | 2 | 3) || (settingsQuery.data.crmNodesEnabled ? 3 : 1));
+      setTelegramBotsVisibility((settingsQuery.data.telegramBotsVisibility as 1 | 2 | 3) || (settingsQuery.data.telegramBotsEnabled ? 3 : 1));
     }
   }, [settingsQuery.data]);
 
@@ -451,6 +459,8 @@ export default function AiSettingsModal({
         predictionsVisibility: predictionsVisibility,
         crmNodesEnabled: crmNodesEnabled,
         crmNodesVisibility: crmNodesVisibility,
+        telegramBotsEnabled: telegramBotsEnabled,
+        telegramBotsVisibility: telegramBotsVisibility,
       };
       if (token.trim()) {
         payload.aiToken = token.trim();
@@ -563,6 +573,19 @@ export default function AiSettingsModal({
           >
             <Network size={14} />
             <span>{t('ai_tab_crm_nodes')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('telegram_bots')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+              activeTab === 'telegram_bots'
+                ? 'bg-purple-600 text-white shadow-xs'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Send size={14} />
+            <span>{t('ai_tab_telegram_bots')}</span>
           </button>
         </div>
 
@@ -1371,6 +1394,25 @@ export default function AiSettingsModal({
                     disabledText={t('ai_status_disabled')}
                     disabledNotice={t('ai_module_disabled_hint')}
                   />
+                </div>
+              )}
+
+              {/* TAB 7: TELEGRAM BOTS */}
+              {activeTab === 'telegram_bots' && (
+                <div className="space-y-5">
+                  <ModuleStatusCard
+                    icon={<Send size={20} />}
+                    title={t('ai_tab_telegram_bots')}
+                    description={t('ai_module_telegram_bots_desc')}
+                    enabled={telegramBotsEnabled}
+                    onToggle={() => setTelegramBotsEnabled(!telegramBotsEnabled)}
+                    visibilityLevel={telegramBotsVisibility}
+                    onVisibilityChange={(v) => setTelegramBotsVisibility(v)}
+                    activeText={t('ai_status_active')}
+                    disabledText={t('ai_status_disabled')}
+                    disabledNotice={t('ai_module_disabled_hint')}
+                  />
+                  <TelegramBotsSettingsTab accountId={accountId} showGlobalConfig={true} />
                 </div>
               )}
             </div>

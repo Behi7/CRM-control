@@ -34,6 +34,7 @@ class Account(Base):
     chat_settings = Column(JSONB, nullable=True, default=dict)
     predictions_settings = Column(JSONB, nullable=True, default=dict)
     crm_nodes_settings = Column(JSONB, nullable=True, default=dict)
+    telegram_bots_settings = Column(JSONB, nullable=True, default=dict)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
     __table_args__ = (
@@ -484,5 +485,98 @@ class AiChatMessage(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
     session = relationship("AiChatSession", back_populates="messages")
+
+
+class TgBotConfig(Base):
+    __tablename__ = "tg_bot_config"
+
+    id = Column(Integer, primary_key=True, default=1)
+    encrypted_token = Column(Text, nullable=True)
+    bot_username = Column(Text, nullable=True)
+    bot_first_name = Column(Text, nullable=True)
+    is_active = Column(Boolean, nullable=False, default=False)
+    last_update_id = Column(Integer, nullable=False, default=0)
+    last_polled_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+
+class TgAllowedUser(Base):
+    __tablename__ = "tg_allowed_users"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    telegram_user_id = Column(Text, nullable=True)
+    username = Column(Text, nullable=True)
+    display_name = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        Index("idx_tg_allowed_users_account", "account_id"),
+    )
+
+
+class TgTopic(Base):
+    __tablename__ = "tg_topics"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    chat_id = Column(Text, nullable=False)
+    chat_title = Column(Text, nullable=True)
+    thread_id = Column(Integer, nullable=True)
+    topic_name = Column(Text, nullable=False, default="General")
+    status = Column(Text, nullable=False, default="active")  # 'active' | 'pending'
+    is_active = Column(Boolean, nullable=False, default=True)
+    requested_by_tg_id = Column(Text, nullable=True)
+    requested_by_username = Column(Text, nullable=True)
+    requested_by_name = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        Index("idx_tg_topics_account_status", "account_id", "status"),
+    )
+
+
+class TgReportSchedule(Base):
+    __tablename__ = "tg_report_schedules"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    amo_user_id = Column(Integer, ForeignKey("amo_users.id", ondelete="CASCADE"), nullable=True)
+    topic_id = Column(Integer, ForeignKey("tg_topics.id", ondelete="SET NULL"), nullable=True)
+    send_time = Column(String(5), nullable=True)  # "HH:MM"
+    days_of_week = Column(JSONB, nullable=True)   # list[int] 1..7 (Mon=1..Sun=7)
+    is_enabled = Column(Boolean, nullable=False, default=False)
+    timezone = Column(String(64), nullable=False, default="Asia/Tashkent")
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        Index("idx_tg_schedules_account", "account_id"),
+    )
+
+
+class TgDeliveryLog(Base):
+    __tablename__ = "tg_delivery_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    amo_user_id = Column(Integer, ForeignKey("amo_users.id", ondelete="SET NULL"), nullable=True)
+    manager_name = Column(Text, nullable=True)
+    topic_id = Column(Integer, ForeignKey("tg_topics.id", ondelete="SET NULL"), nullable=True)
+    topic_name = Column(Text, nullable=True)
+    report_date = Column(String(10), nullable=False)  # "YYYY-MM-DD"
+    trigger_source = Column(String(16), nullable=False, default="auto")  # 'auto' | 'test'
+    status = Column(String(16), nullable=False, default="sent")  # 'sent' | 'failed' | 'skipped'
+    cards_count = Column(Integer, nullable=False, default=0)
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        Index("idx_tg_delivery_logs_acc_created", "account_id", "created_at"),
+        Index("idx_tg_delivery_logs_idemp", "account_id", "amo_user_id", "report_date", "trigger_source", "status"),
+    )
 
 

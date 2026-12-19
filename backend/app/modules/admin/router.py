@@ -33,10 +33,12 @@ def _reset_account_modules(account: Account) -> None:
     account.anomaly_settings = _default_disabled_module_settings()
     account.predictions_settings = _default_disabled_module_settings()
     account.crm_nodes_settings = _default_disabled_module_settings()
+    account.telegram_bots_settings = _default_disabled_module_settings()
     flag_modified(account, "chat_settings")
     flag_modified(account, "anomaly_settings")
     flag_modified(account, "predictions_settings")
     flag_modified(account, "crm_nodes_settings")
+    flag_modified(account, "telegram_bots_settings")
 
 
 def serialize_account(acc: Account) -> dict:
@@ -44,6 +46,7 @@ def serialize_account(acc: Account) -> dict:
     chat_cfg = dict(acc.chat_settings or {})
     pred_cfg = dict(acc.predictions_settings or {})
     nodes_cfg = dict(acc.crm_nodes_settings or {})
+    tg_cfg = dict(acc.telegram_bots_settings or {})
     
     # Safely inspect relationships to avoid triggering async lazy-loading (MissingGreenlet)
     qc_rel = acc.__dict__.get("qc_settings")
@@ -53,6 +56,7 @@ def serialize_account(acc: Account) -> dict:
     chat_enabled, chat_visibility = parse_module_settings(chat_cfg)
     pred_enabled, pred_visibility = parse_module_settings(pred_cfg)
     nodes_enabled, nodes_visibility = parse_module_settings(nodes_cfg)
+    tg_enabled, tg_visibility = parse_module_settings(tg_cfg)
 
     users_rel = acc.__dict__.get("users") or []
     viewer_users = [
@@ -91,6 +95,8 @@ def serialize_account(acc: Account) -> dict:
         "predictionsVisibility": pred_visibility,
         "crmNodesEnabled": nodes_enabled,
         "crmNodesVisibility": nodes_visibility,
+        "telegramBotsEnabled": tg_enabled,
+        "telegramBotsVisibility": tg_visibility,
     }
 
 @router.get("/accounts")
@@ -433,12 +439,14 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
     chat_cfg = acc.chat_settings or {}
     pred_cfg = acc.predictions_settings or {}
     nodes_cfg = acc.crm_nodes_settings or {}
+    tg_cfg = acc.telegram_bots_settings or {}
 
     chat_enabled, chat_vis = parse_module_settings(chat_cfg)
     qc_enabled, qc_vis = parse_qc_settings(qc)
     anom_enabled, anom_vis = parse_module_settings(anomaly_cfg)
     pred_enabled, pred_vis = parse_module_settings(pred_cfg)
     nodes_enabled, nodes_vis = parse_module_settings(nodes_cfg)
+    tg_enabled, tg_vis = parse_module_settings(tg_cfg)
 
     return {
         "accountId": acc.id,
@@ -468,6 +476,8 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "predictionsVisibility": pred_vis,
         "crmNodesEnabled": nodes_enabled,
         "crmNodesVisibility": nodes_vis,
+        "telegramBotsEnabled": tg_enabled,
+        "telegramBotsVisibility": tg_vis,
         "customFields": custom_fields,
     }
 
@@ -599,6 +609,15 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     acc.crm_nodes_settings = cur_crm_nodes
     flag_modified(acc, "crm_nodes_settings")
 
+    # Telegram Bots settings (preserve connect_code, format, language, include_*)
+    cur_tg = dict(acc.telegram_bots_settings or {})
+    if dto.telegramBotsEnabled is not None:
+        cur_tg["is_enabled"] = dto.telegramBotsEnabled
+    if dto.telegramBotsVisibility is not None:
+        cur_tg["visibility_level"] = max(1, min(3, dto.telegramBotsVisibility))
+    acc.telegram_bots_settings = cur_tg
+    flag_modified(acc, "telegram_bots_settings")
+
     await db.commit()
     await db.refresh(qc)
 
@@ -630,6 +649,8 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "predictionsVisibility": acc.predictions_settings.get("visibility_level", 3 if acc.predictions_settings.get("is_enabled", False) else 1) if acc.predictions_settings else 1,
         "crmNodesEnabled": acc.crm_nodes_settings.get("is_enabled", False) if acc.crm_nodes_settings else False,
         "crmNodesVisibility": acc.crm_nodes_settings.get("visibility_level", 3 if acc.crm_nodes_settings.get("is_enabled", False) else 1) if acc.crm_nodes_settings else 1,
+        "telegramBotsEnabled": acc.telegram_bots_settings.get("is_enabled", False) if acc.telegram_bots_settings else False,
+        "telegramBotsVisibility": acc.telegram_bots_settings.get("visibility_level", 3 if acc.telegram_bots_settings.get("is_enabled", False) else 1) if acc.telegram_bots_settings else 1,
     }
 
 @router.get("/notifications")

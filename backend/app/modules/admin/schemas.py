@@ -42,6 +42,8 @@ class UpdateAiSettingsDto(BaseModel):
     predictionsVisibility: Optional[int] = None
     crmNodesEnabled: Optional[bool] = None
     crmNodesVisibility: Optional[int] = None
+    telegramBotsEnabled: Optional[bool] = None
+    telegramBotsVisibility: Optional[int] = None
 
 class TestAiDto(BaseModel):
     model: str
