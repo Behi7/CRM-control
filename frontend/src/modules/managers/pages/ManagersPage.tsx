@@ -165,9 +165,16 @@ export default function ManagersPage() {
     setSearchParams,
   ]);
 
+  const fmtPeriodDate = (iso?: string) => {
+    if (!iso) return '...';
+    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
+    return match ? `${match[3]}.${match[2]}.${match[1]}` : iso;
+  };
   const periodLabel =
-    applied.dateFrom || applied.dateTo
-      ? `${applied.dateFrom || '...'} — ${applied.dateTo || '...'}`
+    applied.dateFrom && applied.dateTo && applied.dateFrom === applied.dateTo
+      ? fmtPeriodDate(applied.dateFrom)
+      : applied.dateFrom || applied.dateTo
+      ? `${fmtPeriodDate(applied.dateFrom)} — ${fmtPeriodDate(applied.dateTo)}`
       : undefined;
 
   return (

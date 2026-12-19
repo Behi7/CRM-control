@@ -192,6 +192,8 @@ export interface TeamShiftReportData {
   brandName: string;
   periodLabel: string;
   generatedAt: string;
+  showFooterDate: boolean;
+  isSingleDay: boolean;
   dateStamp: string;
   lang: ExportLang;
   qcAvailable: boolean;
@@ -234,9 +236,11 @@ export interface ManagerSalesBandData {
   avgCycleDays: number;
   totalLeads: number;
   wonLeads: number;
-  closedLeads: number;
   lostLeads: number;
+  lostValue: number;
+  lostValueText: string;
   openLeads: number;
+  openValue: number;
   openValueText: string;
 }
 
@@ -252,7 +256,6 @@ export interface ManagerCallsBandData {
 
 export interface ManagerTasksBandData {
   noTaskLeads: number;
-  tasksOverdue: number;
   overdueTasksLeads: number;
   staleLeads: number;
   tasksCompleted: number;
@@ -269,6 +272,8 @@ export interface ManagerShiftReportData {
   brandName: string;
   periodLabel: string;
   generatedAt: string;
+  showFooterDate: boolean;
+  isSingleDay: boolean;
   dateStamp: string;
   lang: ExportLang;
   // Pure CRM 3-band structured data (no arbitrary status pill!)
@@ -298,6 +303,8 @@ export interface ManagerShiftReportData {
 
 export interface ShiftReportBundle {
   generatedAt: string;
+  showFooterDate: boolean;
+  isSingleDay: boolean;
   dateStamp: string;
   brandName: string;
   periodLabel: string;

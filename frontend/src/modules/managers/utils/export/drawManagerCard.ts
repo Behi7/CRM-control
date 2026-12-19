@@ -4,12 +4,14 @@ import {
   CARD_WIDTH,
   EXPORT_SCALE,
   INNER_WIDTH,
+  MiniIconName,
   PALETTE,
   createHiResCanvas,
   drawBandBox,
   drawCardBase,
   drawCleanFooter,
   drawHairline,
+  drawMiniIcon,
   drawProgressBar,
   ellipsize,
   getStatusColors,
@@ -31,14 +33,33 @@ function drawGridCell(
     subtitle?: string;
     subtitleColor?: string;
     align?: CanvasTextAlign;
+    labelIcon?: MiniIconName;
+    labelIconColor?: string;
   }
 ) {
   const align = options?.align ?? 'left';
   ctx.textAlign = align;
 
   setFont(ctx, 18, 500);
-  ctx.fillStyle = PALETTE.textMuted;
-  ctx.fillText(ellipsize(ctx, label, maxW), x, y);
+  const iconSize = 17;
+  const iconGap = 7;
+
+  if (options?.labelIcon && align === 'left') {
+    drawMiniIcon(
+      ctx,
+      options.labelIcon,
+      x + iconSize / 2,
+      y - 6,
+      iconSize,
+      options.labelIconColor ?? PALETTE.textMuted,
+      2
+    );
+    ctx.fillStyle = PALETTE.textMuted;
+    ctx.fillText(ellipsize(ctx, label, maxW - iconSize - iconGap), x + iconSize + iconGap, y);
+  } else {
+    ctx.fillStyle = PALETTE.textMuted;
+    ctx.fillText(ellipsize(ctx, label, maxW), x, y);
+  }
 
   let valSize = options?.valueSize ?? 30;
   setFont(ctx, valSize, 800);
@@ -58,10 +79,24 @@ function drawGridCell(
   ctx.textAlign = 'left';
 }
 
+function drawSectionLabel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  icon: MiniIconName,
+  text: string,
+  color: string
+) {
+  drawMiniIcon(ctx, icon, x + 9, y - 6, 18, color, 2.2);
+  setFont(ctx, 18, 700);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x + 26, y);
+}
+
 /**
  * Per-Manager Pure CRM Card — strictly 800 × 1000 (4:5).
  * 3 clean rounded bands: SALES, CALLS, TASKS & DISCIPLINE.
- * Zero Diqqat/Внимание pill, zero logo, zero icon spam, min font 18px.
+ * Mutually exclusive numbers, consistent overdue count, tasteful inline icons, min font 18px.
  */
 export function renderManagerCrmCard(
   data: ManagerShiftReportData,
@@ -73,34 +108,39 @@ export function renderManagerCrmCard(
 
   // === Header (~88px) ===
   setFont(ctx, 18, 500);
-  const periodW = Math.min(250, ctx.measureText(data.periodLabel).width + 8);
-  const maxNameW = INNER_WIDTH - periodW - 18;
+  const periodText = data.periodLabel;
+  const periodTextW = Math.min(250, ctx.measureText(periodText).width);
+  const periodTotalW = periodTextW + 26; // icon + gap
+  const maxNameW = INNER_WIDTH - periodTotalW - 18;
 
   setFont(ctx, 36, 800);
   ctx.fillStyle = PALETTE.text;
   ctx.fillText(ellipsize(ctx, data.managerName, maxNameW), CARD_PAD, 66);
 
+  // Single header period date with subtle calendar icon
+  const periodRightX = CARD_WIDTH - CARD_PAD;
+  const periodIconX = periodRightX - periodTextW - 16;
+  drawMiniIcon(ctx, 'calendar', periodIconX, 58, 17, PALETTE.textMuted, 2);
   setFont(ctx, 18, 500);
   ctx.fillStyle = PALETTE.textMuted;
   ctx.textAlign = 'right';
-  ctx.fillText(ellipsize(ctx, data.periodLabel, 250), CARD_WIDTH - CARD_PAD, 64);
+  ctx.fillText(ellipsize(ctx, periodText, 250), periodRightX, 64);
   ctx.textAlign = 'left';
 
   drawHairline(ctx, CARD_PAD, 88, CARD_WIDTH - CARD_PAD, 88);
 
-  // Determine which bands are enabled
+  // Enabled bands
   const bands: Array<'sales' | 'calls' | 'tasks'> = [];
   if (sections.sales) bands.push('sales');
   if (sections.calls) bands.push('calls');
   if (sections.tasks) bands.push('tasks');
 
   const topY = 108;
-  const bottomLimit = CARD_HEIGHT - 84; // leaves crisp gap above footer at 932
-  const availH = bottomLimit - topY; // 808px
+  const bottomLimit = CARD_HEIGHT - 84;
+  const availH = bottomLimit - topY;
   const bandGap = 18;
   const innerPadX = 24;
 
-  // Compute balanced band heights (exact default: 266 + 248 + 254 + 36 gap = 804px!)
   const defaultHeights: Record<'sales' | 'calls' | 'tasks', number> = {
     sales: 266,
     calls: 248,
@@ -108,8 +148,11 @@ export function renderManagerCrmCard(
   };
 
   let curY = topY;
-  const totalDefault = bands.reduce((acc, b) => acc + defaultHeights[b], 0) + Math.max(0, bands.length - 1) * bandGap;
-  const extraSpace = bands.length > 0 && bands.length < 3 ? Math.floor((availH - totalDefault) / bands.length) : 0;
+  const totalDefault =
+    bands.reduce((acc, b) => acc + defaultHeights[b], 0) +
+    Math.max(0, bands.length - 1) * bandGap;
+  const extraSpace =
+    bands.length > 0 && bands.length < 3 ? Math.floor((availH - totalDefault) / bands.length) : 0;
 
   bands.forEach((band) => {
     const bandH = defaultHeights[band] + Math.min(80, Math.max(0, extraSpace));
@@ -120,15 +163,15 @@ export function renderManagerCrmCard(
     const contentW = INNER_WIDTH - innerPadX * 2; // 680px
 
     if (band === 'sales') {
-      // Section header: indigo accent + Avg cycle on right
-      setFont(ctx, 18, 700);
-      ctx.fillStyle = '#4f46e5';
-      ctx.fillText(L.bandSales, x0, curY + 34);
+      drawSectionLabel(ctx, x0, curY + 34, 'trendingUp', L.bandSales, '#4f46e5');
 
+      const cycleStr = L.avgCycleInline(data.sales.avgCycleDays);
       setFont(ctx, 18, 500);
+      const cycleW = ctx.measureText(cycleStr).width;
+      drawMiniIcon(ctx, 'clock', xRight - cycleW - 15, curY + 28, 16, PALETTE.textMuted, 2);
       ctx.fillStyle = PALETTE.textMuted;
       ctx.textAlign = 'right';
-      ctx.fillText(L.avgCycleInline(data.sales.avgCycleDays), xRight, curY + 34);
+      ctx.fillText(cycleStr, xRight, curY + 34);
       ctx.textAlign = 'left';
 
       // Hero row: Revenue (40px) | Conversion (34px colored) | Avg check (26px)
@@ -151,15 +194,14 @@ export function renderManagerCrmCard(
         align: 'right',
       });
 
-      // Divider
       const divY = curY + 148;
       drawHairline(ctx, x0, divY, xRight, divY);
 
-      // 4-column sub-row: Total | Won | Closed (+lost sub) | In work (+openValue sub)
+      // Mutually exclusive 4-col sub-row: Deals | Won | Lost | In Work (Won + Lost + InWork = Deals!)
       const subY = divY + 32;
       const colW4 = contentW / 4;
 
-      drawGridCell(ctx, x0, subY, colW4 - 10, L.lblTotal, String(data.sales.totalLeads), {
+      drawGridCell(ctx, x0, subY, colW4 - 10, L.lblDealsTotal, String(data.sales.totalLeads), {
         valueSize: 30,
       });
 
@@ -168,19 +210,12 @@ export function renderManagerCrmCard(
         valueColor: data.sales.wonLeads > 0 ? PALETTE.good : PALETTE.text,
       });
 
-      drawGridCell(
-        ctx,
-        x0 + colW4 * 2,
-        subY,
-        colW4 - 10,
-        L.lblClosed,
-        String(data.sales.closedLeads),
-        {
-          valueSize: 30,
-          subtitle: L.subLostCount(data.sales.lostLeads),
-          subtitleColor: PALETTE.textMuted,
-        }
-      );
+      drawGridCell(ctx, x0 + colW4 * 2, subY, colW4 - 10, L.lblLost, String(data.sales.lostLeads), {
+        valueSize: 30,
+        valueColor: data.sales.lostLeads > 0 ? '#dc2626' : PALETTE.text,
+        subtitle: data.sales.lostValue > 0 ? data.sales.lostValueText : undefined,
+        subtitleColor: PALETTE.textMuted,
+      });
 
       drawGridCell(
         ctx,
@@ -191,26 +226,25 @@ export function renderManagerCrmCard(
         String(data.sales.openLeads),
         {
           valueSize: 30,
-          subtitle: data.sales.openValueText,
+          subtitle: data.sales.openValue > 0 ? data.sales.openValueText : undefined,
           subtitleColor: PALETTE.textMuted,
         }
       );
     }
 
     if (band === 'calls') {
-      // Section header: sky accent
-      setFont(ctx, 18, 700);
-      ctx.fillStyle = '#0284c7';
-      ctx.fillText(L.bandCalls, x0, curY + 34);
+      drawSectionLabel(ctx, x0, curY + 34, 'phone', L.bandCalls, '#0284c7');
 
       const colW3 = contentW / 3;
       const r1Y = curY + 72;
 
-      drawGridCell(ctx, x0, r1Y, colW3 - 12, L.lblTotal, String(data.calls.totalCalls), {
+      drawGridCell(ctx, x0, r1Y, colW3 - 12, L.lblCallsTotal, String(data.calls.totalCalls), {
         valueSize: 30,
       });
       drawGridCell(ctx, x0 + colW3, r1Y, colW3 - 12, L.lblInbound, String(data.calls.inboundCalls), {
         valueSize: 30,
+        labelIcon: 'phoneIncoming',
+        labelIconColor: '#0284c7',
       });
       drawGridCell(
         ctx,
@@ -219,7 +253,11 @@ export function renderManagerCrmCard(
         colW3 - 4,
         L.lblOutbound,
         String(data.calls.outboundCalls),
-        { valueSize: 30 }
+        {
+          valueSize: 30,
+          labelIcon: 'phoneOutgoing',
+          labelIconColor: '#4f46e5',
+        }
       );
 
       const divY = curY + 134;
@@ -236,6 +274,8 @@ export function renderManagerCrmCard(
         {
           valueSize: 30,
           valueColor: data.calls.answeredCalls > 0 ? PALETTE.good : PALETTE.text,
+          labelIcon: 'phoneCall',
+          labelIconColor: '#059669',
         }
       );
 
@@ -255,6 +295,8 @@ export function renderManagerCrmCard(
         {
           valueSize: 30,
           valueColor: missedColor,
+          labelIcon: 'phoneMissed',
+          labelIconColor: data.calls.missedCalls > 0 ? '#dc2626' : PALETTE.textMuted,
         }
       );
 
@@ -269,58 +311,84 @@ export function renderManagerCrmCard(
           valueSize: 28,
           subtitle: L.subAvgTalk(data.calls.avgTalkText),
           subtitleColor: PALETTE.textMuted,
+          labelIcon: 'clock',
+          labelIconColor: PALETTE.textMuted,
         }
       );
     }
 
     if (band === 'tasks') {
       const hasTaskIssues =
-        data.tasks.noTaskLeads > 0 || data.tasks.tasksOverdue > 0 || data.tasks.overdueTasksLeads > 0;
-      setFont(ctx, 18, 700);
-      ctx.fillStyle = hasTaskIssues ? '#dc2626' : '#059669';
-      ctx.fillText(L.bandTasks, x0, curY + 34);
+        data.tasks.noTaskLeads > 0 || data.tasks.overdueTasksLeads > 0;
+      const bandColor = hasTaskIssues ? '#dc2626' : '#059669';
+      drawSectionLabel(ctx, x0, curY + 34, 'checkSquare', L.bandTasks, bandColor);
 
-      const colW3 = contentW / 3;
-      const r1Y = curY + 72;
+      const r1Y = curY + 76;
 
-      // Row 1: Pain points — rose #dc2626 when > 0!
-      drawGridCell(ctx, x0, r1Y, colW3 - 12, L.lblNoTask, String(data.tasks.noTaskLeads), {
-        valueSize: 30,
-        valueColor: data.tasks.noTaskLeads > 0 ? '#dc2626' : PALETTE.good,
-      });
-
-      const overdueLeadsAlert = data.tasks.overdueTasksLeads > 0;
-      drawGridCell(
-        ctx,
-        x0 + colW3,
-        r1Y,
-        colW3 - 12,
-        L.lblTasksOverdue,
-        String(data.tasks.tasksOverdue),
-        {
+      if (data.isSingleDay) {
+        // Single-day: hide meaningless 14-day Stale counter -> 2 wide balanced columns!
+        const colW2 = contentW / 2;
+        drawGridCell(ctx, x0, r1Y, colW2 - 16, L.lblNoTask, String(data.tasks.noTaskLeads), {
+          valueSize: 34,
+          valueColor: data.tasks.noTaskLeads > 0 ? '#dc2626' : PALETTE.good,
+          labelIcon: data.tasks.noTaskLeads > 0 ? 'alertTriangle' : undefined,
+          labelIconColor: '#dc2626',
+        });
+        drawGridCell(
+          ctx,
+          x0 + colW2,
+          r1Y,
+          colW2 - 8,
+          L.lblOverdueDeals,
+          String(data.tasks.overdueTasksLeads),
+          {
+            valueSize: 34,
+            valueColor: data.tasks.overdueTasksLeads > 0 ? '#dc2626' : PALETTE.good,
+            labelIcon: data.tasks.overdueTasksLeads > 0 ? 'alertTriangle' : undefined,
+            labelIconColor: '#dc2626',
+          }
+        );
+      } else {
+        // Multi-day: 3 crisp columns (No task | Overdue deals | Stale)
+        const colW3 = contentW / 3;
+        drawGridCell(ctx, x0, r1Y, colW3 - 12, L.lblNoTask, String(data.tasks.noTaskLeads), {
           valueSize: 30,
-          valueColor: data.tasks.tasksOverdue > 0 ? '#dc2626' : PALETTE.good,
-          subtitle: L.subDealsCount(data.tasks.overdueTasksLeads),
-          subtitleColor: overdueLeadsAlert ? '#dc2626' : PALETTE.textMuted,
-        }
-      );
-
-      drawGridCell(
-        ctx,
-        x0 + colW3 * 2,
-        r1Y,
-        colW3 - 4,
-        L.lblStale,
-        String(data.tasks.staleLeads),
-        {
-          valueSize: 30,
-          valueColor: data.tasks.staleLeads > 0 ? '#d97706' : PALETTE.good,
-        }
-      );
+          valueColor: data.tasks.noTaskLeads > 0 ? '#dc2626' : PALETTE.good,
+          labelIcon: data.tasks.noTaskLeads > 0 ? 'alertTriangle' : undefined,
+          labelIconColor: '#dc2626',
+        });
+        drawGridCell(
+          ctx,
+          x0 + colW3,
+          r1Y,
+          colW3 - 12,
+          L.lblOverdueDeals,
+          String(data.tasks.overdueTasksLeads),
+          {
+            valueSize: 30,
+            valueColor: data.tasks.overdueTasksLeads > 0 ? '#dc2626' : PALETTE.good,
+            labelIcon: data.tasks.overdueTasksLeads > 0 ? 'alertTriangle' : undefined,
+            labelIconColor: '#dc2626',
+          }
+        );
+        drawGridCell(
+          ctx,
+          x0 + colW3 * 2,
+          r1Y,
+          colW3 - 4,
+          L.lblStale,
+          String(data.tasks.staleLeads),
+          {
+            valueSize: 30,
+            valueColor: data.tasks.staleLeads > 0 ? '#d97706' : PALETTE.good,
+          }
+        );
+      }
 
       const divY = curY + 148;
       drawHairline(ctx, x0, divY, xRight, divY);
 
+      const colW3 = contentW / 3;
       const r2Y = divY + 32;
       drawGridCell(
         ctx,
@@ -373,7 +441,7 @@ export function renderManagerCrmCard(
     curY += bandH + bandGap;
   });
 
-  drawCleanFooter(ctx, data.brandName, data.generatedAt);
+  drawCleanFooter(ctx, data.brandName, data.showFooterDate ? data.generatedAt : null);
   return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
 }
 
@@ -392,9 +460,10 @@ export function renderLossReasonsCard(
   ctx.fillStyle = PALETTE.text;
   ctx.fillText(ellipsize(ctx, data.managerName, INNER_WIDTH), CARD_PAD, 66);
 
+  drawMiniIcon(ctx, 'calendar', CARD_PAD + 9, 96, 17, PALETTE.textMuted, 2);
   setFont(ctx, 20, 500);
   ctx.fillStyle = PALETTE.textMuted;
-  ctx.fillText(`${L.lossReasonsTitle} · ${data.periodLabel}`, CARD_PAD, 102);
+  ctx.fillText(`${L.lossReasonsTitle} · ${data.periodLabel}`, CARD_PAD + 26, 102);
 
   drawHairline(ctx, CARD_PAD, 122, CARD_WIDTH - CARD_PAD, 122);
 
@@ -438,6 +507,6 @@ export function renderLossReasonsCard(
     ctx.fillText(L.moreCount(rem), CARD_PAD, y + 10);
   }
 
-  drawCleanFooter(ctx, data.brandName, data.generatedAt);
+  drawCleanFooter(ctx, data.brandName, data.showFooterDate ? data.generatedAt : null);
   return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
 }

@@ -350,13 +350,218 @@ export function drawProgressBar(
   }
 }
 
+export type MiniIconName =
+  | 'calendar'
+  | 'trendingUp'
+  | 'clock'
+  | 'phone'
+  | 'phoneIncoming'
+  | 'phoneOutgoing'
+  | 'phoneCall'
+  | 'phoneMissed'
+  | 'arrowDownLeft'
+  | 'arrowUpRight'
+  | 'checkSquare'
+  | 'alertTriangle'
+  | 'shieldCheck';
+
 /**
- * Quiet single-line footer: brandName on left, date on right, thin top rule, NO logo.
+ * Minimal, crisp Lucide-style inline stroke icon drawn centered at (cx, cy).
+ * NO badge boxes, NO fills — strictly clean line art aligned to text labels.
+ */
+export function drawMiniIcon(
+  ctx: CanvasRenderingContext2D,
+  name: MiniIconName,
+  cx: number,
+  cy: number,
+  size: number,
+  color: string,
+  lineWidth = 2
+) {
+  ctx.save();
+  const s = size / 24;
+  ctx.translate(cx - size / 2, cy - size / 2);
+  ctx.scale(s, s);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  const drawPhoneBody = () => {
+    ctx.beginPath();
+    ctx.moveTo(6.2, 3.8);
+    ctx.lineTo(9.2, 3.8);
+    ctx.lineTo(10.6, 8.2);
+    ctx.lineTo(8.3, 10.0);
+    ctx.quadraticCurveTo(10.1, 13.8, 14.0, 15.7);
+    ctx.lineTo(15.8, 13.4);
+    ctx.lineTo(20.2, 14.8);
+    ctx.lineTo(20.2, 17.8);
+    ctx.quadraticCurveTo(20.2, 20.4, 17.4, 20.4);
+    ctx.quadraticCurveTo(7.4, 19.8, 3.6, 6.8);
+    ctx.quadraticCurveTo(3.6, 3.8, 6.2, 3.8);
+    ctx.closePath();
+    ctx.stroke();
+  };
+
+  switch (name) {
+    case 'calendar':
+      roundRectPath(ctx, 3.5, 5, 17, 15.5, 2.5);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(3.5, 10.2);
+      ctx.lineTo(20.5, 10.2);
+      ctx.moveTo(8, 3);
+      ctx.lineTo(8, 6.8);
+      ctx.moveTo(16, 3);
+      ctx.lineTo(16, 6.8);
+      ctx.stroke();
+      break;
+
+    case 'trendingUp':
+      ctx.beginPath();
+      ctx.moveTo(3, 17);
+      ctx.lineTo(9.5, 10.5);
+      ctx.lineTo(13.5, 14.5);
+      ctx.lineTo(21, 7);
+      ctx.moveTo(15.5, 7);
+      ctx.lineTo(21, 7);
+      ctx.lineTo(21, 12.5);
+      ctx.stroke();
+      break;
+
+    case 'clock':
+      ctx.beginPath();
+      ctx.arc(12, 12, 9, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(12, 6.8);
+      ctx.lineTo(12, 12.2);
+      ctx.lineTo(15.6, 14.2);
+      ctx.stroke();
+      break;
+
+    case 'phone':
+      drawPhoneBody();
+      break;
+
+    case 'phoneIncoming':
+      drawPhoneBody();
+      ctx.beginPath();
+      ctx.moveTo(20.5, 3.5);
+      ctx.lineTo(14.5, 9.5);
+      ctx.moveTo(14.5, 4.8);
+      ctx.lineTo(14.5, 9.5);
+      ctx.lineTo(19.2, 9.5);
+      ctx.stroke();
+      break;
+
+    case 'phoneOutgoing':
+      drawPhoneBody();
+      ctx.beginPath();
+      ctx.moveTo(14.5, 9.5);
+      ctx.lineTo(20.5, 3.5);
+      ctx.moveTo(15.8, 3.5);
+      ctx.lineTo(20.5, 3.5);
+      ctx.lineTo(20.5, 8.2);
+      ctx.stroke();
+      break;
+
+    case 'phoneCall':
+      drawPhoneBody();
+      ctx.beginPath();
+      ctx.arc(14.5, 9.5, 3.8, -Math.PI / 2, 0);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(14.5, 9.5, 6.8, -Math.PI / 2, 0);
+      ctx.stroke();
+      break;
+
+    case 'phoneMissed':
+      drawPhoneBody();
+      ctx.beginPath();
+      ctx.moveTo(14.5, 4.2);
+      ctx.lineTo(20.2, 9.9);
+      ctx.moveTo(20.2, 4.2);
+      ctx.lineTo(14.5, 9.9);
+      ctx.stroke();
+      break;
+
+    case 'arrowDownLeft':
+      ctx.beginPath();
+      ctx.moveTo(18, 6);
+      ctx.lineTo(6.5, 17.5);
+      ctx.moveTo(6.5, 8.5);
+      ctx.lineTo(6.5, 17.5);
+      ctx.lineTo(15.5, 17.5);
+      ctx.stroke();
+      break;
+
+    case 'arrowUpRight':
+      ctx.beginPath();
+      ctx.moveTo(6.5, 17.5);
+      ctx.lineTo(18, 6);
+      ctx.moveTo(9, 6);
+      ctx.lineTo(18, 6);
+      ctx.lineTo(18, 15);
+      ctx.stroke();
+      break;
+
+    case 'checkSquare':
+      roundRectPath(ctx, 3.5, 3.5, 17, 17, 3);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(8, 12.2);
+      ctx.lineTo(10.8, 15);
+      ctx.lineTo(16.2, 9.2);
+      ctx.stroke();
+      break;
+
+    case 'alertTriangle':
+      ctx.beginPath();
+      ctx.moveTo(12, 3.8);
+      ctx.lineTo(21, 19.5);
+      ctx.lineTo(3, 19.5);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(12, 9.6);
+      ctx.lineTo(12, 14);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(12, 16.9, 1.05, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+
+    case 'shieldCheck':
+      ctx.beginPath();
+      ctx.moveTo(12, 3);
+      ctx.lineTo(19.5, 6);
+      ctx.lineTo(19.5, 11.5);
+      ctx.quadraticCurveTo(19.5, 17.8, 12, 21);
+      ctx.quadraticCurveTo(4.5, 17.8, 4.5, 11.5);
+      ctx.lineTo(4.5, 6);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(8.8, 12.2);
+      ctx.lineTo(11, 14.5);
+      ctx.lineTo(15.4, 9.8);
+      ctx.stroke();
+      break;
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Quiet single-line footer: brandName on left, optional date on right ONLY when multi-day/historical.
  */
 export function drawCleanFooter(
   ctx: CanvasRenderingContext2D,
   brandName: string,
-  dateText: string
+  dateText?: string | null
 ) {
   const fy = CARD_HEIGHT - 68;
   ctx.strokeStyle = PALETTE.border;
@@ -369,11 +574,13 @@ export function drawCleanFooter(
   setFont(ctx, 18, 500);
   ctx.fillStyle = PALETTE.textMuted;
   ctx.textBaseline = 'middle';
-  ctx.fillText(ellipsize(ctx, brandName, 440), CARD_PAD, fy + 34);
+  ctx.fillText(ellipsize(ctx, brandName, dateText ? 440 : INNER_WIDTH), CARD_PAD, fy + 34);
 
-  ctx.textAlign = 'right';
-  ctx.fillText(ellipsize(ctx, dateText, 240), CARD_WIDTH - CARD_PAD, fy + 34);
-  ctx.textAlign = 'left';
+  if (dateText) {
+    ctx.textAlign = 'right';
+    ctx.fillText(ellipsize(ctx, dateText, 240), CARD_WIDTH - CARD_PAD, fy + 34);
+    ctx.textAlign = 'left';
+  }
   ctx.textBaseline = 'alphabetic';
 }
 

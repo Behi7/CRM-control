@@ -9,6 +9,7 @@ import {
   drawCardBase,
   drawCleanFooter,
   drawCleanTile,
+  drawMiniIcon,
   drawProgressBar,
   drawSimplePill,
   ellipsize,
@@ -27,7 +28,8 @@ export function countTeamSummaryPages(totalRows: number): number {
 }
 
 /**
- * Pure AmoCRM Team Summary Card — strictly 800 × 1000 (4:5), zero icons, zero logo clutter.
+ * Pure AmoCRM Team Summary Card — strictly 800 × 1000 (4:5).
+ * Single date when single-day, mutually exclusive Won/Lost, tasteful inline icons.
  */
 export function renderTeamCrmSummaryPage(
   data: TeamShiftReportData,
@@ -59,23 +61,49 @@ export function renderTeamCrmSummaryPage(
   }
 
   y += 58;
+  drawMiniIcon(ctx, 'calendar', CARD_PAD + 9, y - 6, 17, PALETTE.textMuted, 2);
   setFont(ctx, 20, 500);
   ctx.fillStyle = PALETTE.textMuted;
-  ctx.fillText(ellipsize(ctx, data.periodLabel, INNER_WIDTH), CARD_PAD, y);
+  ctx.fillText(ellipsize(ctx, data.periodLabel, INNER_WIDTH - 30), CARD_PAD + 28, y);
 
-  // 3 BIG KPI tiles (Выручка, Звонки, Дисциплина)
+  // 3 BIG KPI tiles (Выручка, Звонки w/ inline arrows, Без задач)
   y += 30;
   const gap = 14;
   const tileW = (INNER_WIDTH - gap * 2) / 3;
   const tileH = 140;
+
+  const totalIn = data.rows.reduce((acc, r) => acc + r.inboundCalls, 0);
+  const totalOut = data.rows.reduce((acc, r) => acc + r.outboundCalls, 0);
+
   data.crmKpis.slice(0, 3).forEach((kpi, idx) => {
-    drawCleanTile(ctx, CARD_PAD + idx * (tileW + gap), y, tileW, tileH, kpi, {
-      valueSize: 36,
-      labelSize: 18,
-    });
+    const tx = CARD_PAD + idx * (tileW + gap);
+    if (idx === 1) {
+      // Draw Calls tile with crisp inline ↙ and ↗ arrows in subtitle
+      drawCleanTile(ctx, tx, y, tileW, tileH, { ...kpi, subtitle: undefined }, {
+        valueSize: 36,
+        labelSize: 18,
+      });
+      const subY = y + tileH - 20;
+      let sx = tx + 20;
+      drawMiniIcon(ctx, 'arrowDownLeft', sx + 7, subY - 6, 16, '#0284c7', 2.2);
+      setFont(ctx, 18, 600);
+      ctx.fillStyle = PALETTE.textMuted;
+      const inTxt = String(totalIn);
+      ctx.fillText(inTxt, sx + 19, subY);
+      sx += 19 + ctx.measureText(inTxt).width + 16;
+
+      drawMiniIcon(ctx, 'arrowUpRight', sx + 7, subY - 6, 16, '#4f46e5', 2.2);
+      const outTxt = String(totalOut);
+      ctx.fillText(outTxt, sx + 19, subY);
+    } else {
+      drawCleanTile(ctx, tx, y, tileW, tileH, kpi, {
+        valueSize: 36,
+        labelSize: 18,
+      });
+    }
   });
 
-  // Airy 5-column table: Менеджер | Выручка | Усп./Закр. | Вх/Исх | Без з./Пр.
+  // Airy 5-column table: Менеджер | Выручка | Усп./Отк. | ↙/↗ | Без з./Пр.
   y += tileH + 38;
   const colNameX = CARD_PAD + 10;
   const colNameW = 224;
@@ -90,10 +118,16 @@ export function renderTeamCrmSummaryPage(
   ctx.fillText(L.colManager, colNameX, y);
   ctx.textAlign = 'right';
   ctx.fillText(L.colRevenue, colRevRight, y);
-  ctx.fillText(L.colWonClosed, colWonRight, y);
-  ctx.fillText(L.colInOut, colCallsRight, y);
+  ctx.fillText(L.colWonLost, colWonRight, y);
   ctx.fillText(L.colNoTaskOverdue, colDiscRight, y);
+
+  // Compact inline ↙/↗ arrows for calls column header
   ctx.textAlign = 'left';
+  drawMiniIcon(ctx, 'arrowUpRight', colCallsRight - 9, y - 6, 16, '#4f46e5', 2.2);
+  setFont(ctx, 18, 600);
+  ctx.fillStyle = PALETTE.textMuted;
+  ctx.fillText('/', colCallsRight - 24, y);
+  drawMiniIcon(ctx, 'arrowDownLeft', colCallsRight - 36, y - 6, 16, '#0284c7', 2.2);
 
   y += 18;
   ctx.strokeStyle = PALETTE.borderStrong;
@@ -107,7 +141,6 @@ export function renderTeamCrmSummaryPage(
   pageRows.forEach((row, idx) => {
     const ry = y + idx * rowH;
 
-    // Subtle zebra tint
     if (idx % 2 === 1) {
       fillRoundRect(ctx, CARD_PAD, ry + 4, INNER_WIDTH, rowH - 8, 12, PALETTE.surface);
     }
@@ -126,17 +159,18 @@ export function renderTeamCrmSummaryPage(
     ctx.fillStyle = PALETTE.text;
     ctx.fillText(ellipsize(ctx, row.revenueText, 126), colRevRight, textY);
 
-    // Won / Closed (20px)
+    // Won / Lost (mutually exclusive — no Closed overlap!)
     setFont(ctx, 20, 600);
     ctx.fillStyle = PALETTE.textSecondary;
-    ctx.fillText(`${row.wonDeals}/${row.closedDeals}`, colWonRight, textY);
+    const lost = Math.max(0, row.closedDeals - row.wonDeals);
+    ctx.fillText(`${row.wonDeals}/${lost}`, colWonRight, textY);
 
-    // Inbound / Outbound calls (20px)
+    // Inbound / Outbound calls
     setFont(ctx, 20, 600);
     ctx.fillStyle = PALETTE.textSecondary;
     ctx.fillText(`${row.inboundCalls}/${row.outboundCalls}`, colCallsRight, textY);
 
-    // No-task / Overdue (20px, rose when either > 0!)
+    // No-task / Overdue deals (aligned 100% with manager card!)
     const hasIssue = row.noTaskLeads > 0 || row.overdueTasks > 0;
     setFont(ctx, 20, hasIssue ? 800 : 500);
     ctx.fillStyle = hasIssue ? '#dc2626' : PALETTE.good;
@@ -145,7 +179,6 @@ export function renderTeamCrmSummaryPage(
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
 
-    // Hairline divider
     if (idx < pageRows.length - 1) {
       ctx.strokeStyle = PALETTE.border;
       ctx.lineWidth = 1;
@@ -156,7 +189,7 @@ export function renderTeamCrmSummaryPage(
     }
   });
 
-  drawCleanFooter(ctx, data.brandName, data.generatedAt);
+  drawCleanFooter(ctx, data.brandName, data.showFooterDate ? data.generatedAt : null);
   return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
 }
 
@@ -175,12 +208,13 @@ export function renderTeamQcSummaryPage(
   const { canvas, ctx } = createHiResCanvas(CARD_WIDTH, CARD_HEIGHT, EXPORT_SCALE);
   drawCardBase(ctx);
 
-  // Header
+  // Header with inline shieldCheck icon
   let y = 52;
+  drawMiniIcon(ctx, 'shieldCheck', CARD_PAD + 14, y + 14, 28, '#059669', 2.2);
   setFont(ctx, 34, 800);
   ctx.fillStyle = PALETTE.text;
-  const titleMaxW = totalPages > 1 ? INNER_WIDTH - 104 : INNER_WIDTH;
-  ctx.fillText(ellipsize(ctx, L.teamQcTitle, titleMaxW), CARD_PAD, y + 26);
+  const titleMaxW = (totalPages > 1 ? INNER_WIDTH - 104 : INNER_WIDTH) - 40;
+  ctx.fillText(ellipsize(ctx, L.teamQcTitle, titleMaxW), CARD_PAD + 38, y + 26);
 
   if (totalPages > 1) {
     const pillText = L.pageOf(pageIndex + 1, totalPages);
@@ -190,18 +224,19 @@ export function renderTeamQcSummaryPage(
   }
 
   y += 58;
+  drawMiniIcon(ctx, 'calendar', CARD_PAD + 9, y - 6, 17, PALETTE.textMuted, 2);
   setFont(ctx, 20, 500);
   ctx.fillStyle = PALETTE.textMuted;
-  ctx.fillText(ellipsize(ctx, data.periodLabel, INNER_WIDTH), CARD_PAD, y);
+  ctx.fillText(ellipsize(ctx, data.periodLabel, INNER_WIDTH - 30), CARD_PAD + 28, y);
 
   // 3 BIG KPI tiles
   y += 30;
   const gap = 16;
   const tileW = (INNER_WIDTH - gap * 2) / 3;
-  const tileH = 148;
+  const tileH = 140;
   data.qcKpis.slice(0, 3).forEach((kpi, idx) => {
     drawCleanTile(ctx, CARD_PAD + idx * (tileW + gap), y, tileW, tileH, kpi, {
-      valueSize: 44,
+      valueSize: 42,
       labelSize: 18,
     });
   });
@@ -244,6 +279,6 @@ export function renderTeamQcSummaryPage(
     }
   });
 
-  drawCleanFooter(ctx, data.brandName, data.generatedAt);
+  drawCleanFooter(ctx, data.brandName, data.showFooterDate ? data.generatedAt : null);
   return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
 }

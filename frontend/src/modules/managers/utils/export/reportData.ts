@@ -30,12 +30,11 @@ export interface ReportLabels {
   kpiCalls: string;
   kpiDiscipline: string;
   subWonConv: (won: number, conv: number) => string;
-  subInOut: (inCnt: number, outCnt: number) => string;
   subOverdue: (n: number) => string;
   // Team CRM 5-col table headers
   colManager: string;
   colRevenue: string;
-  colWonClosed: string;
+  colWonLost: string;
   colInOut: string;
   colNoTaskOverdue: string;
   // Team QC KPIs
@@ -48,13 +47,13 @@ export interface ReportLabels {
   lblRevenue: string;
   lblConversion: string;
   lblAvgCheck: string;
-  lblTotal: string;
+  lblDealsTotal: string;
   lblWon: string;
-  lblClosed: string;
+  lblLost: string;
   lblInWork: string;
-  subLostCount: (n: number) => string;
   // Band 2: Calls
   bandCalls: string;
+  lblCallsTotal: string;
   lblInbound: string;
   lblOutbound: string;
   lblAnswered: string;
@@ -64,8 +63,7 @@ export interface ReportLabels {
   // Band 3: Tasks & Discipline
   bandTasks: string;
   lblNoTask: string;
-  lblTasksOverdue: string;
-  subDealsCount: (n: number) => string;
+  lblOverdueDeals: string;
   lblStale: string;
   lblTasks: string;
   lblStageSkips: string;
@@ -104,11 +102,10 @@ const RU_LABELS: ReportLabels = {
   kpiCalls: 'Звонки',
   kpiDiscipline: 'Без задач',
   subWonConv: (won, conv) => `Усп.: ${won} · ${conv}%`,
-  subInOut: (inCnt, outCnt) => `Вх ${inCnt} · Исх ${outCnt}`,
   subOverdue: (n) => `Просроч.: ${n}`,
   colManager: 'Менеджер',
   colRevenue: 'Выручка',
-  colWonClosed: 'Усп./Закр.',
+  colWonLost: 'Усп./Отк.',
   colInOut: 'Вх/Исх',
   colNoTaskOverdue: 'Без з./Пр.',
   kpiAvgQc: 'Средний ОКК',
@@ -119,12 +116,12 @@ const RU_LABELS: ReportLabels = {
   lblRevenue: 'Выручка',
   lblConversion: 'Конверсия',
   lblAvgCheck: 'Ср. чек',
-  lblTotal: 'Всего',
+  lblDealsTotal: 'Сделок',
   lblWon: 'Успешные',
-  lblClosed: 'Закрытые',
+  lblLost: 'Отказы',
   lblInWork: 'В работе',
-  subLostCount: (n) => `отказов: ${n}`,
   bandCalls: 'ЗВОНКИ',
+  lblCallsTotal: 'Звонков',
   lblInbound: 'Входящие',
   lblOutbound: 'Исходящие',
   lblAnswered: 'Состоявшиеся',
@@ -133,8 +130,7 @@ const RU_LABELS: ReportLabels = {
   subAvgTalk: (t) => `ср. ${t}`,
   bandTasks: 'ЗАДАЧИ И ДИСЦИПЛИНА',
   lblNoTask: 'Без задач',
-  lblTasksOverdue: 'Просроч. задач',
-  subDealsCount: (n) => `сделок: ${n}`,
+  lblOverdueDeals: 'Просроч. сделок',
   lblStale: 'Зависшие',
   lblTasks: 'Задачи',
   lblStageSkips: 'Пропуски этапов',
@@ -170,11 +166,10 @@ const UZ_LABELS: ReportLabels = {
   kpiCalls: 'Qo‘ng‘iroqlar',
   kpiDiscipline: 'Vazifasiz',
   subWonConv: (won, conv) => `Yut.: ${won} · ${conv}%`,
-  subInOut: (inCnt, outCnt) => `Kir ${inCnt} · Chiq ${outCnt}`,
   subOverdue: (n) => `Kechik.: ${n}`,
   colManager: 'Menejer',
   colRevenue: 'Tushum',
-  colWonClosed: 'Yut./Yop.',
+  colWonLost: 'Muv./Rad',
   colInOut: 'Kir/Chiq',
   colNoTaskOverdue: 'Vaz./Kech.',
   kpiAvgQc: 'O‘rtacha OKK',
@@ -185,12 +180,12 @@ const UZ_LABELS: ReportLabels = {
   lblRevenue: 'Tushum',
   lblConversion: 'Konversiya',
   lblAvgCheck: 'O‘rt. chek',
-  lblTotal: 'Jami',
-  lblWon: 'Yutilgan',
-  lblClosed: 'Yopilgan',
+  lblDealsTotal: 'Bitimlar',
+  lblWon: 'Muvaffaqiyatli',
+  lblLost: 'Rad etildi',
   lblInWork: 'Jarayonda',
-  subLostCount: (n) => `rad: ${n}`,
   bandCalls: 'QO‘NG‘IROQLAR',
+  lblCallsTotal: 'Qo‘ng‘iroqlar',
   lblInbound: 'Kiruvchi',
   lblOutbound: 'Chiquvchi',
   lblAnswered: 'Suhbatlar',
@@ -199,8 +194,7 @@ const UZ_LABELS: ReportLabels = {
   subAvgTalk: (t) => `o‘rt. ${t}`,
   bandTasks: 'VAZIFALAR',
   lblNoTask: 'Vazifasiz',
-  lblTasksOverdue: 'Kechik. vazifa',
-  subDealsCount: (n) => `bitim: ${n}`,
+  lblOverdueDeals: 'Kechikkan',
   lblStale: 'Harakatsiz',
   lblTasks: 'Vazifalar',
   lblStageSkips: 'Bosqich sakrashi',
@@ -295,13 +289,54 @@ function conversionStatus(winRate: number, closedLeads: number): StatusLevel {
   return 'risk';
 }
 
-function formatDateShort(lang: ExportLang, now: Date): string {
-  const locale = lang === 'uz' ? 'uz-UZ' : 'ru-RU';
-  return now.toLocaleDateString(locale, {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
+function toDisplayDate(raw: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw.trim());
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : raw.trim();
+}
+
+function parsePeriodMeta(
+  rawPeriod: string | undefined,
+  lang: ExportLang,
+  todayDmy: string
+): { periodLabel: string; isSingleDay: boolean; showFooterDate: boolean } {
+  const L = getReportLabels(lang);
+  const clean = (rawPeriod || '').trim();
+  if (!clean) {
+    return { periodLabel: L.allPeriod, isSingleDay: false, showFooterDate: true };
+  }
+
+  const parts = clean.split(/\s*[—–]\s*/).map((p) => p.trim()).filter(Boolean);
+  if (parts.length === 2) {
+    const start = toDisplayDate(parts[0]);
+    const end = toDisplayDate(parts[1]);
+    if (start === end) {
+      return {
+        periodLabel: start,
+        isSingleDay: true,
+        showFooterDate: start !== todayDmy,
+      };
+    }
+    return {
+      periodLabel: `${start} — ${end}`,
+      isSingleDay: false,
+      showFooterDate: end !== todayDmy,
+    };
+  }
+
+  const single = toDisplayDate(clean);
+  const isDateOnly = /^\d{2}\.\d{2}\.\d{4}$/.test(single);
+  return {
+    periodLabel: single,
+    isSingleDay: isDateOnly,
+    showFooterDate: isDateOnly ? single !== todayDmy : true,
+  };
+}
+
+function formatDateShort(now: Date): string {
+  const dd = String(now.getDate()).padStart(2, '0');
+  const mm = String(now.getMonth() + 1).padStart(2, '0');
+  const yyyy = now.getFullYear();
+  return `${dd}.${mm}.${yyyy}`;
 }
 
 export function buildTeamShiftReportData(
@@ -311,13 +346,24 @@ export function buildTeamShiftReportData(
     anomalyAvailable: boolean;
     brandName: string;
     periodLabel: string;
-    lang: ExportLang;
     generatedAt: string;
+    showFooterDate: boolean;
+    isSingleDay: boolean;
     dateStamp: string;
+    lang: ExportLang;
   }
 ): TeamShiftReportData {
-  const { qcAvailable, anomalyAvailable, brandName, periodLabel, lang, generatedAt, dateStamp } =
-    options;
+  const {
+    qcAvailable,
+    anomalyAvailable,
+    brandName,
+    periodLabel,
+    lang,
+    generatedAt,
+    showFooterDate,
+    isSingleDay,
+    dateStamp,
+  } = options;
   const L = getReportLabels(lang);
 
   const sorted = [...managers].sort((a, b) => {
@@ -365,7 +411,7 @@ export function buildTeamShiftReportData(
       id: 'team_calls',
       label: L.kpiCalls,
       value: fmtCount(totalCalls),
-      subtitle: L.subInOut(totalIn, totalOut),
+      subtitle: `${totalIn} · ${totalOut}`,
       status: 'neutral',
     },
     {
@@ -434,6 +480,8 @@ export function buildTeamShiftReportData(
     brandName,
     periodLabel,
     generatedAt,
+    showFooterDate,
+    isSingleDay,
     dateStamp,
     lang,
     qcAvailable,
@@ -458,6 +506,8 @@ export function buildManagerShiftReportData(
     periodLabel: string;
     lang: ExportLang;
     generatedAt: string;
+    showFooterDate: boolean;
+    isSingleDay: boolean;
     dateStamp: string;
     teamAvgMap?: Map<string, number> | null;
   }
@@ -470,6 +520,8 @@ export function buildManagerShiftReportData(
     periodLabel,
     lang,
     generatedAt,
+    showFooterDate,
+    isSingleDay,
     dateStamp,
   } = options;
 
@@ -532,6 +584,8 @@ export function buildManagerShiftReportData(
     brandName,
     periodLabel,
     generatedAt,
+    showFooterDate,
+    isSingleDay,
     dateStamp,
     lang,
     sales: {
@@ -542,9 +596,11 @@ export function buildManagerShiftReportData(
       avgCycleDays: m.avgCycleDays || 0,
       totalLeads: m.totalLeads || 0,
       wonLeads: m.wonLeads || 0,
-      closedLeads: m.closedLeads || 0,
       lostLeads: m.lostLeads || 0,
+      lostValue: m.lostValue || 0,
+      lostValueText: fmtCompactMoney(m.lostValue, lang),
       openLeads: m.openLeads || 0,
+      openValue: m.openValue || 0,
       openValueText: fmtCompactMoney(m.openValue, lang),
     },
     calls: {
@@ -558,7 +614,6 @@ export function buildManagerShiftReportData(
     },
     tasks: {
       noTaskLeads,
-      tasksOverdue: m.tasksOverdue || 0,
       overdueTasksLeads: m.overdueTasksLeads || 0,
       staleLeads,
       tasksCompleted: m.tasksCompleted || 0,
@@ -589,11 +644,14 @@ export function buildManagerShiftReportData(
 export function buildShiftReportBundle(options: ExportGenerationOptions): ShiftReportBundle {
   const now = new Date();
   const lang = normalizeLang(options.lang);
-  const L = getReportLabels(lang);
   const dateStamp = now.toISOString().slice(0, 10);
-  const generatedAt = formatDateShort(lang, now);
+  const generatedAt = formatDateShort(now);
   const brandName = (options.accountName || '').trim() || 'CRM';
-  const periodLabel = (options.periodLabel || '').trim() || L.allPeriod;
+  const { periodLabel, isSingleDay, showFooterDate } = parsePeriodMeta(
+    options.periodLabel,
+    lang,
+    generatedAt
+  );
 
   const avgSource =
     options.allManagersForAvg && options.allManagersForAvg.length > 1
@@ -612,6 +670,8 @@ export function buildShiftReportBundle(options: ExportGenerationOptions): ShiftR
     periodLabel,
     lang,
     generatedAt,
+    showFooterDate,
+    isSingleDay,
     dateStamp,
   });
 
@@ -624,6 +684,8 @@ export function buildShiftReportBundle(options: ExportGenerationOptions): ShiftR
       periodLabel,
       lang,
       generatedAt,
+      showFooterDate,
+      isSingleDay,
       dateStamp,
       teamAvgMap,
     })
@@ -631,6 +693,8 @@ export function buildShiftReportBundle(options: ExportGenerationOptions): ShiftR
 
   return {
     generatedAt,
+    showFooterDate,
+    isSingleDay,
     dateStamp,
     brandName,
     periodLabel,

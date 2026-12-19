@@ -9,6 +9,7 @@ import {
   drawCardBase,
   drawCleanFooter,
   drawCleanTile,
+  drawMiniIcon,
   drawProgressBar,
   drawRadarChart,
   drawSimplePill,
@@ -122,13 +123,21 @@ export function renderManagerModulesCard(
 
   y += 50;
   const pillLabel = showAnomalyStrip && hasQc ? L.modulesPill : hasQc || isQcOnly ? L.qcPill : L.anomTitle;
-  const pillW = drawSimplePill(ctx, CARD_PAD, y, pillLabel);
+  const pillIcon = hasQc || isQcOnly ? 'shieldCheck' : 'alertTriangle';
+  const pillIconColor = hasQc || isQcOnly ? '#059669' : '#dc2626';
+  drawMiniIcon(ctx, pillIcon, CARD_PAD + 9, y + 18, 18, pillIconColor, 2.2);
+  setFont(ctx, 18, 600);
+  ctx.fillStyle = PALETTE.textSecondary;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(pillLabel, CARD_PAD + 26, y + 19);
+  const labelW = ctx.measureText(pillLabel).width + 38;
+
+  drawMiniIcon(ctx, 'calendar', CARD_PAD + labelW + 10, y + 18, 16, PALETTE.textMuted, 2);
   setFont(ctx, 18, 500);
   ctx.fillStyle = PALETTE.textMuted;
-  ctx.textBaseline = 'middle';
   ctx.fillText(
-    ellipsize(ctx, data.periodLabel, INNER_WIDTH - pillW - 120),
-    CARD_PAD + pillW + 14,
+    ellipsize(ctx, data.periodLabel, INNER_WIDTH - labelW - scoreBlockW - 28),
+    CARD_PAD + labelW + 26,
     y + 19
   );
   ctx.textBaseline = 'alphabetic';
@@ -158,7 +167,7 @@ export function renderManagerModulesCard(
     });
     ctx.textAlign = 'left';
 
-    drawCleanFooter(ctx, data.brandName, data.generatedAt);
+    drawCleanFooter(ctx, data.brandName, data.showFooterDate ? data.generatedAt : null);
     return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
   }
 
@@ -191,7 +200,7 @@ export function renderManagerModulesCard(
       status: data.stageSkipsCount > 0 ? 'warn' : 'good',
     });
 
-    drawCleanFooter(ctx, data.brandName, data.generatedAt);
+    drawCleanFooter(ctx, data.brandName, data.showFooterDate ? data.generatedAt : null);
     return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
   }
 
@@ -361,7 +370,7 @@ export function renderManagerModulesCard(
     });
   }
 
-  drawCleanFooter(ctx, data.brandName, data.generatedAt);
+  drawCleanFooter(ctx, data.brandName, data.showFooterDate ? data.generatedAt : null);
   return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
 }
 
@@ -464,6 +473,6 @@ export function renderQcContinuationPage(
     }
   });
 
-  drawCleanFooter(ctx, data.brandName, data.generatedAt);
+  drawCleanFooter(ctx, data.brandName, data.showFooterDate ? data.generatedAt : null);
   return { canvas, width: CARD_WIDTH, height: CARD_HEIGHT };
 }
