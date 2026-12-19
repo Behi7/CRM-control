@@ -5,7 +5,9 @@ from datetime import datetime, timezone, timedelta
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, case, and_, or_, desc, text
+from sqlalchemy import select, func, case, and_, or_, desc, text, true, column
+from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Text
 
 from app.core.module_access import (
     parse_module_settings,
@@ -483,46 +485,67 @@ async def get_managers_overview(
         rule_titles = {r.id: r.title for r in rules_meta if r.title}
         active_rule_ids = set(rule_order.keys())
 
-        rb_stmt = (
-            select(QcCallEvaluation.amo_user_id, QcCallEvaluation.rules_breakdown)
+        # SQL-агрегация rules_breakdown в PostgreSQL (без выгрузки всех JSONB в Python)
+        rb_src = (
+            select(
+                QcCallEvaluation.amo_user_id.label("amo_user_id"),
+                QcCallEvaluation.rules_breakdown.label("rules_breakdown"),
+            )
             .select_from(QcCallEvaluation)
             .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-            .where(*call_conditions, QcCallEvaluation.status == "completed", QcCallEvaluation.rules_breakdown.isnot(None))
+            .where(
+                *call_conditions,
+                QcCallEvaluation.status == "completed",
+                QcCallEvaluation.amo_user_id.isnot(None),
+                QcCallEvaluation.rules_breakdown.isnot(None),
+                func.jsonb_typeof(QcCallEvaluation.rules_breakdown) == "array",
+            )
+            .subquery("rb_src")
+        )
+        rb_elem = func.jsonb_array_elements(rb_src.c.rules_breakdown).table_valued(column("value", JSONB)).alias("rb_elem")
+        rb_raw_id = rb_elem.c.value["rule_id"].astext
+        rb_raw_title = func.btrim(func.coalesce(rb_elem.c.value["rule_title"].astext, ""))
+        rb_raw_passed = func.lower(func.btrim(func.coalesce(rb_elem.c.value["passed"].astext, "")))
+        rb_stmt = (
+            select(
+                rb_src.c.amo_user_id,
+                rb_raw_id.label("raw_id"),
+                rb_raw_title.label("raw_title"),
+                func.count().label("total_cnt"),
+                func.count(case((rb_raw_passed.in_(("true", "1", "yes")), 1))).label("passed_cnt"),
+            )
+            .select_from(rb_src.join(rb_elem, true()))
+            .where(func.jsonb_typeof(rb_elem.c.value) == "object")
+            .group_by(rb_src.c.amo_user_id, rb_raw_id, rb_raw_title)
         )
         agg_rules: Dict[int, Dict[str, Dict[str, Any]]] = {}
-        for uid, breakdown in (await db.execute(rb_stmt)).all():
-            if not uid or not isinstance(breakdown, list):
+        for uid, raw_id, raw_title, total_cnt, passed_cnt in (await db.execute(rb_stmt)).all():
+            if not uid:
                 continue
-            bucket = agg_rules.setdefault(uid, {})
-            for item in breakdown:
-                if not isinstance(item, dict):
+            parsed_id: Optional[int] = int(raw_id) if (raw_id and raw_id.isdigit() and int(raw_id) > 0) else None
+            title_clean = str(raw_title or "").strip()
+
+            if active_rule_ids:
+                if parsed_id is None or parsed_id not in active_rule_ids:
                     continue
-                raw_id = item.get("rule_id")
-                parsed_id: Optional[int] = int(raw_id) if (isinstance(raw_id, int) or (isinstance(raw_id, str) and raw_id.isdigit())) and int(raw_id) > 0 else None
-                raw_title = str(item.get("rule_title") or "").strip()
+                key = f"id:{parsed_id}"
+                title = rule_titles.get(parsed_id) or title_clean or f"Правило #{parsed_id}"
+                sort_idx = rule_order[parsed_id]
+            else:
+                if not title_clean:
+                    continue
+                key = f"title:{title_clean.lower()}"
+                title = title_clean
+                bucket_tmp = agg_rules.setdefault(uid, {})
+                sort_idx = 100000 + len(bucket_tmp)
 
-                if active_rule_ids:
-                    if parsed_id is None or parsed_id not in active_rule_ids:
-                        continue
-                    key = f"id:{parsed_id}"
-                    title = rule_titles.get(parsed_id) or raw_title or f"Правило #{parsed_id}"
-                    sort_idx = rule_order[parsed_id]
-                else:
-                    if not raw_title:
-                        continue
-                    key = f"title:{raw_title.lower()}"
-                    title = raw_title
-                    sort_idx = 100000 + len(bucket)
-
-                entry = bucket.setdefault(
-                    key,
-                    {"ruleId": parsed_id, "ruleTitle": title, "passed": 0, "total": 0, "sortIdx": sort_idx},
-                )
-                raw_passed = item.get("passed")
-                is_passed = raw_passed is True or str(raw_passed).strip().lower() in ("true", "1", "yes")
-                entry["total"] += 1
-                if is_passed:
-                    entry["passed"] += 1
+            bucket = agg_rules.setdefault(uid, {})
+            entry = bucket.setdefault(
+                key,
+                {"ruleId": parsed_id, "ruleTitle": title, "passed": 0, "total": 0, "sortIdx": sort_idx},
+            )
+            entry["total"] += int(total_cnt or 0)
+            entry["passed"] += int(passed_cnt or 0)
 
         for uid, bucket in agg_rules.items():
             sorted_vals = sorted(bucket.values(), key=lambda x: (x["sortIdx"], x["ruleTitle"].lower()))
@@ -537,25 +560,55 @@ async def get_managers_overview(
                 for v in sorted_vals
             ]
 
-        err_stmt = (
-            select(QcCallEvaluation.amo_user_id, QcCallEvaluation.errors_list)
+        # SQL-агрегация топ-3 ошибок в PostgreSQL (без выгрузки всех errors_list в Python)
+        err_src = (
+            select(
+                QcCallEvaluation.amo_user_id.label("amo_user_id"),
+                QcCallEvaluation.errors_list.label("errors_list"),
+            )
             .select_from(QcCallEvaluation)
             .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-            .where(*call_conditions, QcCallEvaluation.status == "completed", QcCallEvaluation.errors_list.isnot(None))
+            .where(
+                *call_conditions,
+                QcCallEvaluation.status == "completed",
+                QcCallEvaluation.amo_user_id.isnot(None),
+                QcCallEvaluation.errors_list.isnot(None),
+                func.jsonb_typeof(QcCallEvaluation.errors_list) == "array",
+            )
+            .subquery("err_src")
         )
-        mistakes_counters: Dict[int, collections.Counter] = {}
-        for uid, errors_list in (await db.execute(err_stmt)).all():
-            if not uid or not isinstance(errors_list, list):
-                continue
-            counter = mistakes_counters.setdefault(uid, collections.Counter())
-            for err in errors_list:
-                text_err = str(err).strip() if err is not None else ""
-                if text_err:
-                    counter[text_err] += 1
-        for uid, counter in mistakes_counters.items():
-            top_mistakes_map[uid] = [
-                {"mistake": m, "count": cnt} for m, cnt in counter.most_common(3)
-            ]
+        err_elem = func.jsonb_array_elements_text(err_src.c.errors_list).table_valued(column("value", Text)).alias("err_elem")
+        err_txt = func.btrim(err_elem.c.value)
+        err_counts = (
+            select(
+                err_src.c.amo_user_id.label("amo_user_id"),
+                err_txt.label("mistake"),
+                func.count().label("cnt"),
+            )
+            .select_from(err_src.join(err_elem, true()))
+            .where(err_elem.c.value.isnot(None), err_txt != "")
+            .group_by(err_src.c.amo_user_id, err_txt)
+            .subquery("err_counts")
+        )
+        err_ranked = (
+            select(
+                err_counts.c.amo_user_id,
+                err_counts.c.mistake,
+                err_counts.c.cnt,
+                func.row_number().over(
+                    partition_by=err_counts.c.amo_user_id,
+                    order_by=(err_counts.c.cnt.desc(), err_counts.c.mistake.asc()),
+                ).label("rn"),
+            )
+            .subquery("err_ranked")
+        )
+        err_stmt = (
+            select(err_ranked.c.amo_user_id, err_ranked.c.mistake, err_ranked.c.cnt)
+            .where(err_ranked.c.rn <= 3)
+            .order_by(err_ranked.c.amo_user_id.asc(), err_ranked.c.rn.asc())
+        )
+        for uid, mistake, cnt in (await db.execute(err_stmt)).all():
+            top_mistakes_map.setdefault(uid, []).append({"mistake": mistake, "count": int(cnt or 0)})
 
     # 7. Аномальные сделки (только если модуль Аномальные сделки доступен)
     anomaly_map: Dict[int, Any] = {}

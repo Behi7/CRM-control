@@ -6,9 +6,13 @@ import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, or_, and_, func, case
+from sqlalchemy import select, update, or_, and_, func, case, text, true, column
+from sqlalchemy.dialects.postgresql import JSONB
 import httpx
 
+from app.config import settings
+from app.core.ai_limiter import acquire_gemini_slot
+from app.core.cache import cache_get_json, cache_set_json
 from app.core.database import AsyncSessionLocal
 from app.models import (
     Account, Lead, Pipeline, AmoUser, LeadTag,
@@ -24,6 +28,47 @@ from app.modules.quality_control.schemas import (
 logger = logging.getLogger("QCService")
 
 MAX_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MB limit (Gemini inlineData max is 20MB)
+
+_http_client_lock = asyncio.Lock()
+_audio_http_client: Optional[httpx.AsyncClient] = None
+_gemini_http_client: Optional[httpx.AsyncClient] = None
+
+
+async def _get_audio_http_client() -> httpx.AsyncClient:
+    global _audio_http_client
+    if _audio_http_client is None or _audio_http_client.is_closed:
+        async with _http_client_lock:
+            if _audio_http_client is None or _audio_http_client.is_closed:
+                _audio_http_client = httpx.AsyncClient(
+                    timeout=httpx.Timeout(30.0, connect=10.0),
+                    follow_redirects=True,
+                    limits=httpx.Limits(max_connections=30, max_keepalive_connections=15),
+                )
+    return _audio_http_client
+
+
+async def _get_gemini_http_client() -> httpx.AsyncClient:
+    global _gemini_http_client
+    if _gemini_http_client is None or _gemini_http_client.is_closed:
+        async with _http_client_lock:
+            if _gemini_http_client is None or _gemini_http_client.is_closed:
+                _gemini_http_client = httpx.AsyncClient(
+                    timeout=httpx.Timeout(90.0, connect=10.0),
+                    limits=httpx.Limits(max_connections=30, max_keepalive_connections=15),
+                )
+    return _gemini_http_client
+
+
+async def close_qc_http_client() -> None:
+    """Gracefully closes pooled HTTP clients used by the QC module."""
+    global _audio_http_client, _gemini_http_client
+    async with _http_client_lock:
+        if _audio_http_client is not None and not _audio_http_client.is_closed:
+            await _audio_http_client.aclose()
+        _audio_http_client = None
+        if _gemini_http_client is not None and not _gemini_http_client.is_closed:
+            await _gemini_http_client.aclose()
+        _gemini_http_client = None
 
 CALL_STATUS_DESCRIPTIONS = {
     1: "Оставлено сообщение на автоответчик",
@@ -72,54 +117,53 @@ async def get_active_rules(session: AsyncSession, account_id: int, pipeline_id: 
 async def fetch_audio_bytes(url: str, max_bytes: int = MAX_AUDIO_BYTES) -> Tuple[Optional[bytes], str]:
     """Скачивает аудиопоток с защитой от OOM и валидацией сигнатур (Magic Bytes)."""
     try:
-        timeout = httpx.Timeout(30.0, connect=10.0)
-        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
-            async with client.stream("GET", url) as resp:
-                if resp.status_code != 200:
-                    logger.warning(f"Failed to fetch audio from {url}: status {resp.status_code}")
+        client = await _get_audio_http_client()
+        async with client.stream("GET", url) as resp:
+            if resp.status_code != 200:
+                logger.warning(f"Failed to fetch audio from {url}: status {resp.status_code}")
+                return None, "audio/mp3"
+
+            content_len = resp.headers.get("content-length")
+            if content_len and int(content_len) > max_bytes:
+                logger.warning(f"Audio exceeds max size: {content_len} > {max_bytes} bytes")
+                return None, "audio/mp3"
+
+            chunks = []
+            downloaded = 0
+            async for chunk in resp.aiter_bytes(chunk_size=65536):
+                downloaded += len(chunk)
+                if downloaded > max_bytes:
+                    logger.warning(f"Audio stream exceeded max size limit {max_bytes} bytes. Aborting.")
                     return None, "audio/mp3"
+                chunks.append(chunk)
 
-                content_len = resp.headers.get("content-length")
-                if content_len and int(content_len) > max_bytes:
-                    logger.warning(f"Audio exceeds max size: {content_len} > {max_bytes} bytes")
-                    return None, "audio/mp3"
+            data = b"".join(chunks)
+            if not data or len(data) < 12:
+                return None, "audio/mp3"
 
-                chunks = []
-                downloaded = 0
-                async for chunk in resp.aiter_bytes(chunk_size=65536):
-                    downloaded += len(chunk)
-                    if downloaded > max_bytes:
-                        logger.warning(f"Audio stream exceeded max size limit {max_bytes} bytes. Aborting.")
-                        return None, "audio/mp3"
-                    chunks.append(chunk)
-
-                data = b"".join(chunks)
-                if not data or len(data) < 12:
-                    return None, "audio/mp3"
-
-                # 1. Определение типа по сигнатуре (Magic Bytes)
-                if data.startswith(b"RIFF") and len(data) > 12 and data[8:12] == b"WAVE":
-                    return data, "audio/wav"
-                if data.startswith(b"ID3") or (len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
-                    return data, "audio/mp3"
-                if data.startswith(b"OggS"):
-                    return data, "audio/ogg"
-                if len(data) > 8 and data[4:8] == b"ftyp":
-                    return data, "audio/mp4"
-
-                # 2. Fallback по заголовку Content-Type или URL
-                ct = resp.headers.get("content-type", "").lower()
-                clean_url = url.split("?")[0].lower()
-                if "mpeg" in ct or "mp3" in ct or clean_url.endswith(".mp3"):
-                    return data, "audio/mp3"
-                if "wav" in ct or clean_url.endswith(".wav"):
-                    return data, "audio/wav"
-                if "ogg" in ct or clean_url.endswith(".ogg"):
-                    return data, "audio/ogg"
-                if "m4a" in ct or "mp4" in ct or clean_url.endswith(".m4a"):
-                    return data, "audio/mp4"
-
+            # 1. Определение типа по сигнатуре (Magic Bytes)
+            if data.startswith(b"RIFF") and len(data) > 12 and data[8:12] == b"WAVE":
+                return data, "audio/wav"
+            if data.startswith(b"ID3") or (len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
                 return data, "audio/mp3"
+            if data.startswith(b"OggS"):
+                return data, "audio/ogg"
+            if len(data) > 8 and data[4:8] == b"ftyp":
+                return data, "audio/mp4"
+
+            # 2. Fallback по заголовку Content-Type или URL
+            ct = resp.headers.get("content-type", "").lower()
+            clean_url = url.split("?")[0].lower()
+            if "mpeg" in ct or "mp3" in ct or clean_url.endswith(".mp3"):
+                return data, "audio/mp3"
+            if "wav" in ct or clean_url.endswith(".wav"):
+                return data, "audio/wav"
+            if "ogg" in ct or clean_url.endswith(".ogg"):
+                return data, "audio/ogg"
+            if "m4a" in ct or "mp4" in ct or clean_url.endswith(".m4a"):
+                return data, "audio/mp4"
+
+            return data, "audio/mp3"
     except Exception as e:
         logger.warning(f"Failed to fetch audio from {url}: {e}")
         return None, "audio/mp3"
@@ -375,25 +419,25 @@ Return response STRICTLY in JSON format following this schema:
         "generationConfig": generation_config,
     }
 
+    client = await _get_gemini_http_client()
     for attempt in range(1, max_retries + 1):
         try:
-            timeout = httpx.Timeout(90.0, connect=10.0)
-            async with httpx.AsyncClient(timeout=timeout) as client:
-                resp = await client.post(url, headers=headers, json=payload)
+            await acquire_gemini_slot()
+            resp = await client.post(url, headers=headers, json=payload)
 
-                # Rate Limit (429) или Overloaded (503) -> exponential backoff
-                if resp.status_code in (429, 503):
-                    wait_sec = attempt * 3
-                    logger.warning(f"Gemini API {resp.status_code}. Retrying in {wait_sec}s (attempt {attempt}/{max_retries})...")
-                    await asyncio.sleep(wait_sec)
-                    continue
+            # Rate Limit (429) или Overloaded (503) -> exponential backoff
+            if resp.status_code in (429, 503):
+                wait_sec = attempt * 3
+                logger.warning(f"Gemini API {resp.status_code}. Retrying in {wait_sec}s (attempt {attempt}/{max_retries})...")
+                await asyncio.sleep(wait_sec)
+                continue
 
-                if resp.status_code != 200:
-                    logger.error(f"Gemini API error: {resp.status_code} {resp.text}")
-                    return None
+            if resp.status_code != 200:
+                logger.error(f"Gemini API error: {resp.status_code} {resp.text}")
+                return None
 
-                data = resp.json()
-                return _parse_gemini_json_response(data)
+            data = resp.json()
+            return _parse_gemini_json_response(data)
 
         except Exception as e:
             logger.error(f"Gemini attempt {attempt} error: {e}", exc_info=True)
@@ -480,17 +524,31 @@ async def process_call_evaluation(
 
     res = await session.execute(stmt)
     call_eval = res.scalar_one_or_none()
-    if not call_eval or not call_eval.recording_url:
+    if not call_eval:
+        return False
+    if not call_eval.recording_url:
+        if call_eval.status == "processing":
+            call_eval.status = "skipped_no_audio"
+            call_eval.skip_reason = "Нет ссылки на аудиозапись"
+            await session.commit()
         return False
 
     account_id = call_eval.account_id
     acc = (await session.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
     if not acc or not acc.ai_encrypted_token:
         logger.warning(f"Account #{account_id}: no Gemini token, skipping evaluation of call #{eval_id}")
+        if call_eval.status == "processing":
+            call_eval.status = "error"
+            call_eval.skip_reason = "Не настроен API-ключ Gemini"
+            await session.commit()
         return False
 
     qc_settings = (await session.execute(select(QcSettings).where(QcSettings.account_id == account_id))).scalar_one_or_none()
     if not qc_settings or not qc_settings.is_enabled:
+        if call_eval.status == "processing":
+            call_eval.status = "skipped_qc_disabled"
+            call_eval.skip_reason = "Контроль качества отключен"
+            await session.commit()
         return False
 
     if not force:
@@ -526,8 +584,10 @@ async def process_call_evaluation(
             await session.commit()
             return True
 
-    # Блокировка от состояния гонки: переводим в статус processing
+    # Блокировка от состояния гонки: переводим в статус processing и фиксируем timestamp начала
     call_eval.status = "processing"
+    if not call_eval.processing_started_at:
+        call_eval.processing_started_at = datetime.now(timezone.utc)
     await session.commit()
 
     gemini_key = decrypt_token(acc.ai_encrypted_token)
@@ -704,64 +764,148 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
     return qualified_count
 
 
-async def process_pending_calls(session: AsyncSession, limit: int = 3) -> int:
-    """Выбирает звонки в статусе 'pending' и отправляет на анализ."""
-    # Также подбираем зависшие в processing более 15 минут назад звонки (на случай аварийного рестарта контейнера)
-    stale_threshold = datetime.now(timezone.utc) - timedelta(minutes=15)
-    
+async def recover_stale_processing_calls(session: AsyncSession, stale_minutes: int = 15) -> int:
+    """Возвращает зависшие в 'processing' звонки обратно в 'pending' по COALESCE(processing_started_at, created_at)."""
+    stale_threshold = datetime.now(timezone.utc) - timedelta(minutes=stale_minutes)
     stmt = (
-        select(QcCallEvaluation.id)
-        .join(QcSettings, QcSettings.account_id == QcCallEvaluation.account_id)
-        .join(Account, Account.id == QcCallEvaluation.account_id)
+        update(QcCallEvaluation)
         .where(
-            or_(
-                QcCallEvaluation.status == "pending",
-                and_(QcCallEvaluation.status == "processing", QcCallEvaluation.created_at < stale_threshold)
-            ),
-            QcSettings.is_enabled == True,
-            Account.ai_enabled == True,
-            Account.status == "connected",
-            Account.sync_status == "active"
+            QcCallEvaluation.status == "processing",
+            func.coalesce(QcCallEvaluation.processing_started_at, QcCallEvaluation.created_at) < stale_threshold,
         )
-        .order_by(QcCallEvaluation.id.asc())
-        .limit(limit)
+        .values(status="pending", processing_started_at=None)
     )
     res = await session.execute(stmt)
-    pending_ids = res.scalars().all()
-    if not pending_ids:
+    recovered = res.rowcount or 0
+    if recovered > 0:
+        await session.commit()
+        logger.warning(f"Recovered {recovered} stale 'processing' QC call(s) back to 'pending'.")
+    return recovered
+
+
+async def claim_pending_calls(session: AsyncSession, limit: int) -> List[int]:
+    """
+    Атомарно выбирает звонки в статусе 'pending' честным round-robin по аккаунтам
+    (FOR UPDATE SKIP LOCKED) и сразу переводит их в 'processing'.
+    """
+    await recover_stale_processing_calls(session, stale_minutes=15)
+
+    claim_sql = text("""
+        WITH ranked AS (
+            SELECT q.id,
+                   ROW_NUMBER() OVER (PARTITION BY q.account_id ORDER BY q.id ASC) AS rn
+            FROM qc_call_evaluations q
+            JOIN qc_settings qs ON qs.account_id = q.account_id
+            JOIN accounts a ON a.id = q.account_id
+            WHERE q.status = 'pending'
+              AND qs.is_enabled = TRUE
+              AND a.ai_enabled = TRUE
+              AND a.status = 'connected'
+              AND a.sync_status = 'active'
+        ),
+        picked AS (
+            SELECT q.id
+            FROM qc_call_evaluations q
+            JOIN ranked r ON r.id = q.id
+            ORDER BY r.rn ASC, q.id ASC
+            LIMIT :limit
+            FOR UPDATE OF q SKIP LOCKED
+        )
+        UPDATE qc_call_evaluations q
+        SET status = 'processing',
+            processing_started_at = NOW()
+        FROM picked p
+        WHERE q.id = p.id
+          AND q.status = 'pending'
+        RETURNING q.id
+    """)
+    res = await session.execute(claim_sql, {"limit": max(1, limit)})
+    claimed_ids = list(res.scalars().all())
+    await session.commit()
+    return claimed_ids
+
+
+async def _evaluate_claimed_calls(claimed_ids: List[int], concurrency: int) -> int:
+    """Параллельно обрабатывает захваченные звонки с изолированной AsyncSession на каждый звонок."""
+    if not claimed_ids:
         return 0
 
-    processed_count = 0
-    for p_id in pending_ids:
-        try:
-            ok = await process_call_evaluation(session, p_id)
-            if ok:
-                processed_count += 1
-        except Exception as e:
-            logger.error(f"Error evaluating pending call #{p_id}: {e}", exc_info=True)
+    sem = asyncio.Semaphore(max(1, concurrency))
 
-    return processed_count
+    async def _eval_one(call_id: int) -> bool:
+        async with sem:
+            try:
+                async with AsyncSessionLocal() as call_session:
+                    return await process_call_evaluation(call_session, call_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"Error evaluating pending call #{call_id}: {e}", exc_info=True)
+                try:
+                    async with AsyncSessionLocal() as err_session:
+                        await err_session.execute(
+                            update(QcCallEvaluation)
+                            .where(
+                                QcCallEvaluation.id == call_id,
+                                QcCallEvaluation.status == "processing",
+                            )
+                            .values(
+                                status="error",
+                                skip_reason=f"Внутренняя ошибка: {str(e)[:200]}",
+                            )
+                        )
+                        await err_session.commit()
+                except Exception:
+                    pass
+                return False
+
+    results = await asyncio.gather(*(_eval_one(cid) for cid in claimed_ids))
+    return sum(1 for ok in results if ok)
+
+
+async def process_pending_calls(session: AsyncSession, limit: Optional[int] = None) -> int:
+    """Выбирает звонки в статусе 'pending' (fair round-robin) и обрабатывает их параллельно."""
+    concurrency = max(1, settings.QC_WORKER_CONCURRENCY)
+    batch_limit = limit if limit is not None else max(concurrency * 2, 4)
+    claimed_ids = await claim_pending_calls(session, limit=batch_limit)
+    if not claimed_ids:
+        return 0
+    return await _evaluate_claimed_calls(claimed_ids, concurrency=concurrency)
 
 
 async def qc_background_worker():
-    """Фоновый воркер бэкенда для обработки очереди звонков."""
-    logger.info("🚀 QC Background Worker started in Backend.")
+    """Фоновый воркер бэкенда для параллельной и честной обработки очереди звонков."""
+    concurrency = max(1, settings.QC_WORKER_CONCURRENCY)
+    batch_limit = max(concurrency * 2, 4)
+    logger.info(
+        f"🚀 QC Background Worker started in Backend "
+        f"(concurrency={concurrency}, batch_limit={batch_limit})."
+    )
     while True:
+        sleep_sec = 10
         try:
-            async with AsyncSessionLocal() as session:
-                qualified = await qualify_raw_calls(session, batch_size=500)
+            async with AsyncSessionLocal() as q_session:
+                qualified = await qualify_raw_calls(q_session, batch_size=500)
                 if qualified > 0:
                     logger.info(f"QC Worker qualified {qualified} raw calls.")
-                processed = await process_pending_calls(session, limit=3)
+
+            async with AsyncSessionLocal() as c_session:
+                claimed_ids = await claim_pending_calls(c_session, limit=batch_limit)
+
+            if claimed_ids:
+                processed = await _evaluate_claimed_calls(claimed_ids, concurrency=concurrency)
                 if processed > 0:
-                    logger.info(f"QC Worker processed {processed} pending calls.")
+                    logger.info(f"QC Worker processed {processed}/{len(claimed_ids)} pending calls.")
+                if len(claimed_ids) >= batch_limit:
+                    # Backlog exists — continue immediately after a short pause
+                    sleep_sec = 1
         except asyncio.CancelledError:
             logger.info("QC Background Worker stopped.")
             break
         except Exception as e:
             logger.error(f"QC Background Worker iteration error: {e}", exc_info=True)
 
-        await asyncio.sleep(15)
+        await asyncio.sleep(sleep_sec)
 
 
 def parse_date_param(d_str: Optional[str], is_end: bool = False) -> Optional[datetime]:
@@ -988,6 +1132,17 @@ async def fetch_qc_stats(
     date_to: Optional[str] = None,
 ) -> QcStatsDto:
     """Read-only aggregated QC statistics and per-manager rule compliance."""
+    cache_key = (
+        f"qc_stats:{account_id}:{pipeline_id or 'all'}:{managers or ''}:"
+        f"{tags or ''}:{deal_status or 'all'}:{date_from or ''}:{date_to or ''}"
+    )
+    cached = await cache_get_json(cache_key)
+    if cached is not None:
+        try:
+            return QcStatsDto.model_validate(cached)
+        except Exception:
+            pass
+
     m_ids = parse_ids_list(managers)
     t_ids = parse_ids_list(tags)
     statuses = [s.strip() for s in deal_status.split(",") if s.strip() in ("won", "lost", "open")] if (deal_status and deal_status != "all") else []
@@ -1101,59 +1256,73 @@ async def fetch_qc_stats(
     active_rule_ids = set(rule_order_map.keys())
     has_db_rules = len(active_rule_ids) > 0
 
-    rb_stmt = (
-        select(QcCallEvaluation.amo_user_id, QcCallEvaluation.rules_breakdown)
+    # SQL-агрегация rules_breakdown в PostgreSQL (без выгрузки всех JSONB в Python)
+    rb_src = (
+        select(
+            QcCallEvaluation.amo_user_id.label("amo_user_id"),
+            QcCallEvaluation.rules_breakdown.label("rules_breakdown"),
+        )
         .select_from(QcCallEvaluation)
         .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-        .where(*base_conditions, QcCallEvaluation.status == "completed", QcCallEvaluation.rules_breakdown.isnot(None))
+        .where(
+            *base_conditions,
+            QcCallEvaluation.status == "completed",
+            QcCallEvaluation.rules_breakdown.isnot(None),
+            func.jsonb_typeof(QcCallEvaluation.rules_breakdown) == "array",
+        )
+        .subquery("qc_rb_src")
+    )
+    rb_elem = func.jsonb_array_elements(rb_src.c.rules_breakdown).table_valued(column("value", JSONB)).alias("qc_rb_elem")
+    rb_raw_id = rb_elem.c.value["rule_id"].astext
+    rb_raw_title = func.btrim(func.coalesce(rb_elem.c.value["rule_title"].astext, ""))
+    rb_raw_passed = func.lower(func.btrim(func.coalesce(rb_elem.c.value["passed"].astext, "")))
+    rb_stmt = (
+        select(
+            rb_src.c.amo_user_id,
+            rb_raw_id.label("raw_id"),
+            rb_raw_title.label("raw_title"),
+            func.count().label("total_cnt"),
+            func.count(case((rb_raw_passed.in_(("true", "1", "yes")), 1))).label("passed_cnt"),
+        )
+        .select_from(rb_src.join(rb_elem, true()))
+        .where(func.jsonb_typeof(rb_elem.c.value) == "object")
+        .group_by(rb_src.c.amo_user_id, rb_raw_id, rb_raw_title)
     )
     rb_rows = (await db.execute(rb_stmt)).all()
 
     mgr_rules_agg: Dict[Optional[int], Dict[str, Dict[str, Any]]] = {}
-    for amo_uid, breakdown in rb_rows:
-        if not isinstance(breakdown, list):
-            continue
-        mgr_bucket = mgr_rules_agg.setdefault(amo_uid, {})
-        for item in breakdown:
-            if not isinstance(item, dict):
+    for amo_uid, raw_id, raw_title, total_cnt, passed_cnt in rb_rows:
+        parsed_id: Optional[int] = int(raw_id) if (raw_id and raw_id.isdigit() and int(raw_id) > 0) else None
+        title_clean = str(raw_title or "").strip()
+
+        if has_db_rules:
+            if parsed_id is None or parsed_id not in active_rule_ids:
                 continue
-            raw_title = str(item.get("rule_title") or "").strip()
-            raw_id = item.get("rule_id")
-            parsed_id: Optional[int] = None
-            if isinstance(raw_id, int) and raw_id > 0:
-                parsed_id = raw_id
-            elif isinstance(raw_id, str) and raw_id.isdigit() and int(raw_id) > 0:
-                parsed_id = int(raw_id)
+            rule_key = f"id:{parsed_id}"
+            canonical_title = rule_title_map.get(parsed_id) or title_clean or f"Правило #{parsed_id}"
+            sort_idx = rule_order_map[parsed_id]
+        else:
+            if not title_clean:
+                continue
+            rule_key = f"title:{title_clean.lower()}"
+            canonical_title = title_clean
+            mgr_bucket_tmp = mgr_rules_agg.setdefault(amo_uid, {})
+            sort_idx = 200_000 + len(mgr_bucket_tmp)
 
-            if has_db_rules:
-                if parsed_id is None or parsed_id not in active_rule_ids:
-                    continue
-                rule_key = f"id:{parsed_id}"
-                canonical_title = rule_title_map.get(parsed_id) or raw_title or f"Правило #{parsed_id}"
-                sort_idx = rule_order_map[parsed_id]
-            else:
-                if not raw_title:
-                    continue
-                rule_key = f"title:{raw_title.lower()}"
-                canonical_title = raw_title
-                sort_idx = 200_000 + len(mgr_bucket)
+        mgr_bucket = mgr_rules_agg.setdefault(amo_uid, {})
+        entry = mgr_bucket.get(rule_key)
+        if entry is None:
+            entry = {
+                "ruleId": parsed_id,
+                "ruleTitle": canonical_title,
+                "passed": 0,
+                "total": 0,
+                "sortIdx": sort_idx,
+            }
+            mgr_bucket[rule_key] = entry
 
-            entry = mgr_bucket.get(rule_key)
-            if entry is None:
-                entry = {
-                    "ruleId": parsed_id,
-                    "ruleTitle": canonical_title,
-                    "passed": 0,
-                    "total": 0,
-                    "sortIdx": sort_idx,
-                }
-                mgr_bucket[rule_key] = entry
-
-            raw_passed = item.get("passed")
-            is_passed = raw_passed is True or str(raw_passed).strip().lower() in ("true", "1", "yes")
-            entry["total"] += 1
-            if is_passed:
-                entry["passed"] += 1
+        entry["total"] += int(total_cnt or 0)
+        entry["passed"] += int(passed_cnt or 0)
 
     managers_stats = []
     for row in mgr_res.all():
@@ -1189,7 +1358,7 @@ async def fetch_qc_stats(
             "rulesCompliance": rules_compliance,
         })
 
-    return QcStatsDto(
+    dto = QcStatsDto(
         totalCalls=total_calls,
         analyzedCalls=analyzed_calls or 0,
         avgScore=round(float(avg_score or 0), 1),
@@ -1199,3 +1368,5 @@ async def fetch_qc_stats(
         topMistakes=top_mistakes,
         managersStats=managers_stats,
     )
+    await cache_set_json(cache_key, dto.model_dump(mode="json"), ttl_seconds=60)
+    return dto

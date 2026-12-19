@@ -70,19 +70,20 @@ class _NoOpCookieJar(http.cookiejar.CookieJar):
 class CrmClient:
     def __init__(self, rps: int = 5):
         self.rps = rps
-        self._global_lock = asyncio.Lock()
-        self._last_global_time: float = 0.0
+        self._rate_lock = asyncio.Lock()
+        self._next_allowed_time: Dict[str, float] = {}
         self._min_interval = 1.0 / max(1, rps)
         self._client: Optional[httpx.AsyncClient] = None
         self._client_lock = asyncio.Lock()
 
-    async def _rate_limit(self):
-        async with self._global_lock:
+    async def _rate_limit(self, key: str):
+        async with self._rate_lock:
             now = time.monotonic()
-            elapsed = now - self._last_global_time
-            if elapsed < self._min_interval:
-                await asyncio.sleep(self._min_interval - elapsed)
-            self._last_global_time = time.monotonic()
+            wait_until = max(self._next_allowed_time.get(key, 0.0), now)
+            self._next_allowed_time[key] = wait_until + self._min_interval
+            delay = wait_until - now
+        if delay > 0:
+            await asyncio.sleep(delay)
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -91,7 +92,7 @@ class CrmClient:
                     self._client = httpx.AsyncClient(
                         timeout=httpx.Timeout(30.0, connect=8.0),
                         cookies=_NoOpCookieJar(),
-                        limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+                        limits=httpx.Limits(max_connections=100, max_keepalive_connections=40),
                     )
         return self._client
 
@@ -125,9 +126,10 @@ class CrmClient:
         }
 
         client = await self._get_client()
+        rate_key = f"{subdomain}.{base_domain}"
 
         for attempt in range(max_retries):
-            await self._rate_limit()
+            await self._rate_limit(rate_key)
             try:
                 resp = await client.request(
                     method=method,

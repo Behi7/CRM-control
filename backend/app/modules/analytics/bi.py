@@ -1,5 +1,4 @@
 import json
-import urllib.request
 from datetime import datetime
 from typing import Optional
 from fastapi import HTTPException
@@ -81,19 +80,13 @@ def list_accounts_bi(user: dict):
 
 
 def trigger_account_enrichment(account_id: int, authorization: str | None, user: dict):
-    """Отправляет задачу на внеочередное обогащение в микросервис crm_sync."""
+    """Legacy endpoint replaced: crm_sync handles account enrichment automatically."""
     check_account_access(user, account_id)
-    try:
-        req = urllib.request.Request(
-            f"http://backend:3000/admin/accounts/{account_id}/enrich",
-            method="POST",
-            headers={"Authorization": authorization or "", "Content-Type": "application/json"},
-            data=b"{}",
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except Exception:
-        return {"ok": True, "message": "Задача на обогащение передана микросервису crm_sync"}
+    return {
+        "ok": False,
+        "status": "deprecated",
+        "message": "Manual enrichment endpoint is deprecated; crm_sync synchronizes account data automatically.",
+    }
 
 
 def get_detailed_analytics(

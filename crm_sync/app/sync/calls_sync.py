@@ -77,15 +77,30 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
             logger.info(f"Starting full historical calls backfill for account #{account_id} ({acc.subdomain})...")
 
         # 4. Постраничная выгрузка
-        page = 1
         MAX_CALL_PAGES = 500 if is_backfill else 50
+        start_page = 1
+        last_first_id = None
+        if is_backfill:
+            try:
+                saved_page = int(anomaly_cfg.get("calls_backfill_page") or 1)
+                start_page = max(1, saved_page)
+            except (ValueError, TypeError):
+                start_page = 1
+            last_first_id = anomaly_cfg.get("calls_backfill_last_first_id")
+            if start_page > 1:
+                logger.info(f"Account #{account_id}: resuming calls backfill from page {start_page}...")
+
+        page = start_page
+        max_page = start_page + MAX_CALL_PAGES - 1 if is_backfill else MAX_CALL_PAGES
         total_found = 0
         total_saved = 0
+        had_error = False
+        hit_limit = False
 
         leads_cache: Dict[str, Optional[tuple]] = {}  # ext_id -> (id, pipeline_id, resp_user_id)
         users_cache: Dict[str, Optional[int]] = {}
 
-        while page <= MAX_CALL_PAGES:
+        while page <= max_page:
             filter_params["page"] = page
             status, data = await crm_client.request(
                 subdomain=acc.subdomain,
@@ -99,7 +114,8 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
             if status == 204 or (status == 200 and not data):
                 break
             if status != 200:
-                logger.warning(f"Account #{account_id}: fetch leads/notes returned status {status}")
+                logger.warning(f"Account #{account_id}: fetch leads/notes returned status {status} on page {page}")
+                had_error = True
                 break
 
             embedded = data.get("_embedded", {}) if isinstance(data, dict) else {}
@@ -107,25 +123,47 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
             if not notes:
                 break
 
+            # Loop detection
+            current_first_id = notes[0].get("id") if notes else None
+            if current_first_id is not None and current_first_id == last_first_id:
+                logger.warning(
+                    f"Account #{account_id}: detected calls pagination loop on page {page} "
+                    f"(first_id={current_first_id}). Breaking."
+                )
+                break
+            last_first_id = current_first_id
+
             call_notes = [n for n in notes if n.get("note_type") in ("call_in", "call_out")]
             if not call_notes:
+                if is_backfill:
+                    anomaly_cfg = dict(acc.anomaly_settings or {})
+                    anomaly_cfg["calls_backfill_page"] = page + 1
+                    anomaly_cfg["calls_backfill_last_first_id"] = current_first_id
+                    acc.anomaly_settings = anomaly_cfg
+                    flag_modified(acc, "anomaly_settings")
+                    await session.commit()
                 if len(notes) < 250:
                     break
                 page += 1
                 continue
 
-            note_ids = [str(n.get("id")) for n in call_notes if n.get("id")]
-            existing_ids_stmt = select(QcCallEvaluation.external_call_id).where(
-                QcCallEvaluation.account_id == account_id,
-                QcCallEvaluation.external_call_id.in_(note_ids)
-            )
-            existing_ids = set((await session.execute(existing_ids_stmt)).scalars().all())
+            note_ids = [str(n.get("id")) for n in call_notes if n.get("id") is not None]
+            existing_ids: set = set()
+            if note_ids:
+                existing_ids_stmt = select(QcCallEvaluation.external_call_id).where(
+                    QcCallEvaluation.account_id == account_id,
+                    QcCallEvaluation.external_call_id.in_(note_ids)
+                )
+                existing_ids = set((await session.execute(existing_ids_stmt)).scalars().all())
 
             batch_calls = []
 
             for note in call_notes:
+                raw_note_id = note.get("id")
+                if raw_note_id is None:
+                    continue
                 total_found += 1
-                note_id = str(note.get("id"))
+                note_id = str(raw_note_id)
                 if note_id in existing_ids:
                     continue
 
@@ -205,19 +243,46 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                     index_elements=["account_id", "external_call_id"]
                 )
                 await session.execute(insert_stmt)
-                await session.commit()
                 total_saved += len(batch_calls)
+
+            if is_backfill:
+                anomaly_cfg = dict(acc.anomaly_settings or {})
+                anomaly_cfg["calls_backfill_page"] = page + 1
+                anomaly_cfg["calls_backfill_last_first_id"] = current_first_id
+                acc.anomaly_settings = anomaly_cfg
+                flag_modified(acc, "anomaly_settings")
+
+            if batch_calls or is_backfill:
+                await session.commit()
 
             if len(notes) < 250:
                 break
             page += 1
+        else:
+            hit_limit = True
+            logger.warning(
+                f"Account #{account_id}: calls sync hit max pages limit ({MAX_CALL_PAGES}) "
+                f"at page {page} (is_backfill={is_backfill})."
+            )
 
-        # Обновляем курсор и флаг завершения бэкфилла
+        if had_error or hit_limit:
+            logger.warning(
+                f"Incomplete calls sync for account #{account_id}: "
+                f"found={total_found}, saved={total_saved}, is_backfill={is_backfill}, "
+                f"had_error={had_error}, hit_limit={hit_limit}, page={page}. "
+                f"Cursor and calls_backfill_done will NOT be advanced."
+            )
+            return False
+
+        # Обновляем курсор и флаг завершения бэкфилла только при чистом завершении
         if qc_settings:
             qc_settings.last_call_synced_at = job_started_at
             qc_settings.updated_at = job_started_at
         if is_backfill:
+            anomaly_cfg = dict(acc.anomaly_settings or {})
             anomaly_cfg["calls_backfill_done"] = True
+            anomaly_cfg.pop("calls_backfill_page", None)
+            anomaly_cfg.pop("calls_backfill_last_first_id", None)
             acc.anomaly_settings = anomaly_cfg
             flag_modified(acc, "anomaly_settings")
         await session.commit()
@@ -230,4 +295,8 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
 
     except Exception as e:
         logger.error(f"Error in run_calls_sync for account #{account_id}: {e}", exc_info=True)
+        try:
+            await session.rollback()
+        except Exception:
+            pass
         return False

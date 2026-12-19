@@ -1,4 +1,5 @@
 import logging
+import os
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +15,8 @@ from app.core.crm_client import crm_client
 
 logger = logging.getLogger("TasksSync")
 
+MAX_TASKS_PAGES = max(1, int(os.getenv("MAX_TASKS_PAGES", "500")))
+
 async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
     """Синхронизирует задачи по сделкам из AmoCRM и сохраняет их в таблицу lead_tasks."""
     try:
@@ -28,9 +31,10 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
         if not amo_token:
             return False
 
-        cursor = dict(acc.backfill_cursor or {})
         anomaly_cfg = dict(acc.anomaly_settings or {})
-        last_synced_str = cursor.get("last_tasks_synced_at") or anomaly_cfg.get("last_tasks_synced_at")
+        legacy_cursor = dict(acc.backfill_cursor or {})
+        # Prefer anomaly_settings; fall back to legacy backfill_cursor for backwards compatibility
+        last_synced_str = anomaly_cfg.get("last_tasks_synced_at") or legacy_cursor.get("last_tasks_synced_at")
 
         now_utc = datetime.now(timezone.utc)
         filter_params: Dict[str, Any] = {
@@ -41,6 +45,8 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
         if last_synced_str:
             try:
                 last_dt = datetime.fromisoformat(last_synced_str)
+                if last_dt.tzinfo is None:
+                    last_dt = last_dt.replace(tzinfo=timezone.utc)
                 # 5 минут оверлап для надежности
                 from_ts = int((last_dt - timedelta(minutes=5)).timestamp())
                 filter_params["filter[updated_at][from]"] = max(0, from_ts)
@@ -51,10 +57,13 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
 
         page = 1
         total_synced = 0
+        had_error = False
+        hit_limit = False
+        last_first_id = None
         leads_cache: Dict[str, Optional[int]] = {}
         users_cache: Dict[str, Optional[int]] = {}
 
-        while True:
+        while page <= MAX_TASKS_PAGES:
             filter_params["page"] = page
             status_code, data = await crm_client.request(
                 subdomain=acc.subdomain,
@@ -65,43 +74,76 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                 params=filter_params,
             )
 
-            if status_code == 204 or not data:
+            if status_code == 204 or (status_code == 200 and not data):
                 break
             if status_code != 200:
-                logger.warning(f"Tasks sync failed for #{account_id} with status {status_code}: {data}")
+                logger.warning(f"Tasks sync failed for #{account_id} on page {page} with status {status_code}: {data}")
+                had_error = True
                 break
 
-            tasks_list = data.get("_embedded", {}).get("tasks", [])
+            tasks_list = (data.get("_embedded") or {}).get("tasks", []) if isinstance(data, dict) else []
             if not tasks_list:
                 break
 
+            # Loop detection
+            current_first_id = tasks_list[0].get("id") if tasks_list else None
+            if current_first_id is not None and current_first_id == last_first_id:
+                logger.warning(
+                    f"Account #{account_id}: detected tasks pagination loop on page {page} "
+                    f"(first_id={current_first_id}). Breaking."
+                )
+                hit_limit = True
+                break
+            last_first_id = current_first_id
+
+            # Batch prefetch missing lead_id and responsible_user_id mappings for this page
+            missing_lead_exts = list({
+                str(t.get("entity_id"))
+                for t in tasks_list
+                if t.get("id") is not None and t.get("entity_id") and str(t.get("entity_id")) not in leads_cache
+            })
+            if missing_lead_exts:
+                for ext_id in missing_lead_exts:
+                    leads_cache[ext_id] = None
+                lead_rows = (await session.execute(
+                    select(Lead.external_id, Lead.id).where(
+                        Lead.account_id == account_id,
+                        Lead.external_id.in_(missing_lead_exts),
+                    )
+                )).all()
+                for ext_id, l_id in lead_rows:
+                    leads_cache[ext_id] = l_id
+
+            missing_user_exts = list({
+                str(t.get("responsible_user_id"))
+                for t in tasks_list
+                if t.get("id") is not None and t.get("responsible_user_id") and str(t.get("responsible_user_id")) not in users_cache
+            })
+            if missing_user_exts:
+                for ext_id in missing_user_exts:
+                    users_cache[ext_id] = None
+                user_rows = (await session.execute(
+                    select(AmoUser.external_id, AmoUser.id).where(
+                        AmoUser.account_id == account_id,
+                        AmoUser.external_id.in_(missing_user_exts),
+                    )
+                )).all()
+                for ext_id, u_id in user_rows:
+                    users_cache[ext_id] = u_id
+
+            # Deduplicate within page to avoid PostgreSQL CardinalityViolation in ON CONFLICT DO UPDATE
+            batch_by_id: Dict[str, Dict[str, Any]] = {}
             for t in tasks_list:
-                task_id = str(t.get("id"))
+                raw_task_id = t.get("id")
                 entity_id = t.get("entity_id")
-                if not task_id or not entity_id:
+                if raw_task_id is None or not entity_id:
                     continue
 
+                task_id = str(raw_task_id)
                 lead_ext_id = str(entity_id)
-                if lead_ext_id not in leads_cache:
-                    lead_row = (await session.execute(
-                        select(Lead.id).where(
-                            Lead.account_id == account_id,
-                            Lead.external_id == lead_ext_id,
-                        )
-                    )).scalar_one_or_none()
-                    leads_cache[lead_ext_id] = lead_row
-                lead_id = leads_cache[lead_ext_id]
-
+                lead_id = leads_cache.get(lead_ext_id)
                 resp_user_ext = str(t.get("responsible_user_id") or "")
-                if resp_user_ext and resp_user_ext not in users_cache:
-                    u_row = (await session.execute(
-                        select(AmoUser.id).where(
-                            AmoUser.account_id == account_id,
-                            AmoUser.external_id == resp_user_ext,
-                        )
-                    )).scalar_one_or_none()
-                    users_cache[resp_user_ext] = u_row
-                responsible_user_id = users_cache.get(resp_user_ext)
+                responsible_user_id = users_cache.get(resp_user_ext) if resp_user_ext else None
 
                 created_ts = t.get("created_at")
                 task_created_at = datetime.fromtimestamp(created_ts, tz=timezone.utc) if created_ts else now_utc
@@ -113,47 +155,60 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                 updated_ts = t.get("updated_at")
                 task_closed_at = datetime.fromtimestamp(updated_ts, tz=timezone.utc) if (is_completed and updated_ts) else None
 
-                stmt = insert(LeadTask).values(
-                    account_id=account_id,
-                    external_task_id=task_id,
-                    lead_id=lead_id,
-                    lead_external_id=lead_ext_id,
-                    responsible_user_id=responsible_user_id,
-                    task_type_id=t.get("task_type_id"),
-                    text=t.get("text"),
-                    is_completed=is_completed,
-                    task_created_at=task_created_at,
-                    complete_till=complete_till,
-                    task_closed_at=task_closed_at,
-                    created_at=now_utc,
-                    updated_at=now_utc,
-                ).on_conflict_do_update(
+                batch_by_id[task_id] = {
+                    "account_id": account_id,
+                    "external_task_id": task_id,
+                    "lead_id": lead_id,
+                    "lead_external_id": lead_ext_id,
+                    "responsible_user_id": responsible_user_id,
+                    "task_type_id": t.get("task_type_id"),
+                    "text": t.get("text"),
+                    "is_completed": is_completed,
+                    "task_created_at": task_created_at,
+                    "complete_till": complete_till,
+                    "task_closed_at": task_closed_at,
+                    "created_at": now_utc,
+                    "updated_at": now_utc,
+                }
+
+            if batch_by_id:
+                batch_rows = list(batch_by_id.values())
+                insert_stmt = insert(LeadTask).values(batch_rows)
+                upsert_stmt = insert_stmt.on_conflict_do_update(
                     index_elements=["account_id", "external_task_id"],
                     set_={
-                        "lead_id": lead_id,
-                        "lead_external_id": lead_ext_id,
-                        "responsible_user_id": responsible_user_id,
-                        "task_type_id": t.get("task_type_id"),
-                        "text": t.get("text"),
-                        "is_completed": is_completed,
-                        "complete_till": complete_till,
-                        "task_closed_at": task_closed_at,
-                        "updated_at": now_utc,
-                    }
+                        "lead_id": insert_stmt.excluded.lead_id,
+                        "lead_external_id": insert_stmt.excluded.lead_external_id,
+                        "responsible_user_id": insert_stmt.excluded.responsible_user_id,
+                        "task_type_id": insert_stmt.excluded.task_type_id,
+                        "text": insert_stmt.excluded.text,
+                        "is_completed": insert_stmt.excluded.is_completed,
+                        "complete_till": insert_stmt.excluded.complete_till,
+                        "task_closed_at": insert_stmt.excluded.task_closed_at,
+                        "updated_at": insert_stmt.excluded.updated_at,
+                    },
                 )
-                await session.execute(stmt)
-                total_synced += 1
-
-            await session.commit()
+                await session.execute(upsert_stmt)
+                await session.commit()
+                total_synced += len(batch_rows)
 
             if len(tasks_list) < 250:
                 break
             page += 1
+        else:
+            hit_limit = True
+            logger.warning(f"Account #{account_id}: tasks sync hit MAX_TASKS_PAGES limit ({MAX_TASKS_PAGES}).")
 
-        # Обновляем системный курсор синхронизации задач
-        cursor["last_tasks_synced_at"] = now_utc.isoformat()
-        acc.backfill_cursor = cursor
-        flag_modified(acc, "backfill_cursor")
+        if had_error or hit_limit:
+            logger.warning(
+                f"Account #{account_id}: Incomplete tasks sync (synced={total_synced}, "
+                f"had_error={had_error}, hit_limit={hit_limit}, page={page}). "
+                f"last_tasks_synced_at will NOT be advanced."
+            )
+            return False
+
+        # Store cursor ONLY in anomaly_settings (never mutate backfill_cursor)
+        anomaly_cfg = dict(acc.anomaly_settings or {})
         anomaly_cfg["last_tasks_synced_at"] = now_utc.isoformat()
         acc.anomaly_settings = anomaly_cfg
         flag_modified(acc, "anomaly_settings")
@@ -164,5 +219,9 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
 
     except Exception as e:
         logger.error(f"Error syncing tasks for account #{account_id}: {e}", exc_info=True)
+        try:
+            await session.rollback()
+        except Exception:
+            pass
         return False
 

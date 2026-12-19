@@ -4,7 +4,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import select, text
 from app.config import settings
+from app.core.cache import close_redis_cache
+from app.core.crm_client import close_crm_http_client
 from app.core.database import AsyncSessionLocal, async_engine, Base
+from app.core.db_migrations import apply_scale_migrations
 from app.core.security import hash_password
 from app.models import User, AiChatSession, AiChatMessage
 
@@ -14,12 +17,43 @@ from app.modules.admin.router import router as admin_router
 from app.modules.analytics.router import router as analytics_router
 from app.modules.ai_chat.router import router as ai_router
 from app.modules.quality_control.router import router as qc_router
-from app.modules.quality_control.service import qc_background_worker
+from app.modules.quality_control.service import qc_background_worker, close_qc_http_client
 from app.modules.crm_nodes.router import router as crm_nodes_router
 from app.modules.anomaly_deals.router import router as anomaly_deals_router
 from app.modules.anomaly_deals.service import anomaly_background_worker
 from app.modules.managers.router import router as managers_router
 import asyncio
+
+QC_WORKER_ADVISORY_LOCK_ID = 742001
+ANOMALY_WORKER_ADVISORY_LOCK_ID = 742002
+
+
+async def _run_with_advisory_lock(name: str, lock_id: int, worker_coro_factory) -> None:
+    """Hold a dedicated AUTOCOMMIT Postgres advisory lock so multi-worker deployments don't duplicate background loops."""
+    try:
+        async with async_engine.connect() as lock_conn:
+            ac_conn = await lock_conn.execution_options(isolation_level="AUTOCOMMIT")
+            acquired = bool(
+                (await ac_conn.execute(text("SELECT pg_try_advisory_lock(:id)"), {"id": lock_id})).scalar()
+            )
+            if not acquired:
+                print(f"[Core] {name} skipped in PID {os.getpid()} (advisory lock {lock_id} already held).")
+                return
+            try:
+                await worker_coro_factory()
+            except asyncio.CancelledError:
+                raise
+            finally:
+                try:
+                    await asyncio.shield(
+                        ac_conn.execute(text("SELECT pg_advisory_unlock(:id)"), {"id": lock_id})
+                    )
+                except (Exception, asyncio.CancelledError):
+                    pass
+    except asyncio.CancelledError:
+        pass
+    except Exception as e:
+        print(f"[Core] {name} advisory lock wrapper error: {e}")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -32,6 +66,12 @@ async def lifespan(app: FastAPI):
             )
     except Exception as e:
         print(f"[Core] Startup AI chat table check warning: {e}")
+
+    # Apply idempotent scale migrations (columns, indexes, autovacuum tuning)
+    try:
+        await apply_scale_migrations(async_engine)
+    except Exception as e:
+        print(f"[Core] Startup scale migrations warning: {e}")
 
     # Startup: Seed admin user if not exists
     try:
@@ -55,25 +95,37 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"[Core] Startup database check warning: {e}")
 
-    # Launch QC processing worker in background
-    qc_task = asyncio.create_task(qc_background_worker())
-
-    # Launch Anomaly Deals worker in background
-    anomaly_task = asyncio.create_task(anomaly_background_worker())
+    # Launch QC and Anomaly workers guarded by Postgres advisory locks
+    qc_task = asyncio.create_task(
+        _run_with_advisory_lock("QC Background Worker", QC_WORKER_ADVISORY_LOCK_ID, qc_background_worker),
+        name="qc_worker",
+    )
+    anomaly_task = asyncio.create_task(
+        _run_with_advisory_lock("Anomaly Background Worker", ANOMALY_WORKER_ADVISORY_LOCK_ID, anomaly_background_worker),
+        name="anomaly_worker",
+    )
 
     yield
 
     # Shutdown
     qc_task.cancel()
     anomaly_task.cancel()
+    await asyncio.gather(qc_task, anomaly_task, return_exceptions=True)
+
     try:
-        await qc_task
-    except asyncio.CancelledError:
-        pass
+        await close_qc_http_client()
+    except Exception as e:
+        print(f"[Core] Error closing QC HTTP client: {e}")
+
     try:
-        await anomaly_task
-    except asyncio.CancelledError:
-        pass
+        await close_crm_http_client()
+    except Exception as e:
+        print(f"[Core] Error closing CRM HTTP client: {e}")
+
+    try:
+        await close_redis_cache()
+    except Exception as e:
+        print(f"[Core] Error closing Redis cache client: {e}")
 
 app = FastAPI(
     title="AmoCRM Analytics - Unified Python Backend",

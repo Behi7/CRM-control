@@ -1,10 +1,12 @@
 import asyncio
 import logging
+import os
 import signal
-import sys
+import time
 from datetime import datetime, timezone
-from sqlalchemy import select
-from app.core.database import AsyncSessionLocal
+from typing import Optional
+from sqlalchemy import select, update
+from app.core.database import AsyncSessionLocal, async_engine
 from app.models import Account
 from app.sync.pipeline_sync import sync_pipelines_and_stages
 from app.sync.delta_sync import run_delta_sync
@@ -23,14 +25,51 @@ logging.basicConfig(
 )
 logger = logging.getLogger("CrmSyncWorker")
 
-running = True
+SYNC_DELTA_CONCURRENCY = max(1, int(os.getenv("SYNC_DELTA_CONCURRENCY", "4")))
+SYNC_BACKFILL_CONCURRENCY = max(1, int(os.getenv("SYNC_BACKFILL_CONCURRENCY", "3")))
+DELTA_POLL_SECONDS = max(5, int(os.getenv("DELTA_POLL_SECONDS", "15")))
+BACKFILL_POLL_SECONDS = max(5, int(os.getenv("BACKFILL_POLL_SECONDS", "20")))
+MAINTENANCE_POLL_SECONDS = 60
+PIPELINE_SYNC_INTERVAL_SECONDS = 3600
+CLEANUP_INTERVAL_SECONDS = 86400
 
-def handle_shutdown(sig, frame):
-    global running
-    logger.info(f"Received signal {sig}, initiating graceful shutdown...")
-    running = False
 
-async def get_active_accounts() -> list[dict]:
+class AccountLockRegistry:
+    """Prevents the same account from being processed concurrently across lanes."""
+
+    def __init__(self):
+        self._active: set[int] = set()
+        self._guard = asyncio.Lock()
+
+    async def try_claim(self, account_id: int) -> bool:
+        async with self._guard:
+            if account_id in self._active:
+                return False
+            self._active.add(account_id)
+            return True
+
+    async def release(self, account_id: int) -> None:
+        async with self._guard:
+            self._active.discard(account_id)
+
+
+async def _sleep_or_stop(stop_event: asyncio.Event, seconds: float) -> None:
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=seconds)
+    except asyncio.TimeoutError:
+        pass
+
+
+async def _cancel_tasks(tasks: set[asyncio.Task]) -> None:
+    if not tasks:
+        return
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    tasks.clear()
+
+
+async def get_active_accounts(backfill_statuses: Optional[tuple[str, ...]] = None) -> list[dict]:
     """Возвращает скалярные DTO активных аккаунтов во избежание проблем с detached ORM объектами."""
     async with AsyncSessionLocal() as session:
         stmt = select(
@@ -38,10 +77,16 @@ async def get_active_accounts() -> list[dict]:
             Account.subdomain,
             Account.base_domain,
             Account.backfill_status,
+            Account.backfill_error,
+            Account.backfill_error_at,
+            Account.last_synced_at,
         ).where(
             Account.status == "connected",
             Account.sync_status == "active",
-        ).order_by(Account.id.asc())
+        )
+        if backfill_statuses is not None:
+            stmt = stmt.where(Account.backfill_status.in_(backfill_statuses))
+        stmt = stmt.order_by(Account.id.asc())
         res = await session.execute(stmt)
         return [
             {
@@ -49,125 +94,261 @@ async def get_active_accounts() -> list[dict]:
                 "subdomain": row.subdomain,
                 "base_domain": row.base_domain,
                 "backfill_status": row.backfill_status,
+                "backfill_error": row.backfill_error,
+                "backfill_error_at": row.backfill_error_at,
+                "last_synced_at": row.last_synced_at,
             }
             for row in res.all()
         ]
 
-async def sync_loop():
-    logger.info("🚀 AmoCRM Python Sync Worker initialized and started.")
-    logger.info(f"Configuration: interval={settings.SYNC_INTERVAL_MINUTES}m, overlap={settings.SYNC_OVERLAP_MINUTES}m, rps={settings.AMO_CRM_RATE_LIMIT_RPS}")
 
-    # Initial pipeline check and event cleanup on startup
-    await run_pipelines_pass()
+def _should_retry_backfill(backfill_status: str, backfill_error_at: Optional[datetime]) -> bool:
+    if backfill_status in ("pending", "in_progress"):
+        return True
+    if backfill_status == "error":
+        if not backfill_error_at:
+            return True
+        err_time = backfill_error_at
+        if err_time.tzinfo is None:
+            err_time = err_time.replace(tzinfo=timezone.utc)
+        elapsed = (datetime.now(timezone.utc) - err_time).total_seconds()
+        return elapsed >= settings.STALE_THRESHOLD_MINUTES * 60
+    return False
+
+
+async def _run_delta_account(
+    acc_id: int,
+    subdomain: str,
+    sem: asyncio.Semaphore,
+    registry: AccountLockRegistry,
+    last_attempt: dict[int, float],
+) -> None:
     try:
-        async with AsyncSessionLocal() as session:
-            await cleanup_old_events(session, retention_days=30)
-    except Exception as e:
-        logger.error(f"Initial cleanup of old events failed: {e}")
+        async with sem:
+            async with AsyncSessionLocal() as session:
+                acc_fresh = (
+                    await session.execute(select(Account).where(Account.id == acc_id))
+                ).scalar_one_or_none()
+                if (
+                    not acc_fresh
+                    or acc_fresh.status != "connected"
+                    or acc_fresh.sync_status != "active"
+                    or acc_fresh.backfill_status != "done"
+                ):
+                    return
+                had_partial_error = bool(
+                    acc_fresh.backfill_error and acc_fresh.backfill_error.startswith("Partial backfill:")
+                )
 
-    last_pipeline_sync = datetime.now(timezone.utc)
-    last_cleanup = datetime.now(timezone.utc)
+            # Isolated AsyncSession per step so a rollback/failure in one cannot affect the next
+            async with AsyncSessionLocal() as delta_session:
+                delta_ok = await run_delta_sync(delta_session, acc_id)
+
+            async with AsyncSessionLocal() as calls_session:
+                calls_ok = await run_calls_sync(calls_session, acc_id)
+
+            async with AsyncSessionLocal() as tasks_session:
+                tasks_ok = await run_tasks_sync(tasks_session, acc_id)
+
+            if had_partial_error and delta_ok and calls_ok and tasks_ok:
+                async with AsyncSessionLocal() as clear_session:
+                    await clear_session.execute(
+                        update(Account)
+                        .where(Account.id == acc_id)
+                        .values(backfill_error=None, backfill_error_at=None)
+                    )
+                    await clear_session.commit()
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.error(f"Delta lane error for account #{acc_id} ({subdomain}): {e}", exc_info=True)
+    finally:
+        last_attempt[acc_id] = time.monotonic()
+        await registry.release(acc_id)
+
+
+async def delta_loop(
+    stop_event: asyncio.Event,
+    registry: AccountLockRegistry,
+) -> None:
+    sem = asyncio.Semaphore(SYNC_DELTA_CONCURRENCY)
+    last_attempt: dict[int, float] = {}
+    inflight: set[asyncio.Task] = set()
     interval_sec = settings.SYNC_INTERVAL_MINUTES * 60
 
-    while running:
-        try:
-            logger.info("Starting scheduled delta sync cycle across active accounts...")
-            accounts = await get_active_accounts()
-            logger.info(f"Found {len(accounts)} active connected accounts for sync.")
+    logger.info(
+        f"Delta lane started (concurrency={SYNC_DELTA_CONCURRENCY}, "
+        f"poll={DELTA_POLL_SECONDS}s, account_interval={settings.SYNC_INTERVAL_MINUTES}m)."
+    )
+    try:
+        while not stop_event.is_set():
+            inflight = {t for t in inflight if not t.done()}
+            if len(inflight) < SYNC_DELTA_CONCURRENCY:
+                try:
+                    accounts = await get_active_accounts(backfill_statuses=("done",))
+                    now_mono = time.monotonic()
+                    now_utc = datetime.now(timezone.utc)
 
-            for acc_info in accounts:
-                if not running:
-                    break
+                    for acc_info in accounts:
+                        if stop_event.is_set() or len(inflight) >= SYNC_DELTA_CONCURRENCY:
+                            break
+                        acc_id = acc_info["id"]
+                        subdomain = acc_info["subdomain"]
 
-                acc_id = acc_info["id"]
-                subdomain = acc_info["subdomain"]
-
-                async with AsyncSessionLocal() as session:
-                    # Fetch fresh account state within active session to avoid stale data / race conditions
-                    acc_fresh = (
-                        await session.execute(select(Account).where(Account.id == acc_id))
-                    ).scalar_one_or_none()
-
-                    if not acc_fresh or acc_fresh.status != "connected" or acc_fresh.sync_status != "active":
-                        logger.info(f"Account #{acc_id} ({subdomain}) is no longer active, skipping.")
-                        continue
-
-                    # Check fresh backfill status with cooldown retry
-                    should_retry_backfill = False
-                    if acc_fresh.backfill_status == "error":
-                        err_time = acc_fresh.backfill_error_at
-                        if err_time:
-                            if err_time.tzinfo is None:
-                                err_time = err_time.replace(tzinfo=timezone.utc)
-                            elapsed = (datetime.now(timezone.utc) - err_time).total_seconds()
-                            if elapsed >= settings.STALE_THRESHOLD_MINUTES * 60:
-                                should_retry_backfill = True
-                                logger.info(
-                                    f"Retrying backfill for Account #{acc_id} ({subdomain}) after cooldown "
-                                    f"({int(elapsed // 60)}m >= {settings.STALE_THRESHOLD_MINUTES}m)..."
-                                )
-                        else:
-                            should_retry_backfill = True
-
-                    if acc_fresh.backfill_status in ("pending", "in_progress") or should_retry_backfill:
-                        logger.info(f"Account #{acc_id} ({subdomain}) starting backfill (status={acc_fresh.backfill_status})...")
-                        await run_backfill(session, acc_id)
-                    elif acc_fresh.backfill_status == "done":
-                        await run_delta_sync(session, acc_id)
-                        await run_calls_sync(session, acc_id)
-                        await run_tasks_sync(session, acc_id)
-                    else:
-                        logger.warning(
-                            f"Account #{acc_id} ({subdomain}) backfill status is '{acc_fresh.backfill_status}' "
-                            f"(error={acc_fresh.backfill_error}). Waiting for cooldown before retry."
+                        # Immediate retry if backfill marked calls/tasks partial
+                        is_partial_backfill = bool(
+                            acc_info["backfill_error"]
+                            and acc_info["backfill_error"].startswith("Partial backfill:")
                         )
 
-            # Check if 60 minutes passed for pipeline sync
-            now = datetime.now(timezone.utc)
-            if (now - last_pipeline_sync).total_seconds() >= 3600:
-                await run_pipelines_pass()
-                last_pipeline_sync = now
+                        last_mono = last_attempt.get(acc_id)
+                        if last_mono is not None:
+                            if (now_mono - last_mono) < interval_sec:
+                                continue
+                        elif not is_partial_backfill:
+                            last_synced_at = acc_info["last_synced_at"]
+                            if last_synced_at is not None:
+                                if last_synced_at.tzinfo is None:
+                                    last_synced_at = last_synced_at.replace(tzinfo=timezone.utc)
+                                age_sec = (now_utc - last_synced_at).total_seconds()
+                                if age_sec < interval_sec:
+                                    last_attempt[acc_id] = now_mono - max(0.0, age_sec)
+                                    continue
 
-            # Check if 24 hours passed for cleanup of processed events
-            if (now - last_cleanup).total_seconds() >= 86400:
-                try:
-                    async with AsyncSessionLocal() as session:
-                        await cleanup_old_events(session, retention_days=30)
-                    last_cleanup = now
+                        if not await registry.try_claim(acc_id):
+                            continue
+                        try:
+                            task = asyncio.create_task(
+                                _run_delta_account(acc_id, subdomain, sem, registry, last_attempt),
+                                name=f"delta_acc_{acc_id}",
+                            )
+                            inflight.add(task)
+                        except Exception:
+                            await registry.release(acc_id)
+                            raise
+                except asyncio.CancelledError:
+                    raise
                 except Exception as e:
-                    logger.error(f"Error during scheduled cleanup of old events: {e}")
+                    logger.error(f"Unexpected error in delta lane scheduler: {e}", exc_info=True)
 
-        except Exception as e:
-            logger.error(f"Unexpected error in sync loop: {e}", exc_info=True)
+            await _sleep_or_stop(stop_event, DELTA_POLL_SECONDS)
+    finally:
+        await _cancel_tasks(inflight)
+        logger.info("Delta lane stopped.")
 
-        # Sleep in small slices to respond quickly to shutdown signal
-        for _ in range(interval_sec):
-            if not running:
-                break
-            await asyncio.sleep(1)
 
+async def _run_backfill_account(
+    acc_id: int,
+    subdomain: str,
+    sem: asyncio.Semaphore,
+    registry: AccountLockRegistry,
+) -> None:
     try:
-        await crm_client.close()
-    except Exception:
-        pass
-    logger.info("Sync worker stopped cleanly.")
+        async with sem:
+            async with AsyncSessionLocal() as session:
+                acc_fresh = (
+                    await session.execute(select(Account).where(Account.id == acc_id))
+                ).scalar_one_or_none()
+                if not acc_fresh or acc_fresh.status != "connected" or acc_fresh.sync_status != "active":
+                    return
+                if not _should_retry_backfill(acc_fresh.backfill_status, acc_fresh.backfill_error_at):
+                    return
+
+                logger.info(
+                    f"Backfill lane: Account #{acc_id} ({subdomain}) "
+                    f"starting backfill (status={acc_fresh.backfill_status})..."
+                )
+                await run_backfill(session, acc_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.error(f"Backfill lane error for account #{acc_id} ({subdomain}): {e}", exc_info=True)
+    finally:
+        await registry.release(acc_id)
 
 
-async def run_pipelines_pass():
+async def backfill_loop(
+    stop_event: asyncio.Event,
+    registry: AccountLockRegistry,
+) -> None:
+    sem = asyncio.Semaphore(SYNC_BACKFILL_CONCURRENCY)
+    inflight: set[asyncio.Task] = set()
+
+    logger.info(
+        f"Backfill lane started (concurrency={SYNC_BACKFILL_CONCURRENCY}, poll={BACKFILL_POLL_SECONDS}s)."
+    )
+    try:
+        while not stop_event.is_set():
+            inflight = {t for t in inflight if not t.done()}
+            if len(inflight) < SYNC_BACKFILL_CONCURRENCY:
+                try:
+                    accounts = await get_active_accounts(
+                        backfill_statuses=("pending", "in_progress", "error")
+                    )
+                    for acc_info in accounts:
+                        if stop_event.is_set() or len(inflight) >= SYNC_BACKFILL_CONCURRENCY:
+                            break
+                        acc_id = acc_info["id"]
+                        subdomain = acc_info["subdomain"]
+
+                        if not _should_retry_backfill(
+                            acc_info["backfill_status"], acc_info["backfill_error_at"]
+                        ):
+                            continue
+
+                        if not await registry.try_claim(acc_id):
+                            continue
+                        try:
+                            task = asyncio.create_task(
+                                _run_backfill_account(acc_id, subdomain, sem, registry),
+                                name=f"backfill_acc_{acc_id}",
+                            )
+                            inflight.add(task)
+                        except Exception:
+                            await registry.release(acc_id)
+                            raise
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logger.error(f"Unexpected error in backfill lane scheduler: {e}", exc_info=True)
+
+            await _sleep_or_stop(stop_event, BACKFILL_POLL_SECONDS)
+    finally:
+        await _cancel_tasks(inflight)
+        logger.info("Backfill lane stopped.")
+
+
+async def run_pipelines_pass(
+    stop_event: asyncio.Event,
+    registry: AccountLockRegistry,
+    last_pipeline_synced: dict[int, float],
+) -> None:
     try:
         accounts = await get_active_accounts()
-        logger.info(f"Running pipeline & user definitions sync for {len(accounts)} accounts...")
-        for acc_info in accounts:
-            if not running:
+        now_mono = time.monotonic()
+        due_accounts = [
+            a for a in accounts
+            if a["id"] not in last_pipeline_synced
+            or (now_mono - last_pipeline_synced[a["id"]]) >= PIPELINE_SYNC_INTERVAL_SECONDS
+        ]
+        if not due_accounts:
+            return
+
+        logger.info(f"Running pipeline & user definitions sync for {len(due_accounts)} due accounts...")
+        for acc_info in due_accounts:
+            if stop_event.is_set():
                 break
             acc_id = acc_info["id"]
+            if not await registry.try_claim(acc_id):
+                # Account busy in delta/backfill lane; retry on next maintenance tick
+                continue
             try:
                 async with AsyncSessionLocal() as session:
                     acc_fresh = (
                         await session.execute(select(Account).where(Account.id == acc_id))
                     ).scalar_one_or_none()
-
                     if not acc_fresh or not acc_fresh.encrypted_token or acc_fresh.status != "connected":
+                        last_pipeline_synced[acc_id] = time.monotonic()
                         continue
 
                     token = decrypt_token(acc_fresh.encrypted_token)
@@ -178,16 +359,110 @@ async def run_pipelines_pass():
                         acc_fresh.base_domain,
                         token,
                     )
+                    last_pipeline_synced[acc_id] = time.monotonic()
+            except asyncio.CancelledError:
+                raise
             except Exception as e:
                 logger.error(f"Error syncing pipelines for account #{acc_id}: {e}")
+                last_pipeline_synced[acc_id] = time.monotonic()
+            finally:
+                await registry.release(acc_id)
+    except asyncio.CancelledError:
+        raise
     except Exception as e:
         logger.error(f"Error during run_pipelines_pass: {e}")
 
 
-def main():
-    signal.signal(signal.SIGINT, handle_shutdown)
-    signal.signal(signal.SIGTERM, handle_shutdown)
-    asyncio.run(sync_loop())
+async def maintenance_loop(
+    stop_event: asyncio.Event,
+    registry: AccountLockRegistry,
+) -> None:
+    last_pipeline_synced: dict[int, float] = {}
+    last_cleanup_mono: Optional[float] = None
+
+    logger.info("Maintenance lane started (pipelines every 60m, event cleanup every 24h).")
+    try:
+        while not stop_event.is_set():
+            try:
+                await run_pipelines_pass(stop_event, registry, last_pipeline_synced)
+
+                now_mono = time.monotonic()
+                if not stop_event.is_set() and (
+                    last_cleanup_mono is None or (now_mono - last_cleanup_mono) >= CLEANUP_INTERVAL_SECONDS
+                ):
+                    try:
+                        async with AsyncSessionLocal() as session:
+                            await cleanup_old_events(session, retention_days=30)
+                        last_cleanup_mono = time.monotonic()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as e:
+                        logger.error(f"Error during scheduled cleanup of old events: {e}")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"Unexpected error in maintenance lane: {e}", exc_info=True)
+
+            await _sleep_or_stop(stop_event, MAINTENANCE_POLL_SECONDS)
+    finally:
+        logger.info("Maintenance lane stopped.")
+
+
+async def run_worker() -> None:
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _request_shutdown(sig_name: str) -> None:
+        if not stop_event.is_set():
+            logger.info(f"Received signal {sig_name}, initiating graceful shutdown...")
+            stop_event.set()
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, _request_shutdown, sig.name)
+        except NotImplementedError:
+            signal.signal(sig, lambda s, f, name=sig.name: loop.call_soon_threadsafe(_request_shutdown, name))
+
+    logger.info(
+        "🚀 AmoCRM Python Sync Worker initialized and started "
+        f"(delta_concurrency={SYNC_DELTA_CONCURRENCY}, backfill_concurrency={SYNC_BACKFILL_CONCURRENCY}, "
+        f"interval={settings.SYNC_INTERVAL_MINUTES}m, overlap={settings.SYNC_OVERLAP_MINUTES}m, "
+        f"rps={settings.AMO_CRM_RATE_LIMIT_RPS})."
+    )
+
+    registry = AccountLockRegistry()
+    bg_tasks = [
+        asyncio.create_task(backfill_loop(stop_event, registry), name="backfill_lane"),
+        asyncio.create_task(delta_loop(stop_event, registry), name="delta_lane"),
+        asyncio.create_task(maintenance_loop(stop_event, registry), name="maintenance_lane"),
+    ]
+
+    try:
+        await stop_event.wait()
+    finally:
+        for task in bg_tasks:
+            task.cancel()
+        await asyncio.gather(*bg_tasks, return_exceptions=True)
+
+        try:
+            await crm_client.close()
+        except Exception as e:
+            logger.warning(f"Error closing crm_client: {e}")
+
+        try:
+            await async_engine.dispose()
+        except Exception as e:
+            logger.warning(f"Error disposing DB engine: {e}")
+
+        logger.info("Sync worker stopped cleanly.")
+
+
+def main() -> None:
+    try:
+        asyncio.run(run_worker())
+    except KeyboardInterrupt:
+        pass
+
 
 if __name__ == "__main__":
     main()

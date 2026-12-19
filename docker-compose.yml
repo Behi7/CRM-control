@@ -2,6 +2,26 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: always
+    shm_size: 2g
+    mem_limit: 4g
+    command:
+      - postgres
+      - -c
+      - shared_buffers=2GB
+      - -c
+      - effective_cache_size=6GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - max_connections=150
+      - -c
+      - wal_buffers=16MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - checkpoint_completion_target=0.9
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -19,6 +39,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: always
+    mem_limit: 512m
     command: redis-server --appendonly yes
     volumes:
       - redisdata:/data
@@ -34,6 +55,7 @@ services:
       context: ./crm_sync
       dockerfile: Dockerfile
     restart: always
+    mem_limit: 1536m
     depends_on:
       postgres:
         condition: service_healthy
@@ -44,6 +66,10 @@ services:
       SYNC_OVERLAP_MINUTES: "2"
       AMO_CRM_RATE_LIMIT_RPS: "5"
       STALE_THRESHOLD_MINUTES: "30"
+      DB_POOL_SIZE: "8"
+      DB_MAX_OVERFLOW: "12"
+      SYNC_DELTA_CONCURRENCY: "4"
+      SYNC_BACKFILL_CONCURRENCY: "3"
     volumes:
       - ./crm_sync:/app
 
@@ -53,6 +79,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile
     restart: always
+    mem_limit: 2g
     depends_on:
       postgres:
         condition: service_healthy
@@ -69,6 +96,11 @@ services:
       STALE_THRESHOLD_MINUTES: "30"
       COOKIE_DOMAIN: ${COOKIE_DOMAIN:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      DB_POOL_SIZE: "8"
+      DB_MAX_OVERFLOW: "12"
+      QC_WORKER_CONCURRENCY: "4"
+      ANOMALY_WORKER_CONCURRENCY: "3"
+      GEMINI_MIN_INTERVAL_SECONDS: "0.5"
     volumes:
       - ./backend:/app
     ports:
@@ -81,6 +113,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
     restart: always
+    mem_limit: 256m
     depends_on:
       - backend
     ports:

@@ -615,6 +615,9 @@ async def generate_ai_forensic_verdict(
             }
         }
 
+        from app.core.ai_limiter import acquire_gemini_slot
+        await acquire_gemini_slot()
+
         async with httpx.AsyncClient(timeout=25.0) as client:
             resp = await client.post(url, json=req_body)
             if resp.status_code == 200:

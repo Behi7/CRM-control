@@ -12,6 +12,11 @@ class Settings(BaseSettings):
     COOKIE_DOMAIN: str | None = os.getenv("COOKIE_DOMAIN", None)
     COOKIE_SECURE: bool = os.getenv("COOKIE_SECURE", "false").lower() == "true"
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://redis:6379")
+    DB_POOL_SIZE: int = int(os.getenv("DB_POOL_SIZE", "8"))
+    DB_MAX_OVERFLOW: int = int(os.getenv("DB_MAX_OVERFLOW", "12"))
+    QC_WORKER_CONCURRENCY: int = int(os.getenv("QC_WORKER_CONCURRENCY", "4"))
+    ANOMALY_WORKER_CONCURRENCY: int = int(os.getenv("ANOMALY_WORKER_CONCURRENCY", "3"))
+    GEMINI_MIN_INTERVAL_SECONDS: float = float(os.getenv("GEMINI_MIN_INTERVAL_SECONDS", "0.5"))
 
     @property
     def async_database_url(self) -> str:

@@ -13,30 +13,34 @@ class Account(Base):
     __tablename__ = 'accounts'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    subdomain = Column(String, unique=True, nullable=False)
-    external_account_id = Column(String, nullable=True)
-    base_domain = Column(String, default='amocrm.ru', nullable=False)
+    subdomain = Column(Text, nullable=False)
+    external_account_id = Column(Text, nullable=True)
+    base_domain = Column(Text, default='amocrm.ru', nullable=False)
     encrypted_token = Column(Text, nullable=True)
     token_expires_at = Column(DateTime(timezone=True), nullable=True)
-    token_status = Column(String, default='active', nullable=False)
-    subscription_status = Column(String, default='active', nullable=False)
-    status = Column(String, default='connected', nullable=False)
-    sync_status = Column(String, default='active', nullable=False)
-    timezone = Column(String, default='UTC', nullable=False)
+    token_status = Column(Text, default='active', nullable=False)
+    subscription_status = Column(Text, default='active', nullable=False)
+    status = Column(Text, default='connected', nullable=False)
+    sync_status = Column(Text, default='active', nullable=False)
+    timezone = Column(Text, default='UTC', nullable=False)
     last_synced_at = Column(DateTime(timezone=True), nullable=True)
-    backfill_status = Column(String, default='pending', nullable=False)
+    backfill_status = Column(Text, default='pending', nullable=False)
     backfill_error = Column(Text, nullable=True)
     backfill_error_at = Column(DateTime(timezone=True), nullable=True)
     backfill_cursor = Column(JSONB, nullable=True)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     ai_enabled = Column(Boolean, default=False, nullable=False)
-    ai_model = Column(String, default='gemini-2.5-flash', nullable=True)
+    ai_model = Column(Text, default='gemini-2.5-flash', nullable=True)
     ai_encrypted_token = Column(Text, nullable=True)
     ai_company_context = Column(Text, nullable=True)
     anomaly_settings = Column(JSONB, nullable=True, default=dict)
     chat_settings = Column(JSONB, nullable=True, default=dict)
     predictions_settings = Column(JSONB, nullable=True, default=dict)
     crm_nodes_settings = Column(JSONB, nullable=True, default=dict)
+
+    __table_args__ = (
+        UniqueConstraint('subdomain', 'base_domain', name='accounts_subdomain_base_domain_key'),
+    )
 
     pipelines = relationship('Pipeline', back_populates='account', cascade='all, delete-orphan')
     leads = relationship('Lead', back_populates='account', cascade='all, delete-orphan')
@@ -312,6 +316,7 @@ class QcCallEvaluation(Base):
     summary = Column(Text, nullable=True)
     recommendation = Column(Text, nullable=True)
     anomaly_points = Column(Integer, nullable=False, default=0)
+    processing_started_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
     __table_args__ = (

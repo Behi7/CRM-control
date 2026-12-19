@@ -10,8 +10,9 @@ Base = declarative_base()
 sync_engine = create_engine(
     settings.DATABASE_URL,
     pool_pre_ping=True,
-    pool_size=10,
-    max_overflow=20,
+    pool_size=settings.DB_POOL_SIZE,
+    max_overflow=settings.DB_MAX_OVERFLOW,
+    pool_recycle=1800,
 )
 SessionLocal = sessionmaker(bind=sync_engine, autoflush=False, autocommit=False)
 
@@ -19,8 +20,9 @@ SessionLocal = sessionmaker(bind=sync_engine, autoflush=False, autocommit=False)
 async_engine = create_async_engine(
     settings.async_database_url,
     pool_pre_ping=True,
-    pool_size=10,
-    max_overflow=20,
+    pool_size=settings.DB_POOL_SIZE,
+    max_overflow=settings.DB_MAX_OVERFLOW,
+    pool_recycle=1800,
 )
 AsyncSessionLocal = async_sessionmaker(
     bind=async_engine,

@@ -1,12 +1,14 @@
 import asyncio
 import logging
+import os
 from typing import Optional, List, Dict, Any
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, or_, desc, update, case
+from sqlalchemy import select, func, and_, or_, desc, update, case, exists
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm.attributes import flag_modified
 
+from app.config import settings
 from app.core.database import AsyncSessionLocal
 from app.models import (
     Account, Lead, Pipeline, Stage, AmoUser, Tag, LeadTag,
@@ -23,6 +25,8 @@ from app.modules.anomaly_deals.engine import (
 )
 
 logger = logging.getLogger("AnomalyService")
+
+ANOMALY_QC_WAIT_MAX_HOURS = max(1, int(os.getenv("ANOMALY_QC_WAIT_MAX_HOURS", "6")))
 
 
 def parse_date_param(d_str: Optional[str], is_end: bool = False) -> Optional[datetime]:
@@ -1049,9 +1053,14 @@ async def run_batch_audit(
         query = query.where(Lead.pipeline_id == pipeline_id)
 
     if not force_reanalyze:
-        # Исключаем уже проаудированные
-        audited_leads = select(DealAnomalyAudit.lead_id).where(DealAnomalyAudit.account_id == account_id)
-        query = query.where(Lead.id.not_in(audited_leads))
+        # Исключаем уже проаудированные через NOT EXISTS (использует idx_deal_anomaly_audits_acc_lead)
+        already_audited = exists(
+            select(1).where(
+                DealAnomalyAudit.account_id == account_id,
+                DealAnomalyAudit.lead_id == Lead.id,
+            )
+        )
+        query = query.where(~already_audited)
 
     # Сортируем последовательно от более старых к новым в пределах подтвержденного окна
     query = query.order_by(Lead.crm_closed_at.asc(), Lead.id.asc()).limit(limit)
@@ -1072,19 +1081,35 @@ async def run_batch_audit(
 
     for lead in leads:
         # 5. Защита синхронизации с контролем качества (QC Dependency Guard):
-        # Если у сделки есть звонки в статусе 'pending', пропускаем сделку и ждем завершения аудита звонков в QC!
-        pending_qc_stmt = select(func.count(QcCallEvaluation.id)).where(
+        # Если у сделки есть звонки в статусах 'raw', 'pending' или 'processing',
+        # пропускаем сделку и ждем QC (но не дольше ANOMALY_QC_WAIT_MAX_HOURS часов).
+        blocking_qc_stmt = select(
+            func.count(QcCallEvaluation.id),
+            func.min(func.coalesce(QcCallEvaluation.processing_started_at, QcCallEvaluation.created_at)),
+        ).where(
             QcCallEvaluation.account_id == account_id,
             QcCallEvaluation.lead_id == lead.id,
-            QcCallEvaluation.status == "pending"
+            QcCallEvaluation.status.in_(("pending", "raw", "processing")),
         )
-        pending_qc_count = (await session.execute(pending_qc_stmt)).scalar() or 0
-        if pending_qc_count > 0:
-            logger.info(f"Lead #{lead.id} has {pending_qc_count} pending QC call(s). Waiting for QC worker before anomaly audit.")
-            if lead.crm_closed_at:
-                if earliest_pending_qc_time is None or lead.crm_closed_at < earliest_pending_qc_time:
-                    earliest_pending_qc_time = lead.crm_closed_at
-            continue
+        blocking_qc_count, oldest_blocking_at = (await session.execute(blocking_qc_stmt)).one()
+        if blocking_qc_count and blocking_qc_count > 0:
+            if oldest_blocking_at is not None and oldest_blocking_at.tzinfo is None:
+                oldest_blocking_at = oldest_blocking_at.replace(tzinfo=timezone.utc)
+            wait_cutoff = now_utc - timedelta(hours=ANOMALY_QC_WAIT_MAX_HOURS)
+            if oldest_blocking_at is None or oldest_blocking_at >= wait_cutoff:
+                logger.info(
+                    f"Lead #{lead.id} has {blocking_qc_count} blocking QC call(s) "
+                    f"(raw/pending/processing). Waiting for QC worker before anomaly audit."
+                )
+                if lead.crm_closed_at:
+                    if earliest_pending_qc_time is None or lead.crm_closed_at < earliest_pending_qc_time:
+                        earliest_pending_qc_time = lead.crm_closed_at
+                continue
+            logger.warning(
+                f"Lead #{lead.id} has {blocking_qc_count} QC call(s) stuck since "
+                f"{oldest_blocking_at.isoformat()} (> {ANOMALY_QC_WAIT_MAX_HOURS}h cap). "
+                "Proceeding with anomaly audit using available data."
+            )
 
         p_id = lead.pipeline_id or 0
         if p_id not in benchmarks_cache:
@@ -1102,8 +1127,6 @@ async def run_batch_audit(
             force_ai=False,
         )
         processed_count += 1
-        if api_key:
-            await asyncio.sleep(2.0)
         if lead.crm_closed_at:
             if latest_processed_closed_at is None or lead.crm_closed_at > latest_processed_closed_at:
                 latest_processed_closed_at = lead.crm_closed_at
@@ -1126,8 +1149,26 @@ async def run_batch_audit(
 
 
 async def anomaly_background_worker():
-    """Фоновый воркер бэкенда для автоматического аудита аномалий по закрытым сделкам активных клиентов."""
-    logger.info("🚀 Anomaly Deals Background Worker started in Backend.")
+    """Фоновый воркер бэкенда для параллельного аудита аномалий по активным клиентам."""
+    concurrency = max(1, settings.ANOMALY_WORKER_CONCURRENCY)
+    sem = asyncio.Semaphore(concurrency)
+    logger.info(
+        f"🚀 Anomaly Deals Background Worker started in Backend "
+        f"(concurrency={concurrency}, qc_wait_cap={ANOMALY_QC_WAIT_MAX_HOURS}h)."
+    )
+
+    async def _audit_account(acc_id: int) -> None:
+        async with sem:
+            try:
+                async with AsyncSessionLocal() as acc_session:
+                    processed = await run_batch_audit(acc_session, acc_id, limit=10)
+                    if processed > 0:
+                        logger.info(f"Anomaly Worker: Account #{acc_id} audited {processed} deal(s).")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"Anomaly Worker error for account #{acc_id}: {e}", exc_info=True)
+
     while True:
         try:
             async with AsyncSessionLocal() as session:
@@ -1136,19 +1177,15 @@ async def anomaly_background_worker():
                     Account.sync_status == "active",
                     Account.backfill_status.in_(["done", "completed"]),
                 )
-                acc_ids = (await session.execute(acc_stmt)).scalars().all()
-                for acc_id in acc_ids:
-                    try:
-                        processed = await run_batch_audit(session, acc_id, limit=10)
-                        if processed > 0:
-                            logger.info(f"Anomaly Worker: Account #{acc_id} audited {processed} deal(s).")
-                    except Exception as e:
-                        logger.error(f"Anomaly Worker error for account #{acc_id}: {e}")
+                acc_ids = list((await session.execute(acc_stmt)).scalars().all())
+
+            if acc_ids:
+                await asyncio.gather(*(_audit_account(aid) for aid in acc_ids))
         except asyncio.CancelledError:
             logger.info("Anomaly Deals Background Worker stopped.")
             break
         except Exception as e:
-            logger.error(f"Anomaly Deals Background Worker iteration error: {e}")
+            logger.error(f"Anomaly Deals Background Worker iteration error: {e}", exc_info=True)
 
         await asyncio.sleep(30)
 

@@ -15,6 +15,8 @@ from app.sync.event_sync import (
 
 logger = logging.getLogger("DeltaSync")
 
+LEADS_COMMIT_CHUNK_SIZE = 40  # Stay safely below Postgres 64-savepoint subxact cache limit
+
 async def run_delta_sync(session: AsyncSession, account_id: int) -> bool:
     acc = (await session.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
     if not acc or not acc.encrypted_token or acc.status != "connected" or acc.sync_status == "stopped":
@@ -85,9 +87,11 @@ async def run_delta_sync(session: AsyncSession, account_id: int) -> bool:
                 break
             last_leads_first_id = current_first_id
 
-            for amo_lead in items:
+            for idx, amo_lead in enumerate(items, start=1):
                 await upsert_lead(session, account_id, amo_lead, ctx)
                 leads_count += 1
+                if idx % LEADS_COMMIT_CHUNK_SIZE == 0 and idx < len(items):
+                    await session.commit()
 
             if len(items) < 250:
                 break

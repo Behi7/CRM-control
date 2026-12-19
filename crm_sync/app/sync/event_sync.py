@@ -480,13 +480,27 @@ async def _process_status_changed_impl(
             .order_by(LeadStageHistory.entered_at.desc())
         )
         open_hist = (await session.execute(open_hist_stmt)).scalars().first()
-        if open_hist:
+        if open_hist and ts >= open_hist.entered_at:
             dur = max(0, int((ts - open_hist.entered_at).total_seconds()))
             await session.execute(
                 update(LeadStageHistory)
                 .where(LeadStageHistory.id == open_hist.id)
                 .values(exited_at=ts, duration_seconds=dur)
             )
+        elif open_hist and ts < open_hist.entered_at:
+            # Out-of-order older terminal event: do not close newer open interval backwards
+            prev_hist = (await session.execute(
+                select(LeadStageHistory)
+                .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.entered_at <= ts)
+                .order_by(LeadStageHistory.entered_at.desc())
+            )).scalars().first()
+            if prev_hist and (prev_hist.exited_at is None or prev_hist.exited_at > ts):
+                dur = max(0, int((ts - prev_hist.entered_at).total_seconds()))
+                await session.execute(
+                    update(LeadStageHistory)
+                    .where(LeadStageHistory.id == prev_hist.id)
+                    .values(exited_at=ts, duration_seconds=dur)
+                )
 
         term_status = "won" if status_after == 142 else "lost"
         if not lead.updated_at or ts >= lead.updated_at:
@@ -570,66 +584,100 @@ async def _process_status_changed_impl(
         )
         open_hist = (await session.execute(open_hist_stmt)).scalars().first()
 
-        if open_hist and open_hist.stage_id != stage_id:
-            dur = max(0, int((ts - open_hist.entered_at).total_seconds()))
-            await session.execute(
-                update(LeadStageHistory)
-                .where(LeadStageHistory.id == open_hist.id)
-                .values(exited_at=ts, duration_seconds=dur)
-            )
-
-            # Check for skips
-            from_stage = ctx.stage_objects.get(open_hist.stage_id)
-            to_stage = ctx.stage_objects.get(stage_id)
-
-            if from_stage and to_stage and from_stage["pipeline_id"] == to_stage["pipeline_id"]:
-                from_sort = from_stage.get("sort_order") if from_stage.get("sort_order") is not None else 0
-                to_sort = to_stage.get("sort_order") if to_stage.get("sort_order") is not None else 0
-                diff = to_sort - from_sort
-                if abs(diff) > 1:
-                    dir_str = "forward" if diff > 0 else "backward"
-                    lo = min(from_sort, to_sort)
-                    hi = max(from_sort, to_sort)
-
-                    # Intermediate stages
-                    between_stmt = select(Stage).where(
-                        Stage.pipeline_id == from_stage["pipeline_id"],
-                        Stage.sort_order > lo,
-                        Stage.sort_order < hi,
-                        Stage.is_archived.is_(False),
+        if open_hist and ts < open_hist.entered_at:
+            # Out-of-order older event (e.g. descending API pages flushed in sub-batches):
+            # Insert chronologically between prev_hist and next_hist without corrupting open_hist.
+            next_hist = (await session.execute(
+                select(LeadStageHistory)
+                .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.entered_at > ts)
+                .order_by(LeadStageHistory.entered_at.asc())
+            )).scalars().first()
+            prev_hist = (await session.execute(
+                select(LeadStageHistory)
+                .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.entered_at <= ts)
+                .order_by(LeadStageHistory.entered_at.desc())
+            )).scalars().first()
+            if not prev_hist or prev_hist.stage_id != stage_id:
+                if prev_hist and (prev_hist.exited_at is None or prev_hist.exited_at > ts):
+                    dur_prev = max(0, int((ts - prev_hist.entered_at).total_seconds()))
+                    await session.execute(
+                        update(LeadStageHistory)
+                        .where(LeadStageHistory.id == prev_hist.id)
+                        .values(exited_at=ts, duration_seconds=dur_prev)
                     )
-                    between_stages = (await session.execute(between_stmt)).scalars().all()
-
-                    for sk in between_stages:
-                        skip_stmt = insert(LeadStageSkip).values(
-                            account_id=account_id,
-                            lead_id=lead.id,
-                            pipeline_id=from_stage["pipeline_id"],
-                            from_stage_id=from_stage["id"],
-                            to_stage_id=to_stage["id"],
-                            skipped_stage_id=sk.id,
-                            transition_at=ts,
-                            direction=dir_str,
-                            source_event_id=ev_id,
-                        ).on_conflict_do_nothing()
-                        await session.execute(skip_stmt)
-
-        # Create new open interval
-        if not open_hist or open_hist.stage_id != stage_id:
-            await session.execute(
-                update(LeadStageHistory)
-                .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.exited_at.is_(None))
-                .values(exited_at=ts, duration_seconds=0)
-            )
-            await session.execute(
-                insert(LeadStageHistory).values(
-                    lead_id=lead.id,
-                    stage_id=stage_id,
-                    entered_at=ts,
-                    exited_at=None,
-                    source_event_id=ev_id,
+                next_entered = next_hist.entered_at if next_hist else open_hist.entered_at
+                dur_new = max(0, int((next_entered - ts).total_seconds()))
+                await session.execute(
+                    insert(LeadStageHistory).values(
+                        lead_id=lead.id,
+                        stage_id=stage_id,
+                        entered_at=ts,
+                        exited_at=next_entered,
+                        duration_seconds=dur_new,
+                        source_event_id=ev_id,
+                    )
                 )
-            )
+        else:
+            if open_hist and open_hist.stage_id != stage_id:
+                dur = max(0, int((ts - open_hist.entered_at).total_seconds()))
+                await session.execute(
+                    update(LeadStageHistory)
+                    .where(LeadStageHistory.id == open_hist.id)
+                    .values(exited_at=ts, duration_seconds=dur)
+                )
+
+                # Check for skips
+                from_stage = ctx.stage_objects.get(open_hist.stage_id)
+                to_stage = ctx.stage_objects.get(stage_id)
+
+                if from_stage and to_stage and from_stage["pipeline_id"] == to_stage["pipeline_id"]:
+                    from_sort = from_stage.get("sort_order") if from_stage.get("sort_order") is not None else 0
+                    to_sort = to_stage.get("sort_order") if to_stage.get("sort_order") is not None else 0
+                    diff = to_sort - from_sort
+                    if abs(diff) > 1:
+                        dir_str = "forward" if diff > 0 else "backward"
+                        lo = min(from_sort, to_sort)
+                        hi = max(from_sort, to_sort)
+
+                        # Intermediate stages
+                        between_stmt = select(Stage).where(
+                            Stage.pipeline_id == from_stage["pipeline_id"],
+                            Stage.sort_order > lo,
+                            Stage.sort_order < hi,
+                            Stage.is_archived.is_(False),
+                        )
+                        between_stages = (await session.execute(between_stmt)).scalars().all()
+
+                        for sk in between_stages:
+                            skip_stmt = insert(LeadStageSkip).values(
+                                account_id=account_id,
+                                lead_id=lead.id,
+                                pipeline_id=from_stage["pipeline_id"],
+                                from_stage_id=from_stage["id"],
+                                to_stage_id=to_stage["id"],
+                                skipped_stage_id=sk.id,
+                                transition_at=ts,
+                                direction=dir_str,
+                                source_event_id=ev_id,
+                            ).on_conflict_do_nothing()
+                            await session.execute(skip_stmt)
+
+            # Create new open interval
+            if not open_hist or open_hist.stage_id != stage_id:
+                await session.execute(
+                    update(LeadStageHistory)
+                    .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.exited_at.is_(None))
+                    .values(exited_at=ts, duration_seconds=0)
+                )
+                await session.execute(
+                    insert(LeadStageHistory).values(
+                        lead_id=lead.id,
+                        stage_id=stage_id,
+                        entered_at=ts,
+                        exited_at=None,
+                        source_event_id=ev_id,
+                    )
+                )
 
         # Update lead current status only if event is newer than current state in DB
         if not lead.updated_at or ts >= lead.updated_at:
@@ -714,7 +762,7 @@ async def _process_lead_deleted_impl(session: AsyncSession, account_id: int, eve
         .order_by(LeadStageHistory.entered_at.desc())
     )
     open_hist = (await session.execute(open_hist_stmt)).scalars().first()
-    if open_hist:
+    if open_hist and ts >= open_hist.entered_at:
         dur = max(0, int((ts - open_hist.entered_at).total_seconds()))
         await session.execute(
             update(LeadStageHistory)

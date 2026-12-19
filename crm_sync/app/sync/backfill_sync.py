@@ -16,6 +16,40 @@ from app.sync.event_sync import (
 
 logger = logging.getLogger("BackfillSync")
 
+LEADS_COMMIT_CHUNK_SIZE = 40  # Stay safely below Postgres 64-savepoint subxact cache limit
+EVENTS_FLUSH_EVERY_PAGES = 10  # Bound memory (~1,000 events) instead of buffering 50k raw dicts
+
+
+async def _flush_event_groups(
+    session: AsyncSession,
+    account_id: int,
+    subdomain: str,
+    base_domain: str,
+    token: str,
+    event_groups: Dict[Any, List[Dict[str, Any]]],
+    ctx,
+    window_lead_ids: set,
+) -> None:
+    if not event_groups:
+        return
+
+    for lead_ext_id, ev_list in event_groups.items():
+        ev_list.sort(key=lambda x: (x.get("created_at", 0), str(x.get("id", ""))))
+        for ev in ev_list:
+            ev_type = ev.get("type")
+            if ev_type == "lead_status_changed":
+                await process_status_changed(session, account_id, subdomain, base_domain, token, ev, ctx)
+            elif ev_type == "lead_deleted":
+                await process_lead_deleted(session, account_id, ev)
+            elif ev_type == "lead_restored":
+                await process_lead_restored(session, account_id, ev)
+
+        window_lead_ids.add(str(lead_ext_id))
+        # Commit per lead to release savepoints and prevent subtrans SLRU exhaustion
+        await session.commit()
+
+    event_groups.clear()
+
 async def run_backfill(session: AsyncSession, account_id: int) -> bool:
     acc = (await session.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
     if not acc or not acc.encrypted_token or acc.status != "connected" or acc.sync_status == "stopped":
@@ -145,9 +179,11 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                     break
                 last_leads_first_id = current_first_id
 
-                for amo_lead in items:
+                for idx, amo_lead in enumerate(items, start=1):
                     await upsert_lead(session, account_id, amo_lead, ctx)
                     total_leads += 1
+                    if idx % LEADS_COMMIT_CHUNK_SIZE == 0 and idx < len(items):
+                        await session.commit()
 
                 # Persist progress in backfill_cursor
                 next_cursor = {
@@ -202,7 +238,9 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
         while window_from < now_sec:
             window_to = min(window_from + slice_sec, now_sec)
             page = 1
+            pages_in_batch = 0
             event_groups = defaultdict(list)
+            window_lead_ids: set = set()
             last_events_first_id = None
 
             while page <= MAX_EVENTS_PAGES:
@@ -261,8 +299,31 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                 last_events_first_id = current_first_id
 
                 for ev in items:
-                    event_groups[ev["entity_id"]].append(ev)
+                    entity_id = ev.get("entity_id")
+                    if entity_id is not None:
+                        event_groups[entity_id].append(ev)
                     total_events += 1
+                pages_in_batch += 1
+
+                if pages_in_batch >= EVENTS_FLUSH_EVERY_PAGES:
+                    await _flush_event_groups(
+                        session, account_id, acc.subdomain, acc.base_domain, token,
+                        event_groups, ctx, window_lead_ids,
+                    )
+                    pages_in_batch = 0
+                    # Keep window_from at the start of this window until it completes;
+                    # ProcessedCrmEvent deduplicates already-flushed events on resume.
+                    await session.execute(
+                        update(Account).where(Account.id == account_id).values(
+                            backfill_cursor={
+                                "stage": "events",
+                                "window_from": window_from,
+                                "total_leads": total_leads,
+                                "total_events": total_events,
+                            }
+                        )
+                    )
+                    await session.commit()
 
                 links = data.get("_links", {})
                 if len(items) < 100 or not links.get("next", {}).get("href"):
@@ -275,25 +336,22 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                     f"in window {window_from}-{window_to} for account {account_id}"
                 )
 
-            for lead_id, ev_list in event_groups.items():
-                ev_list.sort(key=lambda x: (x.get("created_at", 0), str(x.get("id", ""))))
-                for ev in ev_list:
-                    ev_type = ev.get("type")
-                    if ev_type == "lead_status_changed":
-                        await process_status_changed(session, account_id, acc.subdomain, acc.base_domain, token, ev, ctx)
-                    elif ev_type == "lead_deleted":
-                        await process_lead_deleted(session, account_id, ev)
-                    elif ev_type == "lead_restored":
-                        await process_lead_restored(session, account_id, ev)
+            # Flush remaining events in this window
+            await _flush_event_groups(
+                session, account_id, acc.subdomain, acc.base_domain, token,
+                event_groups, ctx, window_lead_ids,
+            )
 
-                # Fallback interval check
+            # Fallback interval check once per touched lead in the completed window
+            for lead_idx, lead_ext_id in enumerate(window_lead_ids, start=1):
                 lead_row = (await session.execute(
-                    select(Lead).where(Lead.account_id == account_id, Lead.external_id == str(lead_id))
+                    select(Lead).where(Lead.account_id == account_id, Lead.external_id == lead_ext_id)
                 )).scalar_one_or_none()
                 if lead_row:
                     await create_fallback_interval(session, lead_row.id)
-
-                # Commit per lead to release savepoints and prevent subtrans SLRU exhaustion
+                if lead_idx % LEADS_COMMIT_CHUNK_SIZE == 0:
+                    await session.commit()
+            if window_lead_ids:
                 await session.commit()
 
             window_from = window_to
@@ -308,30 +366,55 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
             )
             await session.commit()
 
-        # 4.1 Sync historical calls and tasks
+        # 4.1 Sync historical calls and tasks (do not re-run leads+events if only these fail)
+        partial_errors: List[str] = []
         try:
             from app.sync.calls_sync import run_calls_sync
-            from app.sync.tasks_sync import run_tasks_sync
-            await run_calls_sync(session, account_id)
-            await run_tasks_sync(session, account_id)
+            calls_ok = await run_calls_sync(session, account_id)
+            if not calls_ok:
+                partial_errors.append("calls")
         except Exception as e:
-            logger.warning(f"Non-critical: calls/tasks sync during backfill failed: {e}")
+            logger.warning(f"Calls sync during backfill failed for account {account_id}: {e}")
+            partial_errors.append("calls")
 
-        # 5. Mark backfill complete
+        try:
+            from app.sync.tasks_sync import run_tasks_sync
+            tasks_ok = await run_tasks_sync(session, account_id)
+            if not tasks_ok:
+                partial_errors.append("tasks")
+        except Exception as e:
+            logger.warning(f"Tasks sync during backfill failed for account {account_id}: {e}")
+            partial_errors.append("tasks")
+
+        backfill_err_msg = None
+        backfill_err_at = None
+        if partial_errors:
+            backfill_err_msg = (
+                f"Partial backfill: {', '.join(partial_errors)} sync incomplete "
+                "(will retry in delta lane)"
+            )
+            backfill_err_at = datetime.now(timezone.utc)
+            logger.warning(f"Account {account_id}: {backfill_err_msg}")
+
+        # 5. Mark backfill complete (leads+events succeeded; incomplete calls/tasks remain eligible for delta retry)
         await session.execute(
             update(Account)
             .where(Account.id == account_id)
             .values(
                 backfill_status="done",
-                backfill_error=None,
-                backfill_error_at=None,
+                backfill_error=backfill_err_msg,
+                backfill_error_at=backfill_err_at,
                 backfill_cursor=None,
                 last_synced_at=now_utc,
                 token_status="active",
             )
         )
         await session.commit()
-        logger.info(f"Historical backfill successfully finished for account {account_id}! Processed {total_leads} leads, {total_events} events.")
+        logger.info(
+            f"Historical backfill finished for account {account_id}! "
+            f"Processed {total_leads} leads, {total_events} events"
+            f"{f' ({backfill_err_msg})' if backfill_err_msg else ''}."
+        )
         return True
 
     except Exception as e:

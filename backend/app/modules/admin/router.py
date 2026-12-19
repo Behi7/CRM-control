@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 import httpx
@@ -180,7 +181,7 @@ async def create_account(dto: CreateAccountDto, db: AsyncSession = Depends(get_d
         raise HTTPException(status_code=409, detail="Email already exists")
 
     encrypted_token = encrypt_token(clean_token)
-    pw_hash = hash_password(dto.password)
+    pw_hash = await asyncio.to_thread(hash_password, dto.password)
 
     token_expires_at = None
     if dto.tokenExpiresAt:
@@ -302,7 +303,7 @@ async def patch_account(account_id: int, dto: PatchAccountDto, db: AsyncSession 
             user_pw = dto.password.strip() if dto.password and dto.password.strip() else "changeme123456"
             new_viewer = User(
                 email=user_email,
-                password_hash=hash_password(user_pw),
+                password_hash=await asyncio.to_thread(hash_password, user_pw),
                 role="viewer",
                 account_id=acc.id,
             )
@@ -312,7 +313,7 @@ async def patch_account(account_id: int, dto: PatchAccountDto, db: AsyncSession 
         if dto.email:
             viewer.email = dto.email.strip().lower()
         if dto.password and dto.password.strip():
-            viewer.password_hash = hash_password(dto.password.strip())
+            viewer.password_hash = await asyncio.to_thread(hash_password, dto.password.strip())
 
     await db.commit()
     return serialize_account(acc)
