@@ -577,11 +577,9 @@ def _draw_card_header(
     _line(draw, PAD, 68, CARD_W - PAD, 68, BORDER, 1.2)
 
 
-def _draw_footer(draw: ImageDraw.ImageDraw, brand_name: str, date_label: Optional[str] = None) -> None:
+def _draw_footer(draw: ImageDraw.ImageDraw, brand_name: str) -> None:
     _line(draw, PAD, 552, CARD_W - PAD, 552, BORDER, 1.0)
     _text(draw, PAD, 570, brand_name, 12.5, TEXT_MUTED, bold=True, anchor_y="m")
-    if date_label:
-        _text(draw, CARD_W - PAD, 570, date_label, 12.5, TEXT_MUTED, align="right", anchor_y="m")
 
 
 def _draw_progress_bar(
@@ -880,7 +878,7 @@ def render_manager_crm_card(
             _text(draw, xr - 14, fy + 24, f"{fill_pct:.0f}%", 24, fields_col, bold=True, align="right", anchor_y="m")
             _draw_progress_bar(draw, px + 14, fy + 66, pw - 28, 12, fill_pct, fields_bar, TRACK)
 
-    _draw_footer(draw, brand_name, period_label)
+    _draw_footer(draw, brand_name)
     return img
 
 
@@ -1049,7 +1047,7 @@ def render_manager_modules_card(
             _draw_icon(img, ico, tx + tw / 2.0, ty + 46, 20, fg)
             _text(draw, tx + tw / 2.0, ty + 84, lbl, 14, TEXT_SECONDARY, bold=True, align="center", anchor_y="m")
             _text(draw, tx + tw / 2.0, ty + 148, val, 52, fg, bold=True, align="center", anchor_y="m")
-        _draw_footer(draw, brand_name, period_label)
+        _draw_footer(draw, brand_name)
         return img
 
     # Two-column executive QC split inside unified bounds (y=82..540)
@@ -1257,7 +1255,7 @@ def render_manager_modules_card(
             _text(draw, sx + 36, sy + sh / 2.0, lbl, 12, TEXT_MUTED, bold=True, anchor_y="m")
             _text(draw, sx + sw - 18, sy + sh / 2.0, val, 22, col, bold=True, align="right", anchor_y="m")
 
-    _draw_footer(draw, brand_name, period_label)
+    _draw_footer(draw, brand_name)
     return img
 
 
@@ -1311,7 +1309,7 @@ def render_loss_reasons_card(
     if rem > 0:
         _text(draw, PAD, 526, L["more_count"](rem), 12.5, TEXT_MUTED, bold=True)
 
-    _draw_footer(draw, brand_name, period_label)
+    _draw_footer(draw, brand_name)
     return img
 
 
@@ -1426,7 +1424,7 @@ def render_qc_continuation_page(
             for li, line in enumerate(lines):
                 _text(draw, x + 40, sy + li * lg, line, 12.2, TEXT, bold=True, anchor_y="m")
 
-    _draw_footer(draw, brand_name, period_label)
+    _draw_footer(draw, brand_name)
     return img
 
 
