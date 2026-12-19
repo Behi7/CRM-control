@@ -33,6 +33,7 @@ import {
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ManagerCallsRadarModal from './ManagerCallsRadarModal';
 import QcSoftUpsellBanner from './QcSoftUpsellBanner';
+import type { ExportPreset } from '../utils/export/types';
 
 interface ManagerProfileKpisProps {
   manager: ManagerOverviewItem;
@@ -42,7 +43,7 @@ interface ManagerProfileKpisProps {
   anomalyAvailable: boolean;
   anomalyVisibility?: number;
   onOpenQc?: () => void;
-  onExportManager?: (managerId: number) => void;
+  onExportManager?: (managerId: number, preset?: ExportPreset) => void;
 }
 
 interface MetricCellProps {
@@ -608,9 +609,9 @@ export default function ManagerProfileKpis({
           onClose={() => setRadarOpen(false)}
           onExportManager={
             onExportManager
-              ? (id) => {
+              ? (id, preset) => {
                   setRadarOpen(false);
-                  onExportManager(id);
+                  onExportManager(id, preset);
                 }
               : undefined
           }

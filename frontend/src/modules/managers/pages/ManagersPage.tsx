@@ -23,6 +23,7 @@ import ManagersTeamTable from '../components/ManagersTeamTable';
 import ManagersTeamCharts from '../components/ManagersTeamCharts';
 import ManagerProfileView from '../components/ManagerProfileView';
 import ExportManagersModal from '../components/ExportManagersModal';
+import type { ExportPreset } from '../utils/export/types';
 
 export default function ManagersPage() {
   const { t } = useLanguage();
@@ -38,7 +39,7 @@ export default function ManagersPage() {
 
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchText, setSearchText] = useState('');
-  const [exportIds, setExportIds] = useState<number[] | null>(null);
+  const [exportState, setExportState] = useState<{ ids: number[]; preset?: ExportPreset } | null>(null);
 
   const accountsQuery = useQuery({
     queryKey: ['sidebar-accounts', role],
@@ -186,7 +187,7 @@ export default function ManagersPage() {
           {filteredManagers.length > 0 && (
             <button
               type="button"
-              onClick={() => setExportIds(filteredManagers.map((m) => m.managerId))}
+              onClick={() => setExportState({ ids: filteredManagers.map((m) => m.managerId), preset: 'team_and_managers' })}
               className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
             >
               <Download size={15} className="text-slate-500 dark:text-slate-400" />
@@ -246,8 +247,8 @@ export default function ManagersPage() {
           anomalyVisibility={anomalyVisibility}
           onBack={() => handleSelectManager(null)}
           onSelectManager={(id) => handleSelectManager(id)}
-          onExport={() => setExportIds([selectedManager.managerId])}
-          onExportManager={(id) => setExportIds([id])}
+          onExport={() => setExportState({ ids: [selectedManager.managerId], preset: 'managers_only' })}
+          onExportManager={(id, preset) => setExportState({ ids: [id], preset: preset ?? 'managers_only' })}
           onOpenQc={handleOpenQc}
         />
       ) : (
@@ -331,7 +332,7 @@ export default function ManagersPage() {
               qcAvailable={!!data?.qcAvailable}
               anomalyAvailable={!!data?.anomalyAvailable}
               onSelectManager={(id) => handleSelectManager(id)}
-              onExportManager={(id) => setExportIds([id])}
+              onExportManager={(id) => setExportState({ ids: [id], preset: 'managers_only' })}
             />
           </section>
 
@@ -343,15 +344,16 @@ export default function ManagersPage() {
         </>
       )}
 
-      {exportIds !== null && data && (
+      {exportState !== null && data && (
         <ExportManagersModal
           managers={allManagers}
-          initialSelectedIds={exportIds}
+          initialSelectedIds={exportState.ids}
+          initialPreset={exportState.preset}
           qcAvailable={data.qcAvailable}
           anomalyAvailable={data.anomalyAvailable}
           accountName={data.accountName}
           periodLabel={periodLabel}
-          onClose={() => setExportIds(null)}
+          onClose={() => setExportState(null)}
         />
       )}
     </div>

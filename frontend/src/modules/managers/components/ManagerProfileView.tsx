@@ -15,6 +15,7 @@ import { useFilterContext } from '../../../shared/context/FilterContext';
 import ManagerProfileKpis from './ManagerProfileKpis';
 import ManagerDynamicsChart from './ManagerDynamicsChart';
 import ManagerProfileLists from './ManagerProfileLists';
+import type { ExportPreset } from '../utils/export/types';
 
 interface ManagerProfileViewProps {
   accountId: number;
@@ -27,7 +28,7 @@ interface ManagerProfileViewProps {
   onBack: () => void;
   onSelectManager: (managerId: number) => void;
   onExport: () => void;
-  onExportManager?: (managerId: number) => void;
+  onExportManager?: (managerId: number, preset?: ExportPreset) => void;
   onOpenQc?: () => void;
 }
 
