@@ -290,10 +290,10 @@ export function drawCleanTile(
   // Label
   setFont(ctx, labelSize, 600);
   ctx.fillStyle = PALETTE.textMuted;
-  ctx.fillText(ellipsize(ctx, tile.label, maxW), x + padX, y + (h >= 150 ? 44 : 38));
+  ctx.fillText(ellipsize(ctx, tile.label, maxW), x + padX, y + (h >= 200 ? 52 : h >= 150 ? 44 : 38));
 
   // Big primary value (auto-fit down to minimum 32px!)
-  let valSize = opts?.valueSize ?? (h >= 150 ? 46 : 40);
+  let valSize = opts?.valueSize ?? (h >= 200 ? 50 : h >= 150 ? 46 : 40);
   setFont(ctx, valSize, 800);
   while (valSize > 32 && ctx.measureText(tile.value).width > maxW) {
     valSize -= 2;
@@ -308,7 +308,9 @@ export function drawCleanTile(
       ? PALETTE.good
       : PALETTE.text;
   ctx.fillStyle = valColor;
-  const valY = tile.subtitle ? y + (h >= 150 ? 106 : 86) : y + Math.round(h * 0.68);
+  const valY = tile.subtitle
+    ? y + (h >= 200 ? 124 : h >= 150 ? 106 : 86)
+    : y + Math.round(h * 0.68);
   ctx.fillText(ellipsize(ctx, tile.value, maxW), x + padX, valY);
 
   // Optional clean subtitle (strictly >= 18px)
@@ -323,7 +325,7 @@ export function drawCleanTile(
         ? PALETTE.good
         : PALETTE.textMuted;
     ctx.fillStyle = subColor;
-    ctx.fillText(ellipsize(ctx, tile.subtitle, maxW), x + padX, y + h - (h >= 150 ? 28 : 20));
+    ctx.fillText(ellipsize(ctx, tile.subtitle, maxW), x + padX, y + h - (h >= 200 ? 36 : h >= 150 ? 28 : 20));
   }
 }
 

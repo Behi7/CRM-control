@@ -30,22 +30,22 @@ export function renderManagerCrmCard(
   drawCardBase(ctx);
 
   // Header
-  let y = 52;
+  let y = 56;
   setFont(ctx, 18, 700);
   const pillEstW = Math.ceil(ctx.measureText(data.statusLabel).width + 48);
 
-  setFont(ctx, 38, 800);
+  setFont(ctx, 40, 800);
   ctx.fillStyle = PALETTE.text;
   ctx.fillText(
     ellipsize(ctx, data.managerName, INNER_WIDTH - pillEstW - 20),
     CARD_PAD,
-    y + 28
+    y + 30
   );
 
   // Single clean status pill aligned right
-  drawStatusPill(ctx, CARD_WIDTH - CARD_PAD - pillEstW, y - 4, data.statusLabel, data.overallStatus);
+  drawStatusPill(ctx, CARD_WIDTH - CARD_PAD - pillEstW, y - 2, data.statusLabel, data.overallStatus);
 
-  y += 60;
+  y += 64;
   setFont(ctx, 20, 500);
   ctx.fillStyle = PALETTE.textMuted;
   ctx.fillText(ellipsize(ctx, data.periodLabel, INNER_WIDTH), CARD_PAD, y);
@@ -68,18 +68,18 @@ export function renderManagerCrmCard(
   }
 
   const showLoss = sections.lossReasons && data.lossReasons.length > 0;
-  y += 38;
+  y += 44;
 
-  // Dynamic spacious 2-column grid (6 tiles default -> 348 × 174px each)
+  // Dynamic spacious 2-column grid (default 6 tiles WITHOUT loss reasons -> 348 × 214px each!)
   if (tiles.length > 0) {
     const gapX = 24;
-    const gapY = 20;
+    const gapY = 24;
     const cols = tiles.length === 1 ? 1 : 2;
     const rows = Math.ceil(tiles.length / cols);
     const tileW = (INNER_WIDTH - gapX * (cols - 1)) / cols;
-    const maxGridH = showLoss ? 566 : 720;
+    const maxGridH = showLoss ? 560 : 704;
     const rawTileH = Math.floor((maxGridH - gapY * (rows - 1)) / rows);
-    const tileH = Math.min(rows <= 2 ? 210 : 174, Math.max(152, rawTileH));
+    const tileH = Math.min(rows <= 2 ? 250 : 216, Math.max(152, rawTileH));
 
     tiles.forEach((tile, idx) => {
       const col = idx % cols;
@@ -87,8 +87,8 @@ export function renderManagerCrmCard(
       const tx = CARD_PAD + col * (tileW + gapX);
       const ty = y + row * (tileH + gapY);
       drawCleanTile(ctx, tx, ty, tileW, tileH, tile, {
-        valueSize: tileH >= 165 ? 46 : 42,
-        labelSize: 18,
+        valueSize: tileH >= 200 ? 50 : tileH >= 165 ? 46 : 42,
+        labelSize: tileH >= 200 ? 20 : 18,
       });
     });
 
