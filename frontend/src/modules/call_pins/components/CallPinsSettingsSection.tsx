@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -26,6 +26,45 @@ export interface CallPinEditableField extends CallPinTemplateField {
 
 export function createCallPinFieldUid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function resolveCallPinTargetLang(
+  outputLanguage: CallPinOutputLanguage,
+  uiLang: string
+): 'ru' | 'uz' {
+  if (outputLanguage === 'uz') return 'uz';
+  if (outputLanguage === 'ru') return 'ru';
+  return uiLang === 'uz' ? 'uz' : 'ru';
+}
+
+export function remapCallPinFieldLabels(
+  fields: CallPinEditableField[],
+  presets: CallPinPreset[],
+  targetLang: 'ru' | 'uz'
+): CallPinEditableField[] {
+  if (!fields.length || !presets.length) return fields;
+  const labelMap = new Map<string, { ru: string; uz: string }>();
+  for (const preset of presets) {
+    for (const f of preset.fields) {
+      const pair = { ru: f.label, uz: f.labelUz };
+      const ruKey = `${f.key}::${f.label.trim().toLowerCase()}`;
+      const uzKey = `${f.key}::${f.labelUz.trim().toLowerCase()}`;
+      if (!labelMap.has(ruKey)) labelMap.set(ruKey, pair);
+      if (!labelMap.has(uzKey)) labelMap.set(uzKey, pair);
+    }
+  }
+
+  let changed = false;
+  const next = fields.map((field) => {
+    const rawLabel = (field.label || '').trim();
+    const pair = labelMap.get(`${field.key}::${rawLabel.toLowerCase()}`);
+    if (!pair) return field;
+    const desired = targetLang === 'uz' ? pair.uz : pair.ru;
+    if (desired === field.label) return field;
+    changed = true;
+    return { ...field, label: desired };
+  });
+  return changed ? next : fields;
 }
 
 interface CallPinsSettingsSectionProps {
@@ -76,6 +115,18 @@ export default function CallPinsSettingsSection({
 
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [secretErr, setSecretErr] = useState('');
+  const prevLangRef = useRef(lang);
+
+  useEffect(() => {
+    if (prevLangRef.current === lang) return;
+    prevLangRef.current = lang;
+    if (outputLanguage !== 'auto') return;
+    const targetLang = resolveCallPinTargetLang(outputLanguage, lang);
+    const remapped = remapCallPinFieldLabels(templateFields, presets, targetLang);
+    if (remapped !== templateFields) {
+      onTemplateFieldsChange(remapped);
+    }
+  }, [lang, outputLanguage, templateFields, presets, onTemplateFieldsChange]);
 
   const regenerateSecretMut = useMutation({
     mutationFn: () => callPinsApi.updateSettings(accountId, { regenerateSecret: true }),
@@ -90,12 +141,22 @@ export default function CallPinsSettingsSection({
     },
   });
 
+  const handleOutputLanguageSelect = (nextLang: CallPinOutputLanguage) => {
+    onOutputLanguageChange(nextLang);
+    const targetLang = resolveCallPinTargetLang(nextLang, lang);
+    const remapped = remapCallPinFieldLabels(templateFields, presets, targetLang);
+    if (remapped !== templateFields) {
+      onTemplateFieldsChange(remapped);
+    }
+  };
+
   const handleApplyPreset = (preset: CallPinPreset) => {
+    const targetLang = resolveCallPinTargetLang(outputLanguage, lang);
     onTemplateFieldsChange(
       preset.fields.map((f) => ({
         _uid: createCallPinFieldUid(),
         key: f.key,
-        label: isUz ? f.labelUz : f.label,
+        label: targetLang === 'uz' ? f.labelUz : f.label,
         instruction: f.instruction,
       }))
     );
@@ -215,7 +276,7 @@ export default function CallPinsSettingsSection({
               <button
                 key={opt.id}
                 type="button"
-                onClick={() => onOutputLanguageChange(opt.id)}
+                onClick={() => handleOutputLanguageSelect(opt.id)}
                 className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                   outputLanguage === opt.id
                     ? 'bg-white dark:bg-slate-800 text-purple-700 dark:text-purple-300 shadow-xs border border-slate-200/80 dark:border-slate-700'

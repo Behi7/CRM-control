@@ -28,6 +28,8 @@ import RulesSettingsTab from '../modules/quality_control/components/RulesSetting
 import TopicsSection from '../modules/telegram_bots/components/TopicsSection';
 import CallPinsSettingsSection, {
   createCallPinFieldUid,
+  remapCallPinFieldLabels,
+  resolveCallPinTargetLang,
   type CallPinEditableField,
 } from '../modules/call_pins/components/CallPinsSettingsSection';
 import { callPinsApi, type CallPinOutputLanguage } from '../modules/call_pins/api/callPins.api';
@@ -352,21 +354,27 @@ export default function AiSettingsModal({
     }
 
     setCallPinsAutoPostToCrm(data.autoPostToCrm);
-    setCallPinsOutputLanguage(data.outputLanguage || 'auto');
+    const loadedOutputLang = data.outputLanguage || 'auto';
+    setCallPinsOutputLanguage(loadedOutputLang);
     setCallPinsMinDurationSec(data.minDurationSec || 30);
     setCallPinsAiModel(data.aiModel || '');
+    const hydratedFields: CallPinEditableField[] = (data.templateFields || []).map((f) => ({
+      _uid: createCallPinFieldUid(),
+      key: f.key,
+      label: f.label,
+      instruction: f.instruction || '',
+    }));
     setCallPinsTemplateFields(
-      (data.templateFields || []).map((f) => ({
-        _uid: createCallPinFieldUid(),
-        key: f.key,
-        label: f.label,
-        instruction: f.instruction || '',
-      }))
+      remapCallPinFieldLabels(
+        hydratedFields,
+        data.presets || [],
+        resolveCallPinTargetLang(loadedOutputLang, lang)
+      )
     );
     setCallPinsSystemPrompt(data.systemPrompt || '');
     setCallPinsWebhookUrl(data.webhookUrl ?? null);
     callPinsHydratedForAccountRef.current = accountId;
-  }, [callPinsSettingsQuery.data, accountId, callPinsWebhookUrl]);
+  }, [callPinsSettingsQuery.data, accountId, callPinsWebhookUrl, lang]);
 
   useEffect(() => {
     if (settingsQuery.data) {

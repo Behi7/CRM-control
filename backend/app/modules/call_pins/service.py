@@ -119,12 +119,12 @@ DEFAULT_TEMPLATE_FIELDS: List[Dict[str, str]] = [
     for f in NICHE_PRESETS[0]["fields"]
 ]
 
-_PRESET_LABEL_UZ_BY_KEY: Dict[str, str] = {}
-_PRESET_LABEL_RU_BY_KEY: Dict[str, str] = {}
+_PRESET_LABEL_PAIRS: Dict[Tuple[str, str], Dict[str, str]] = {}
 for _preset in NICHE_PRESETS:
     for _f in _preset["fields"]:
-        _PRESET_LABEL_UZ_BY_KEY.setdefault(_f["key"], _f["labelUz"])
-        _PRESET_LABEL_RU_BY_KEY.setdefault(_f["key"], _f["label"])
+        _pair = {"ru": _f["label"], "uz": _f["labelUz"]}
+        _PRESET_LABEL_PAIRS.setdefault((_f["key"], _f["label"].strip().lower()), _pair)
+        _PRESET_LABEL_PAIRS.setdefault((_f["key"], _f["labelUz"].strip().lower()), _pair)
 
 _FIELD_SYMBOLS: Dict[str, str] = {
     "request": "▸",
@@ -344,9 +344,9 @@ def _resolve_note_language(pin_data: Dict[str, Any], output_language: str) -> st
 def _resolve_field_label(spec: Dict[str, str], lang: str) -> str:
     key = spec["key"]
     raw_label = str(spec.get("label") or key).strip()
-    if lang == "uz":
-        if key in _PRESET_LABEL_UZ_BY_KEY and raw_label == _PRESET_LABEL_RU_BY_KEY.get(key):
-            return _PRESET_LABEL_UZ_BY_KEY[key]
+    pair = _PRESET_LABEL_PAIRS.get((key, raw_label.lower()))
+    if pair and lang in ("ru", "uz"):
+        return pair[lang]
     return raw_label
 
 
