@@ -2,16 +2,34 @@ from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
+class CallPinPresetFieldDto(BaseModel):
+    key: str
+    label: str
+    labelUz: str
+    instruction: str
+
+
+class CallPinPresetDto(BaseModel):
+    key: str
+    nameRu: str
+    nameUz: str
+    descriptionRu: str
+    descriptionUz: str
+    fields: List[CallPinPresetFieldDto] = Field(default_factory=list)
+
+
 class CallPinsSettingsDto(BaseModel):
     accountId: int
     isEnabled: bool = False
     visibilityLevel: int = 1
     autoPostToCrm: bool = True
+    outputLanguage: str = "auto"
     aiModel: str = ""
     effectiveAiModel: str = "gemini-2.5-flash"
     minDurationSec: int = 30
     disabledPipelineIds: List[int] = Field(default_factory=list)
     templateFields: List[Dict[str, str]] = Field(default_factory=list)
+    presets: List[CallPinPresetDto] = Field(default_factory=list)
     systemPrompt: Optional[str] = None
     startedAt: Optional[str] = None
     webhookUrl: Optional[str] = None
@@ -22,10 +40,11 @@ class UpdateCallPinsSettingsDto(BaseModel):
     isEnabled: Optional[bool] = None
     visibilityLevel: Optional[int] = None
     autoPostToCrm: Optional[bool] = None
+    outputLanguage: Optional[str] = None
     aiModel: Optional[str] = None
     minDurationSec: Optional[int] = None
     disabledPipelineIds: Optional[List[int]] = None
-    templateFields: Optional[List[Dict[str, str]]] = None
+    templateFields: Optional[List[Dict[str, Any]]] = None
     systemPrompt: Optional[str] = None
     regenerateSecret: Optional[bool] = None
 
@@ -44,6 +63,7 @@ class CallPinItemDto(BaseModel):
     status: str
     skipReason: Optional[str] = None
     sourceMode: Optional[str] = None
+    language: Optional[str] = None
     title: Optional[str] = None
     isMeaningful: Optional[bool] = None
     pinData: Optional[Dict[str, Any]] = None

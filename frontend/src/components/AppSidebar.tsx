@@ -18,6 +18,7 @@ import {
   Network,
   AlertTriangle,
   Send,
+  Pin,
   Lock,
   Sparkles,
   XCircle,
@@ -132,6 +133,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
       '/admin/crm-nodes',
       '/admin/anomaly-deals',
       '/admin/telegram-bots',
+      '/admin/call-pins',
     ];
     const matchedPrefix = accountModulePrefixes.find(
       (prefix) => p === prefix || p.startsWith(`${prefix}/`),
@@ -195,6 +197,10 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
     role === 'admin' ? `/admin/telegram-bots/${activeAccountId}` : `/telegram-bots`;
   const isTgBotsActive = isPathActive('/admin/telegram-bots') || isPathActive('/telegram-bots');
 
+  const callPinsUrl =
+    role === 'admin' ? `/admin/call-pins/${activeAccountId}` : `/call-pins`;
+  const isCallPinsActive = isPathActive('/admin/call-pins') || isPathActive('/call-pins');
+
   const currentAccObj = accounts.find((a: any) => a.id === activeAccountId) || accounts[0];
 
   // 3-Level Visibility Resolution (1: Hidden, 2: Gray / Locked Teaser, 3: Active)
@@ -218,6 +224,10 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
   const tgBotsVis = resolveModuleVisibility(role, currentAccObj, 'telegramBots', false);
   const showTgBotsItem = tgBotsVis >= 2;
   const isTgBotsLocked = role !== 'admin' && tgBotsVis === 2;
+
+  const callPinsVis = resolveModuleVisibility(role, currentAccObj, 'callPins', true);
+  const showCallPinsItem = callPinsVis >= 2;
+  const isCallPinsLocked = role !== 'admin' && callPinsVis === 2;
 
   const chatAccVis = resolveModuleVisibility(role, currentAccObj, 'chat', true);
   const aiStatusQuery = useQuery({
@@ -252,6 +262,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
     crmNodes: lang === 'uz' ? 'CRM Tugunlari' : 'CRM Ноды',
     anomalyDeals: lang === 'uz' ? 'Anomal bitimlar' : 'Аномальные сделки',
     tgBots: lang === 'uz' ? 'Telegram-botlar' : 'Telegram-боты',
+    callPins: lang === 'uz' ? 'AI-Xulosa' : 'AI-Закреп',
     clients: lang === 'uz' ? 'AmoCRM Mijozlar' : 'Клиенты AmoCRM',
     notifs: lang === 'uz' ? 'Bildirishnomalar' : 'Уведомления',
     activeAccount: lang === 'uz' ? 'Faol AmoCRM hisobi' : 'Активный аккаунт AmoCRM',
@@ -609,6 +620,51 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                       {labels.tgBots}
                     </span>
                     {isTgBotsLocked && (
+                      <span className="shrink-0 flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700">
+                        <Lock size={10} />
+                        <span>{proBadge}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </button>
+            )}
+
+            {showCallPinsItem && (
+              <button
+                onClick={() => {
+                  setMobileOpen(false);
+                  navigate(callPinsUrl);
+                }}
+                className={`${
+                  collapsed
+                    ? 'w-10 h-10 mx-auto flex items-center justify-center rounded-xl shrink-0'
+                    : 'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left'
+                } transition-all cursor-pointer ${
+                  isCallPinsLocked
+                    ? isCallPinsActive
+                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-600 dark:hover:text-slate-300 opacity-75 hover:opacity-100'
+                    : isCallPinsActive
+                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-950/50'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
+                }`}
+                title={isCallPinsLocked ? `${labels.callPins} (${proBadge})` : labels.callPins}
+              >
+                <div className="relative">
+                  <Pin size={20} className={`shrink-0 ${isCallPinsLocked ? 'grayscale opacity-70' : ''}`} />
+                  {collapsed && isCallPinsLocked && (
+                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center">
+                      <Lock size={8} />
+                    </span>
+                  )}
+                </div>
+                {!collapsed && (
+                  <div className="overflow-hidden flex-1 flex items-center justify-between gap-1.5">
+                    <span className={`text-xs font-semibold truncate ${isCallPinsLocked ? 'text-slate-500 dark:text-slate-400' : ''}`}>
+                      {labels.callPins}
+                    </span>
+                    {isCallPinsLocked && (
                       <span className="shrink-0 flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700">
                         <Lock size={10} />
                         <span>{proBadge}</span>

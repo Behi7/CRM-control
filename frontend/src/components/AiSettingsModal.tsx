@@ -22,6 +22,7 @@ import {
   Cpu,
   Network,
   Send,
+  Pin,
   Lock,
   EyeOff,
 } from 'lucide-react';
@@ -32,7 +33,7 @@ interface AiSettingsModalProps {
   accountId: number;
   subdomain?: string;
   onClose: () => void;
-  initialTab?: 'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes' | 'telegram_bots';
+  initialTab?: 'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes' | 'telegram_bots' | 'call_pins';
 }
 
 const CHAT_MODEL_PRESETS = [
@@ -249,8 +250,8 @@ export default function AiSettingsModal({
   const qc = useQueryClient();
   const { t, lang } = useLanguage();
 
-  const [activeTab, setActiveTab] = useState<'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes' | 'telegram_bots'>(
-    initialTab === 'general' || initialTab === 'chat' || initialTab === 'qc' || initialTab === 'anomalies' || initialTab === 'predictions' || initialTab === 'crm_nodes' || initialTab === 'telegram_bots'
+  const [activeTab, setActiveTab] = useState<'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes' | 'telegram_bots' | 'call_pins'>(
+    initialTab === 'general' || initialTab === 'chat' || initialTab === 'qc' || initialTab === 'anomalies' || initialTab === 'predictions' || initialTab === 'crm_nodes' || initialTab === 'telegram_bots' || initialTab === 'call_pins'
       ? initialTab
       : 'general'
   );
@@ -293,6 +294,9 @@ export default function AiSettingsModal({
   // Telegram Bots settings
   const [telegramBotsEnabled, setTelegramBotsEnabled] = useState(false);
 
+  // Call Pins settings
+  const [callPinsEnabled, setCallPinsEnabled] = useState(false);
+
   // 3-Level Visibility settings for Client Account (1: Hidden, 2: Gray Teaser, 3: Active)
   const [chatVisibility, setChatVisibility] = useState<1 | 2 | 3>(1);
   const [qcVisibility, setQcVisibility] = useState<1 | 2 | 3>(1);
@@ -300,6 +304,7 @@ export default function AiSettingsModal({
   const [predictionsVisibility, setPredictionsVisibility] = useState<1 | 2 | 3>(1);
   const [crmNodesVisibility, setCrmNodesVisibility] = useState<1 | 2 | 3>(1);
   const [telegramBotsVisibility, setTelegramBotsVisibility] = useState<1 | 2 | 3>(1);
+  const [callPinsVisibility, setCallPinsVisibility] = useState<1 | 2 | 3>(1);
 
   // Status & tests
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -364,10 +369,11 @@ export default function AiSettingsModal({
         }
       }
 
-      // Predictions, CRM Nodes & Telegram Bots settings
+      // Predictions, CRM Nodes, Telegram Bots & Call Pins settings
       setPredictionsEnabled(settingsQuery.data.predictionsEnabled ?? false);
       setCrmNodesEnabled(settingsQuery.data.crmNodesEnabled ?? false);
       setTelegramBotsEnabled(settingsQuery.data.telegramBotsEnabled ?? false);
+      setCallPinsEnabled(settingsQuery.data.callPinsEnabled ?? false);
 
       // Visibility levels (1: Hidden, 2: Gray Teaser, 3: Active)
       setChatVisibility((settingsQuery.data.chatVisibility as 1 | 2 | 3) || (settingsQuery.data.chatEnabled ? 3 : 1));
@@ -376,6 +382,7 @@ export default function AiSettingsModal({
       setPredictionsVisibility((settingsQuery.data.predictionsVisibility as 1 | 2 | 3) || (settingsQuery.data.predictionsEnabled ? 3 : 1));
       setCrmNodesVisibility((settingsQuery.data.crmNodesVisibility as 1 | 2 | 3) || (settingsQuery.data.crmNodesEnabled ? 3 : 1));
       setTelegramBotsVisibility((settingsQuery.data.telegramBotsVisibility as 1 | 2 | 3) || (settingsQuery.data.telegramBotsEnabled ? 3 : 1));
+      setCallPinsVisibility((settingsQuery.data.callPinsVisibility as 1 | 2 | 3) || (settingsQuery.data.callPinsEnabled ? 3 : 1));
     }
   }, [settingsQuery.data]);
 
@@ -393,6 +400,8 @@ export default function AiSettingsModal({
       qc.invalidateQueries({ queryKey: ['qc-calls'] });
       qc.invalidateQueries({ queryKey: ['anomaly-stats'] });
       qc.invalidateQueries({ queryKey: ['anomaly-deals-list'] });
+      qc.invalidateQueries({ queryKey: ['call-pins-settings', accountId] });
+      qc.invalidateQueries({ queryKey: ['call-pins-list', accountId] });
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
     },
@@ -461,6 +470,8 @@ export default function AiSettingsModal({
         crmNodesVisibility: crmNodesVisibility,
         telegramBotsEnabled: telegramBotsEnabled,
         telegramBotsVisibility: telegramBotsVisibility,
+        callPinsEnabled: callPinsEnabled,
+        callPinsVisibility: callPinsVisibility,
       };
       if (token.trim()) {
         payload.aiToken = token.trim();
@@ -586,6 +597,19 @@ export default function AiSettingsModal({
           >
             <Send size={14} />
             <span>{t('ai_tab_telegram_bots')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('call_pins')}
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 ${
+              activeTab === 'call_pins'
+                ? 'bg-purple-600 text-white shadow-xs'
+                : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+          >
+            <Pin size={14} />
+            <span>{lang === 'uz' ? 'AI-Xulosa' : 'AI-Закреп'}</span>
           </button>
         </div>
 
@@ -1418,6 +1442,33 @@ export default function AiSettingsModal({
                       : 'Токен и подтверждённые пользователи настраиваются кнопкой «TG-бот» в шапке админки. Топики настраиваются здесь. Расписание, состав карточек и журнал — на странице модуля «Telegram-боты».'}
                   </div>
                   <TopicsSection accountId={accountId} />
+                </div>
+              )}
+
+              {/* TAB 8: CALL PINS */}
+              {activeTab === 'call_pins' && (
+                <div className="space-y-5">
+                  <ModuleStatusCard
+                    icon={<Pin size={20} />}
+                    title={lang === 'uz' ? 'AI-Xulosa (qo‘ng‘iroqdan keyin)' : 'AI-Закреп после звонка'}
+                    description={
+                      lang === 'uz'
+                        ? "Qo'ng'iroqdan keyin asosiy kelishuvlarni avtomatik AmoCRM bitimiga yozish"
+                        : 'Независимое извлечение ключевых фактов из звонков с записью в AmoCRM'
+                    }
+                    enabled={callPinsEnabled}
+                    onToggle={() => setCallPinsEnabled(!callPinsEnabled)}
+                    visibilityLevel={callPinsVisibility}
+                    onVisibilityChange={(v) => setCallPinsVisibility(v)}
+                    activeText={t('ai_status_active')}
+                    disabledText={t('ai_status_disabled')}
+                    disabledNotice={t('ai_module_disabled_hint')}
+                  />
+                  <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 text-xs text-slate-500 dark:text-slate-400">
+                    {lang === 'uz'
+                      ? "Til (Auto / RU / UZ), soha shablonlari, maydonlar va AmoCRM webhook URL — «AI-Xulosa» bo'limida sozlanadi. Modul sifat nazoratidan (QC) mustaqil ishlaydi."
+                      : 'Язык (Auto / RU / UZ), нишевые пресеты, поля карточки и Webhook URL для AmoCRM настраиваются на странице модуля «AI-Закреп». Модуль полностью независим от контроля качества (QC).'}
+                  </div>
                 </div>
               )}
             </div>

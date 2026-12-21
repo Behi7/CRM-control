@@ -20,6 +20,7 @@ export { predictionsApi as py3Api, type PredictionParams } from '../modules/03_a
 export { aiChatApi } from '../modules/ai_chat/api/ai-chat.api';
 export { crmNodesApi } from '../modules/crm_nodes/api/crmNodes.api';
 export { anomalyDealsApi } from '../modules/anomaly_deals/api/anomalyDeals.api';
+export { callPinsApi } from '../modules/call_pins/api/callPins.api';
 
 export const userApi = {
   ...analyticsApi,

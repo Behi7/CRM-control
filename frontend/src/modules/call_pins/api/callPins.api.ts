@@ -1,0 +1,146 @@
+import { baseApi } from '../../../shared/api/base-client';
+
+export type CallPinOutputLanguage = 'auto' | 'ru' | 'uz';
+
+export interface CallPinTemplateField {
+  key: string;
+  label: string;
+  instruction?: string;
+}
+
+export interface CallPinPresetField {
+  key: string;
+  label: string;
+  labelUz: string;
+  instruction: string;
+}
+
+export interface CallPinPreset {
+  key: string;
+  nameRu: string;
+  nameUz: string;
+  descriptionRu: string;
+  descriptionUz: string;
+  fields: CallPinPresetField[];
+}
+
+export interface CallPinsSettings {
+  accountId: number;
+  isEnabled: boolean;
+  visibilityLevel: 1 | 2 | 3;
+  autoPostToCrm: boolean;
+  outputLanguage: CallPinOutputLanguage;
+  aiModel: string;
+  effectiveAiModel: string;
+  minDurationSec: number;
+  disabledPipelineIds: number[];
+  templateFields: CallPinTemplateField[];
+  presets: CallPinPreset[];
+  systemPrompt?: string | null;
+  startedAt?: string | null;
+  webhookUrl?: string | null;
+  hasWebhookSecret: boolean;
+}
+
+export interface UpdateCallPinsSettingsPayload {
+  isEnabled?: boolean;
+  visibilityLevel?: 1 | 2 | 3;
+  autoPostToCrm?: boolean;
+  outputLanguage?: CallPinOutputLanguage;
+  aiModel?: string;
+  minDurationSec?: number;
+  disabledPipelineIds?: number[];
+  templateFields?: CallPinTemplateField[];
+  systemPrompt?: string;
+  regenerateSecret?: boolean;
+}
+
+export interface CallPinItem {
+  id: number;
+  accountId: number;
+  callId?: number | null;
+  externalCallId: string;
+  leadId?: number | null;
+  leadExternalId?: string | null;
+  leadName?: string | null;
+  outboxId?: number | null;
+  outboxStatus?: string | null;
+  externalNoteId?: string | null;
+  status: 'pending' | 'processing' | 'completed' | 'skipped' | 'error' | string;
+  skipReason?: string | null;
+  sourceMode?: string | null;
+  language?: 'ru' | 'uz' | null;
+  title?: string | null;
+  isMeaningful?: boolean | null;
+  pinData?: {
+    language?: string;
+    is_meaningful?: boolean;
+    skip_reason?: string | null;
+    title?: string;
+    summary?: string;
+    fields?: Record<string, string | null>;
+    custom_extracted?: Array<{ label: string; value: string }>;
+  } | null;
+  formattedNote?: string | null;
+  aiModel?: string | null;
+  errorMessage?: string | null;
+  callDirection?: 'in' | 'out' | string | null;
+  callDurationSec?: number | null;
+  callDate?: string | null;
+  phone?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CallPinListResponse {
+  items: CallPinItem[];
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+export const callPinsApi = {
+  getSettings: (accountId: number) =>
+    baseApi<CallPinsSettings>(`/accounts/${accountId}/call-pins/settings`),
+
+  updateSettings: (accountId: number, data: UpdateCallPinsSettingsPayload) =>
+    baseApi<CallPinsSettings>(`/accounts/${accountId}/call-pins/settings`, {
+      method: 'PATCH',
+      body: JSON.stringify(data),
+    }),
+
+  listPins: (
+    accountId: number,
+    params: {
+      status?: string;
+      leadId?: number;
+      search?: string;
+      page?: number;
+      pageSize?: number;
+    } = {}
+  ) => {
+    const query = new URLSearchParams();
+    if (params.status && params.status !== 'all') query.set('status', params.status);
+    if (params.leadId !== undefined) query.set('leadId', String(params.leadId));
+    if (params.search && params.search.trim()) query.set('search', params.search.trim());
+    if (params.page) query.set('page', String(params.page));
+    if (params.pageSize) query.set('pageSize', String(params.pageSize));
+    const qs = query.toString();
+    return baseApi<CallPinListResponse>(`/accounts/${accountId}/call-pins/list${qs ? `?${qs}` : ''}`);
+  },
+
+  generatePin: (accountId: number, callId: number, body: { force?: boolean; autoPost?: boolean } = {}) =>
+    baseApi<{ ok: boolean; pin: CallPinItem; outboxId?: number | null; outboxStatus?: string | null }>(
+      `/accounts/${accountId}/call-pins/calls/${callId}/generate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    ),
+
+  pushPin: (accountId: number, pinId: number) =>
+    baseApi<{ ok: boolean; pinId: number; outboxId: number; outboxStatus: string }>(
+      `/accounts/${accountId}/call-pins/${pinId}/push`,
+      { method: 'POST' }
+    ),
+};

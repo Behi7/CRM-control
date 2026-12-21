@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -11,18 +11,21 @@ from app.core.module_access import parse_module_settings, require_module_access_
 from app.core.security import get_current_user
 from app.models import Account, CallPin
 from app.modules.call_pins.schemas import (
-    CallPinsSettingsDto,
     CallPinListResponseDto,
+    CallPinPresetDto,
+    CallPinsSettingsDto,
     GeneratePinRequestDto,
     GeneratePinResponseDto,
     PushPinResponseDto,
     UpdateCallPinsSettingsDto,
 )
 from app.modules.call_pins.service import (
+    NICHE_PRESETS,
     _get_effective_model,
     _get_template_fields,
     ensure_webhook_secret,
     generate_pin_for_call,
+    normalize_output_language,
     push_pin_to_crm,
     serialize_pin,
 )
@@ -51,11 +54,13 @@ def _serialize_settings(request: Request, acc: Account, is_admin: bool) -> CallP
         isEnabled=is_enabled,
         visibilityLevel=vis,
         autoPostToCrm=bool(cfg.get("auto_post_to_crm", True)),
+        outputLanguage=normalize_output_language(cfg.get("output_language")),
         aiModel=str(cfg.get("ai_model") or ""),
         effectiveAiModel=_get_effective_model(acc, cfg),
         minDurationSec=int(cfg.get("min_duration_sec") or 30),
         disabledPipelineIds=[int(x) for x in (cfg.get("disabled_pipeline_ids") or []) if str(x).isdigit()],
         templateFields=_get_template_fields(cfg),
+        presets=[CallPinPresetDto(**p) for p in NICHE_PRESETS],
         systemPrompt=cfg.get("system_prompt"),
         startedAt=cfg.get("started_at"),
         webhookUrl=webhook_url,
@@ -104,6 +109,8 @@ async def update_call_pins_settings(
         cfg["visibility_level"] = max(1, min(3, dto.visibilityLevel))
     if dto.autoPostToCrm is not None:
         cfg["auto_post_to_crm"] = dto.autoPostToCrm
+    if dto.outputLanguage is not None:
+        cfg["output_language"] = normalize_output_language(dto.outputLanguage)
     if dto.aiModel is not None:
         cfg["ai_model"] = dto.aiModel.strip() or None
     if dto.minDurationSec is not None:
@@ -112,7 +119,11 @@ async def update_call_pins_settings(
         cfg["disabled_pipeline_ids"] = dto.disabledPipelineIds
     if dto.templateFields is not None:
         cfg["template_fields"] = [
-            {"key": str(f["key"]).strip(), "label": str(f["label"]).strip()}
+            {
+                "key": str(f["key"]).strip(),
+                "label": str(f["label"]).strip(),
+                "instruction": str(f.get("instruction") or "").strip(),
+            }
             for f in dto.templateFields
             if isinstance(f, dict) and f.get("key") and f.get("label")
         ]
@@ -134,6 +145,7 @@ async def list_call_pins(
     account_id: int,
     status: Optional[str] = Query(None),
     lead_id: Optional[int] = Query(None, alias="leadId"),
+    search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100, alias="pageSize"),
     session: AsyncSession = Depends(get_db),
@@ -143,10 +155,20 @@ async def list_call_pins(
     await require_module_access_async(session, account_id, user, "call_pins")
 
     filters = [CallPin.account_id == account_id]
-    if status:
+    if status and status != "all":
         filters.append(CallPin.status == status)
     if lead_id is not None:
         filters.append(CallPin.lead_id == lead_id)
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        filters.append(
+            or_(
+                CallPin.title.ilike(q),
+                CallPin.lead_external_id.ilike(q),
+                CallPin.external_call_id.ilike(q),
+                CallPin.formatted_note.ilike(q),
+            )
+        )
 
     total = int(
         (await session.execute(select(func.count(CallPin.id)).where(*filters))).scalar() or 0

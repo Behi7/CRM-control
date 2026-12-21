@@ -31,22 +31,127 @@ logger = logging.getLogger("CallPinsService")
 
 MAX_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MB limit for Gemini inlineData
 
-DEFAULT_TEMPLATE_FIELDS: List[Dict[str, str]] = [
-    {"key": "request", "label": "Запрос / потребность"},
-    {"key": "budget_terms", "label": "Бюджет / условия"},
-    {"key": "objections", "label": "Возражения"},
-    {"key": "agreements", "label": "Договорённости"},
-    {"key": "next_step", "label": "Следующий шаг"},
-    {"key": "next_step_date", "label": "Срок следующего шага"},
+VALID_OUTPUT_LANGUAGES = {"auto", "ru", "uz"}
+
+NICHE_PRESETS: List[Dict[str, Any]] = [
+    {
+        "key": "universal",
+        "nameRu": "Универсальный",
+        "nameUz": "Universal",
+        "descriptionRu": "Подходит для любых продаж: запрос, бюджет, возражения, договорённости и следующий шаг.",
+        "descriptionUz": "Har qanday savdo uchun mos: so'rov, byudjet, e'tirozlar, kelishuvlar va keyingi qadam.",
+        "fields": [
+            {"key": "request", "label": "Запрос / потребность", "labelUz": "So'rov / ehtiyoj", "instruction": "What product, service, or problem the client is asking about."},
+            {"key": "budget_terms", "label": "Бюджет / условия", "labelUz": "Byudjet / shartlar", "instruction": "Mentioned budget, price quotes, discounts, payment terms, or currency."},
+            {"key": "objections", "label": "Возражения", "labelUz": "E'tirozlar", "instruction": "Client doubts, price concerns, delays, competitor mentions, or blockers."},
+            {"key": "agreements", "label": "Договорённости", "labelUz": "Kelishuvlar", "instruction": "Concrete commitments agreed upon by manager and client."},
+            {"key": "next_step", "label": "Следующий шаг", "labelUz": "Keyingi qadam", "instruction": "Specific follow-up action to move the deal forward."},
+            {"key": "next_step_date", "label": "Дата / срок", "labelUz": "Sana / muddat", "instruction": "Exact date, time, or deadline mentioned for the next step or callback."},
+        ],
+    },
+    {
+        "key": "real_estate",
+        "nameRu": "Недвижимость",
+        "nameUz": "Ko'chmas mulk",
+        "descriptionRu": "Для застройщиков и агентств: тип объекта, район, бюджет/рассрочка, показ.",
+        "descriptionUz": "Quruvchi va agentliklar uchun: obyekt turi, hudud, byudjet/bo'lib to'lash, ko'rik.",
+        "fields": [
+            {"key": "request", "label": "Объект / запрос", "labelUz": "Obyekt / so'rov", "instruction": "Property type, room count, area (sqm), residential complex, or buy/rent intent."},
+            {"key": "location", "label": "Район / локация", "labelUz": "Tuman / lokatsiya", "instruction": "Preferred district, city area, metro proximity, or floor preference."},
+            {"key": "budget_terms", "label": "Бюджет / оплата", "labelUz": "Byudjet / to'lov", "instruction": "Budget, down payment, installment plan, mortgage, or currency."},
+            {"key": "objections", "label": "Возражения", "labelUz": "E'tirozlar", "instruction": "Concerns about price, completion date, layout, documents, or location."},
+            {"key": "agreements", "label": "Договорённости", "labelUz": "Kelishuvlar", "instruction": "Brochure/floorplan sent, viewing confirmed, or reservation discussed."},
+            {"key": "next_step", "label": "Следующий шаг", "labelUz": "Keyingi qadam", "instruction": "Viewing, office visit, or follow-up call."},
+            {"key": "next_step_date", "label": "Дата / срок", "labelUz": "Sana / muddat", "instruction": "Exact viewing or callback date and time."},
+        ],
+    },
+    {
+        "key": "auto",
+        "nameRu": "Автобизнес",
+        "nameUz": "Avtobiznes",
+        "descriptionRu": "Для автосалонов и сервисов: модель, комплектация, трейд-ин/кредит, тест-драйв.",
+        "descriptionUz": "Avtosalon va servislar uchun: model, komplektatsiya, trade-in/kredit, test-drayv.",
+        "fields": [
+            {"key": "request", "label": "Авто / запрос", "labelUz": "Avto / so'rov", "instruction": "Brand, model, year, trim, color, new/used, or service issue."},
+            {"key": "budget_terms", "label": "Бюджет / оплата", "labelUz": "Byudjet / to'lov", "instruction": "Price, credit/leasing terms, trade-in car details, or down payment."},
+            {"key": "objections", "label": "Возражения", "labelUz": "E'tirozlar", "instruction": "Delivery wait time, price, color availability, or credit rate concerns."},
+            {"key": "agreements", "label": "Договорённости", "labelUz": "Kelishuvlar", "instruction": "Confirmed quote, reservation, test-drive, or trade-in appraisal."},
+            {"key": "next_step", "label": "Следующий шаг", "labelUz": "Keyingi qadam", "instruction": "Visit showroom, send offer, or schedule service."},
+            {"key": "next_step_date", "label": "Дата / срок", "labelUz": "Sana / muddat", "instruction": "Exact visit, test-drive, or callback date/time."},
+        ],
+    },
+    {
+        "key": "medical",
+        "nameRu": "Медицина / клиника",
+        "nameUz": "Tibbiyot / klinika",
+        "descriptionRu": "Для клиник и стоматологий: жалоба/услуга, врач, стоимость, дата записи.",
+        "descriptionUz": "Klinika va stomatologiyalar uchun: shikoyat/xizmat, shifokor, narx, qabul sanasi.",
+        "fields": [
+            {"key": "request", "label": "Услуга / симптом", "labelUz": "Xizmat / shikoyat", "instruction": "Medical specialty, procedure, diagnosis, or complaint described by patient."},
+            {"key": "doctor_branch", "label": "Врач / филиал", "labelUz": "Shifokor / filial", "instruction": "Requested doctor name, department, or clinic branch."},
+            {"key": "budget_terms", "label": "Стоимость / условия", "labelUz": "Narx / shartlar", "instruction": "Quoted consultation/procedure price, package, or insurance."},
+            {"key": "objections", "label": "Возражения / вопросы", "labelUz": "E'tirozlar / savollar", "instruction": "Pain fears, price concerns, schedule conflicts, or preparation questions."},
+            {"key": "agreements", "label": "Договорённости", "labelUz": "Kelishuvlar", "instruction": "Appointment booked, documents/prep instructions to send, or family confirmation."},
+            {"key": "next_step", "label": "Следующий шаг", "labelUz": "Keyingi qadam", "instruction": "Confirm visit, call back after thinking, or send clinic address."},
+            {"key": "next_step_date", "label": "Дата записи / срок", "labelUz": "Qabul sanasi / muddat", "instruction": "Exact appointment or callback date and time."},
+        ],
+    },
+    {
+        "key": "b2b",
+        "nameRu": "B2B / услуги",
+        "nameUz": "B2B / xizmatlar",
+        "descriptionRu": "Для агентств, IT и опта: задача бизнеса, ЛПР, бюджет, КП и сроки.",
+        "descriptionUz": "Agentlik, IT va ulgurji savdo uchun: biznes vazifa, qaror qabul qiluvchi, byudjet, KP va muddat.",
+        "fields": [
+            {"key": "request", "label": "Задача / проект", "labelUz": "Vazifa / loyiha", "instruction": "Business need, scope, volume, current solution, or technical requirements."},
+            {"key": "decision_maker", "label": "ЛПР / компания", "labelUz": "Qaror qabul qiluvchi / kompaniya", "instruction": "Company name, industry, caller role, and who makes the final buying decision."},
+            {"key": "budget_terms", "label": "Бюджет / условия", "labelUz": "Byudjet / shartlar", "instruction": "Budget range, contract terms, pricing model, VAT, or timeline expectations."},
+            {"key": "objections", "label": "Возражения", "labelUz": "E'tirozlar", "instruction": "Existing vendor, budget approval delay, ROI doubts, or timeline mismatch."},
+            {"key": "agreements", "label": "Договорённости", "labelUz": "Kelishuvlar", "instruction": "Commercial proposal, demo, brief, or NDA to exchange."},
+            {"key": "next_step", "label": "Следующий шаг", "labelUz": "Keyingi qadam", "instruction": "Send proposal, hold discovery/demo meeting, or reconnect with decision maker."},
+            {"key": "next_step_date", "label": "Дата / срок", "labelUz": "Sana / muddat", "instruction": "Exact meeting, proposal deadline, or follow-up date."},
+        ],
+    },
 ]
 
-_FIELD_EMOJIS: Dict[str, str] = {
+DEFAULT_TEMPLATE_FIELDS: List[Dict[str, str]] = [
+    {"key": f["key"], "label": f["label"], "instruction": f["instruction"]}
+    for f in NICHE_PRESETS[0]["fields"]
+]
+
+_PRESET_LABEL_UZ_BY_KEY: Dict[str, str] = {}
+_PRESET_LABEL_RU_BY_KEY: Dict[str, str] = {}
+for _preset in NICHE_PRESETS:
+    for _f in _preset["fields"]:
+        _PRESET_LABEL_UZ_BY_KEY.setdefault(_f["key"], _f["labelUz"])
+        _PRESET_LABEL_RU_BY_KEY.setdefault(_f["key"], _f["label"])
+
+_FIELD_SYMBOLS: Dict[str, str] = {
     "request": "▸",
     "budget_terms": "▸",
     "objections": "!",
     "agreements": "✓",
     "next_step": "→",
     "next_step_date": "•",
+}
+
+_LOCALIZED_UI: Dict[str, Dict[str, str]] = {
+    "ru": {
+        "tag": "[AI-Закреп]",
+        "in": "Входящий",
+        "out": "Исходящий",
+        "unknown": "Звонок",
+        "extra": "Дополнительно",
+        "footer": "Сформировано автоматически (AI-Закреп)",
+    },
+    "uz": {
+        "tag": "[AI-Xulosa]",
+        "in": "Kiruvchi",
+        "out": "Chiquvchi",
+        "unknown": "Qo'ng'iroq",
+        "extra": "Qo'shimcha",
+        "footer": "Avtomatik shakllantirildi (AI-Xulosa)",
+    },
 }
 
 _http_lock = asyncio.Lock()
@@ -179,6 +284,11 @@ def _normalize_sync_dsn() -> str:
     return url
 
 
+def normalize_output_language(raw: Any) -> str:
+    val = str(raw or "auto").strip().lower()
+    return val if val in VALID_OUTPUT_LANGUAGES else "auto"
+
+
 def _get_effective_model(account: Account, cfg: Dict[str, Any]) -> str:
     return (
         str(cfg.get("ai_model") or "").strip()
@@ -193,10 +303,15 @@ def _get_template_fields(cfg: Dict[str, Any]) -> List[Dict[str, str]]:
         cleaned = []
         for item in raw:
             if isinstance(item, dict) and item.get("key") and item.get("label"):
-                cleaned.append({"key": str(item["key"]).strip(), "label": str(item["label"]).strip()})
+                entry = {
+                    "key": str(item["key"]).strip(),
+                    "label": str(item["label"]).strip(),
+                    "instruction": str(item.get("instruction") or "").strip(),
+                }
+                cleaned.append(entry)
         if cleaned:
             return cleaned
-    return list(DEFAULT_TEMPLATE_FIELDS)
+    return [dict(f) for f in DEFAULT_TEMPLATE_FIELDS]
 
 
 def ensure_webhook_secret(account: Account, *, force_regenerate: bool = False) -> str:
@@ -216,19 +331,43 @@ def _format_duration_mmss(seconds: Optional[int]) -> str:
     return f"{m}:{s:02d}"
 
 
+def _resolve_note_language(pin_data: Dict[str, Any], output_language: str) -> str:
+    norm_out = normalize_output_language(output_language)
+    if norm_out in ("ru", "uz"):
+        return norm_out
+    detected = str(pin_data.get("language") or "").strip().lower()
+    if detected.startswith("uz"):
+        return "uz"
+    return "ru"
+
+
+def _resolve_field_label(spec: Dict[str, str], lang: str) -> str:
+    key = spec["key"]
+    raw_label = str(spec.get("label") or key).strip()
+    if lang == "uz":
+        if key in _PRESET_LABEL_UZ_BY_KEY and raw_label == _PRESET_LABEL_RU_BY_KEY.get(key):
+            return _PRESET_LABEL_UZ_BY_KEY[key]
+    return raw_label
+
+
 def format_pin_note(
     pin_data: Dict[str, Any],
     call_meta: Dict[str, Any],
     template_fields: Optional[List[Dict[str, str]]] = None,
+    output_language: str = "auto",
 ) -> str:
-    """Formats AI call pin JSON into a crisp plain-text note suitable for AmoCRM."""
+    """Formats AI call pin JSON into a crisp, localized BMP-safe plain-text note for AmoCRM."""
     fields_spec = template_fields or DEFAULT_TEMPLATE_FIELDS
-    title = str(pin_data.get("title") or "Итоги звонка").strip()
+    lang = _resolve_note_language(pin_data, output_language)
+    ui = _LOCALIZED_UI[lang]
+
+    title = str(pin_data.get("title") or ("Qo'ng'iroq natijasi" if lang == "uz" else "Итоги звонка")).strip()
     summary = str(pin_data.get("summary") or "").strip()
     fields = pin_data.get("fields") if isinstance(pin_data.get("fields"), dict) else {}
+    custom_extracted = pin_data.get("custom_extracted") if isinstance(pin_data.get("custom_extracted"), list) else []
 
     direction = call_meta.get("direction")
-    dir_label = "Входящий" if direction == "in" else ("Исходящий" if direction == "out" else "Звонок")
+    dir_label = ui["in"] if direction == "in" else (ui["out"] if direction == "out" else ui["unknown"])
     dur_str = _format_duration_mmss(call_meta.get("duration_seconds"))
     manager_name = str(call_meta.get("manager_name") or "").strip()
     call_date_str = str(call_meta.get("call_date_str") or "").strip()
@@ -240,7 +379,7 @@ def format_pin_note(
         header_meta_parts.append(manager_name)
 
     lines = [
-        f"▪ [AI-Закреп] {title}",
+        f"▪ {ui['tag']} {title}",
         " | ".join(header_meta_parts),
         "────────────────────────",
     ]
@@ -250,53 +389,109 @@ def format_pin_note(
 
     for spec in fields_spec:
         key = spec["key"]
-        label = spec["label"]
+        label = _resolve_field_label(spec, lang)
         val = str(fields.get(key) or "").strip()
-        if not val or val.lower() in ("null", "none", "нет данных", "-", "—"):
+        if not val or val.lower() in ("null", "none", "n/a", "нет данных", "ma'lumot yo'q", "-", "—"):
             continue
-        emoji = _FIELD_EMOJIS.get(key, "•")
-        lines.append(f"{emoji} {label}: {val}")
+        symbol = _FIELD_SYMBOLS.get(key, "•")
+        lines.append(f"{symbol} {label}: {val}")
+
+    extra_lines: List[str] = []
+    for item in custom_extracted:
+        if not isinstance(item, dict):
+            continue
+        lbl = str(item.get("label") or "").strip()
+        val = str(item.get("value") or "").strip()
+        if lbl and val and val.lower() not in ("null", "none", "-", "—"):
+            extra_lines.append(f"• {lbl}: {val}")
+    if extra_lines:
+        lines.append("")
+        lines.append(f"{ui['extra']}:")
+        lines.extend(extra_lines)
 
     lines.append("────────────────────────")
-    lines.append("Сформировано автоматически (AI-Закреп)")
+    lines.append(ui["footer"])
     return "\n".join(lines).strip()
 
 
 def _build_pin_prompt(
     template_fields: List[Dict[str, str]],
+    output_language: str,
     custom_prompt: Optional[str],
     company_context: Optional[str],
 ) -> str:
-    fields_desc = "\n".join([f'    "{f["key"]}": "{f["label"]}"' for f in template_fields])
+    norm_lang = normalize_output_language(output_language)
+    if norm_lang == "ru":
+        lang_rule = (
+            'OUTPUT LANGUAGE: Write ALL extracted text fields ("title", "summary", "fields" values, '
+            '"custom_extracted" labels/values, and "skip_reason" if any) strictly in Russian. '
+            'Set "language": "ru".'
+        )
+    elif norm_lang == "uz":
+        lang_rule = (
+            'OUTPUT LANGUAGE: Write ALL extracted text fields ("title", "summary", "fields" values, '
+            '"custom_extracted" labels/values, and "skip_reason" if any) strictly in Uzbek using the Latin '
+            'alphabet (O\'zbek tili lotin alifbosida). Do NOT use Cyrillic Uzbek. '
+            'Set "language": "uz".'
+        )
+    else:
+        lang_rule = (
+            'OUTPUT LANGUAGE (AUTO): Detect the dominant language of the conversation ("ru" for Russian, '
+            '"uz" for Uzbek). For mixed Uzbek-Russian (code-switching) calls, pick whichever language carries '
+            'most of the dialogue. Write ALL extracted text fields in that single language — if Uzbek, use '
+            'strictly Uzbek Latin script (O\'zbek lotin). Set "language" to "ru" or "uz".'
+        )
+
+    fields_lines = []
+    for f in template_fields:
+        hint = f.get("instruction") or f.get("label") or f["key"]
+        fields_lines.append(f'    "{f["key"]}": "{hint}"')
+    fields_desc = ",\n".join(fields_lines)
+
     company_block = (
-        f"\nКонтекст компании:\n{company_context.strip()}\n"
+        f"\nCOMPANY CONTEXT:\n{company_context.strip()}\n"
         if company_context and company_context.strip()
         else ""
     )
     extra_block = (
-        f"\nДополнительные инструкции:\n{custom_prompt.strip()}\n"
+        f"\nADDITIONAL COMPANY INSTRUCTIONS:\n{custom_prompt.strip()}\n"
         if custom_prompt and custom_prompt.strip()
         else ""
     )
-    return f"""Ты — AI-ассистент отдела продаж. Твоя задача — составить краткий и точный закреп ("AI-Закреп") по аудиозаписи звонка для карточки сделки в CRM.
-Все текстовые значения возвращай на русском языке, кратко, конкретно и без воды (если звонок был на узбекском или другом языке — переведи суть на русский).
-Не используй markdown (**жирный**, ###, списки со звёздочками).
-{company_block}{extra_block}
-Определи, является ли звонок содержательным (is_meaningful):
-- false, если это автоответчик, сброс, ошибочный номер, "перезвоните позже" без сути, тишина или короткий гудок.
-- true, если состоялся реальный разговор с клиентом по продукту/услуге/запросу/договорённости.
 
-Верни ответ СТРОГО в формате JSON:
+    return f"""You are a precise CRM call-note extractor for sales teams.
+Listen carefully to the call audio and produce a concise, structured summary card ("AI Call Pin") to be saved directly inside the CRM deal timeline.
+
+MULTILINGUAL AUDIO HANDLING:
+- Calls commonly happen in Uzbek, Russian, or mixed Uzbek-Russian (code-switching within the same sentence). Understand all three fluently.
+
+{lang_rule}
+
+STRICT ACCURACY & ANTI-HALLUCINATION RULES:
+1. Extract ONLY facts explicitly spoken in the call. Never invent, guess, or embellish.
+2. Preserve all exact numbers, prices, currencies, percentages, dates, times, addresses, product names, person names, and phone numbers faithfully.
+3. If a field was not discussed in the call, set its value to null.
+4. Keep every field crisp, factual, and scannable (no fluff, no markdown like **bold**, ###, or bullet asterisks).
+5. Use "custom_extracted" ONLY for critical concrete facts that do not fit any configured field (max 3 items, otherwise []).
+
+MEANINGFULNESS CHECK ("is_meaningful"):
+- Set false ONLY for voicemail, robocall, wrong number, silence, dropped call, or pure "busy, call back later" with zero substantive info.
+- Set true whenever there is a real conversation about a product, service, pricing, issue, order, appointment, or agreement.
+{company_block}{extra_block}
+RETURN STRICT JSON ONLY matching this exact schema:
 {{
+  "language": "ru",
   "is_meaningful": true,
   "skip_reason": null,
-  "title": "Короткий заголовок сути звонка (до 70 символов)",
-  "summary": "1-2 предложения с главной сутью разговора",
+  "title": "Short factual headline (max 70 characters)",
+  "summary": "1-2 concise sentences capturing the essence and outcome of the call",
   "fields": {{
 {fields_desc}
-  }}
-}}
-Если по какому-то полю в разговоре не было информации, ставь null."""
+  }},
+  "custom_extracted": [
+    {{"label": "Optional extra fact label", "value": "Exact value"}}
+  ]
+}}"""
 
 
 async def _call_gemini_audio(
@@ -327,7 +522,7 @@ async def _call_gemini_audio(
                 "role": "user",
                 "parts": [
                     {"inlineData": {"mimeType": gemini_mime, "data": b64}},
-                    {"text": "Прослушай запись звонка и сформируй JSON для AI-Закрепа."},
+                    {"text": "Listen to this call recording and extract the structured AI Call Pin JSON strictly following the system instructions."},
                 ],
             }
         ],
@@ -461,6 +656,14 @@ async def serialize_pin(session: AsyncSession, pin: CallPin) -> Dict[str, Any]:
             call_date_str = c_row[2].isoformat() if c_row[2] else None
             phone = c_row[3]
 
+    pin_lang = None
+    if isinstance(pin.pin_data, dict):
+        raw_l = str(pin.pin_data.get("language") or "").strip().lower()
+        if raw_l.startswith("uz"):
+            pin_lang = "uz"
+        elif raw_l.startswith("ru"):
+            pin_lang = "ru"
+
     return {
         "id": pin.id,
         "accountId": pin.account_id,
@@ -475,6 +678,7 @@ async def serialize_pin(session: AsyncSession, pin: CallPin) -> Dict[str, Any]:
         "status": pin.status,
         "skipReason": pin.skip_reason,
         "sourceMode": pin.source_mode,
+        "language": pin_lang,
         "title": pin.title,
         "isMeaningful": pin.is_meaningful,
         "pinData": pin.pin_data,
@@ -498,7 +702,7 @@ async def generate_pin_for_call(
     force: bool = False,
     auto_post_override: Optional[bool] = None,
 ) -> Tuple[CallPin, Optional[CrmOutbox]]:
-    """Independently downloads call audio and generates an AI-Закреп via Gemini. No QC coupling."""
+    """Independently downloads call audio and generates an AI Call Pin via Gemini. No QC coupling."""
     stmt = select(QcCallEvaluation).where(QcCallEvaluation.id == call_id)
     if account_id is not None:
         stmt = stmt.where(QcCallEvaluation.account_id == account_id)
@@ -578,9 +782,11 @@ async def generate_pin_for_call(
         return pin, None
 
     model_name = _get_effective_model(account, cfg)
+    output_language = normalize_output_language(cfg.get("output_language"))
     template_fields = _get_template_fields(cfg)
     system_prompt = _build_pin_prompt(
         template_fields=template_fields,
+        output_language=output_language,
         custom_prompt=cfg.get("system_prompt"),
         company_context=account.ai_company_context,
     )
@@ -608,6 +814,10 @@ async def generate_pin_for_call(
             audio_bytes=audio_bytes,
             mime_type=mime_type,
         )
+
+        # Normalize persisted language field
+        resolved_lang = _resolve_note_language(parsed, output_language)
+        parsed["language"] = resolved_lang
 
         is_meaningful = bool(parsed.get("is_meaningful", True))
         pin.source_mode = "audio"
@@ -640,6 +850,7 @@ async def generate_pin_for_call(
                 "call_date_str": call_date_str,
             },
             template_fields=template_fields,
+            output_language=output_language,
         )
         pin.formatted_note = formatted_note
         pin.status = "completed"
@@ -821,11 +1032,11 @@ async def _process_one_candidate(call_id: int, sem: asyncio.Semaphore) -> None:
 
 
 async def call_pins_background_worker() -> None:
-    """Independent background worker generating AI-Закрепы from raw call recordings."""
+    """Independent background worker generating AI Call Pins from raw call recordings."""
     wakeup = asyncio.Event()
     listener_task = asyncio.create_task(_listen_call_pins_loop(wakeup), name="call_pins_listen")
     sem = asyncio.Semaphore(2)
-    logger.info("🚀 CallPins Background Worker started in Backend.")
+    logger.info("CallPins Background Worker started in Backend.")
     try:
         while True:
             try:
