@@ -40,7 +40,7 @@ MODULE_CONFIG: Dict[str, Dict[str, Any]] = {
     "call_pins": {
         "requires_ai": True,
         "jsonb_col": "call_pins_settings",
-        "detail": "Модуль AI-Закреп отключен",
+        "detail": "Модуль Итоги звонков отключен",
     },
 }
 

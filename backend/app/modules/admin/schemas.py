@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Any, Optional
 from pydantic import BaseModel, EmailStr
 
 class CreateAccountDto(BaseModel):
@@ -46,6 +46,13 @@ class UpdateAiSettingsDto(BaseModel):
     telegramBotsVisibility: Optional[int] = None
     callPinsEnabled: Optional[bool] = None
     callPinsVisibility: Optional[int] = None
+    callPinsAutoPostToCrm: Optional[bool] = None
+    callPinsOutputLanguage: Optional[str] = None
+    callPinsMinDurationSec: Optional[int] = None
+    callPinsAiModel: Optional[str] = None
+    callPinsDisabledPipelineIds: Optional[list[int]] = None
+    callPinsTemplateFields: Optional[list[dict[str, Any]]] = None
+    callPinsSystemPrompt: Optional[str] = None
 
 class TestAiDto(BaseModel):
     model: str

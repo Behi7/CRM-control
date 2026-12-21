@@ -84,6 +84,76 @@ async def get_call_pins_settings(
     return _serialize_settings(request, acc, is_admin)
 
 
+def apply_call_pins_settings_update(
+    acc: Account,
+    *,
+    is_enabled: Optional[bool] = None,
+    visibility_level: Optional[int] = None,
+    auto_post_to_crm: Optional[bool] = None,
+    output_language: Optional[str] = None,
+    ai_model: Optional[str] = None,
+    min_duration_sec: Optional[int] = None,
+    disabled_pipeline_ids: Optional[list[int]] = None,
+    template_fields: Optional[list[dict]] = None,
+    system_prompt: Optional[str] = None,
+    regenerate_secret: bool = False,
+    now_utc: Optional[datetime] = None,
+) -> dict:
+    """Applies partial updates to acc.call_pins_settings while preserving untouched fields."""
+    cfg = dict(acc.call_pins_settings or {})
+    ts = now_utc or datetime.now(timezone.utc)
+
+    if is_enabled is not None:
+        if is_enabled and not cfg.get("is_enabled", False):
+            cfg["started_at"] = ts.isoformat()
+        cfg["is_enabled"] = is_enabled
+    if visibility_level is not None:
+        cfg["visibility_level"] = max(1, min(3, visibility_level))
+    if auto_post_to_crm is not None:
+        cfg["auto_post_to_crm"] = auto_post_to_crm
+    if output_language is not None:
+        cfg["output_language"] = normalize_output_language(output_language)
+    if ai_model is not None:
+        cfg["ai_model"] = ai_model.strip() or None
+    if min_duration_sec is not None:
+        cfg["min_duration_sec"] = max(5, int(min_duration_sec))
+    if disabled_pipeline_ids is not None:
+        coerced: list[int] = []
+        for x in disabled_pipeline_ids:
+            if isinstance(x, bool):
+                continue
+            s = str(x).strip()
+            if s.isdigit():
+                coerced.append(int(s))
+        cfg["disabled_pipeline_ids"] = coerced
+    if template_fields is not None:
+        cleaned_fields: list[dict[str, str]] = []
+        for f in template_fields:
+            if not isinstance(f, dict):
+                continue
+            key = "_".join(str(f.get("key") or "").strip().split()).lower()
+            label = str(f.get("label") or "").strip()
+            if key and label:
+                cleaned_fields.append(
+                    {
+                        "key": key,
+                        "label": label,
+                        "instruction": str(f.get("instruction") or "").strip(),
+                    }
+                )
+        cfg["template_fields"] = cleaned_fields
+    if system_prompt is not None:
+        cfg["system_prompt"] = system_prompt.strip() or None
+
+    acc.call_pins_settings = cfg
+    flag_modified(acc, "call_pins_settings")
+
+    if regenerate_secret or (is_enabled and not cfg.get("webhook_secret")):
+        ensure_webhook_secret(acc, force_regenerate=regenerate_secret)
+
+    return dict(acc.call_pins_settings or {})
+
+
 @router.patch("/accounts/{account_id}/call-pins/settings", response_model=CallPinsSettingsDto)
 async def update_call_pins_settings(
     account_id: int,
@@ -100,41 +170,19 @@ async def update_call_pins_settings(
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
 
-    cfg = dict(acc.call_pins_settings or {})
-    if dto.isEnabled is not None:
-        if dto.isEnabled and not cfg.get("is_enabled", False):
-            cfg["started_at"] = datetime.now(timezone.utc).isoformat()
-        cfg["is_enabled"] = dto.isEnabled
-    if dto.visibilityLevel is not None:
-        cfg["visibility_level"] = max(1, min(3, dto.visibilityLevel))
-    if dto.autoPostToCrm is not None:
-        cfg["auto_post_to_crm"] = dto.autoPostToCrm
-    if dto.outputLanguage is not None:
-        cfg["output_language"] = normalize_output_language(dto.outputLanguage)
-    if dto.aiModel is not None:
-        cfg["ai_model"] = dto.aiModel.strip() or None
-    if dto.minDurationSec is not None:
-        cfg["min_duration_sec"] = max(5, dto.minDurationSec)
-    if dto.disabledPipelineIds is not None:
-        cfg["disabled_pipeline_ids"] = dto.disabledPipelineIds
-    if dto.templateFields is not None:
-        cfg["template_fields"] = [
-            {
-                "key": str(f["key"]).strip(),
-                "label": str(f["label"]).strip(),
-                "instruction": str(f.get("instruction") or "").strip(),
-            }
-            for f in dto.templateFields
-            if isinstance(f, dict) and f.get("key") and f.get("label")
-        ]
-    if dto.systemPrompt is not None:
-        cfg["system_prompt"] = dto.systemPrompt.strip() or None
-
-    acc.call_pins_settings = cfg
-    flag_modified(acc, "call_pins_settings")
-
-    if dto.regenerateSecret or (dto.isEnabled and not cfg.get("webhook_secret")):
-        ensure_webhook_secret(acc, force_regenerate=bool(dto.regenerateSecret))
+    apply_call_pins_settings_update(
+        acc,
+        is_enabled=dto.isEnabled,
+        visibility_level=dto.visibilityLevel,
+        auto_post_to_crm=dto.autoPostToCrm,
+        output_language=dto.outputLanguage,
+        ai_model=dto.aiModel,
+        min_duration_sec=dto.minDurationSec,
+        disabled_pipeline_ids=dto.disabledPipelineIds,
+        template_fields=dto.templateFields,
+        system_prompt=dto.systemPrompt,
+        regenerate_secret=bool(dto.regenerateSecret),
+    )
 
     await session.commit()
     return _serialize_settings(request, acc, is_admin=True)

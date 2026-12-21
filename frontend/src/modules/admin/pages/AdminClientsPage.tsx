@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { adminApi } from '@/api/client';
-import { useAuth } from '@/auth/AuthContext';
 import { useLanguage } from '@/i18n/LanguageContext';
 import { Bell, Play, Square, Eye, EyeOff, Settings, Trash2, Bot, RefreshCw, X, Send } from 'lucide-react';
 import AiSettingsModal from '@/components/AiSettingsModal';
@@ -10,7 +9,6 @@ import GlobalTelegramBotModal from '@/modules/telegram_bots/components/GlobalTel
 import { telegramBotsApi } from '@/modules/telegram_bots/api/telegramBots.api';
 
 export default function AdminClientsPage() {
-  const { logout } = useAuth();
   const { t, lang } = useLanguage();
   const nav = useNavigate();
   const qc = useQueryClient();

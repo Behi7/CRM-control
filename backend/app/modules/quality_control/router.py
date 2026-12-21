@@ -110,6 +110,8 @@ async def update_qc_settings(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can update QC settings")
     await require_module_access_async(db, account_id, user, "qc")
     stmt = select(QcSettings).where(QcSettings.account_id == account_id)
     res = await db.execute(stmt)

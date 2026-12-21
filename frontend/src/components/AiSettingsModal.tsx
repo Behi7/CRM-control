@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { adminApi, analyticsApi } from '../api/client';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -15,8 +15,6 @@ import {
   AlertTriangle,
   ShieldCheck,
   Check,
-  Plus,
-  Trash2,
   Filter,
   MessageSquare,
   Cpu,
@@ -28,13 +26,16 @@ import {
 } from 'lucide-react';
 import RulesSettingsTab from '../modules/quality_control/components/RulesSettingsTab';
 import TopicsSection from '../modules/telegram_bots/components/TopicsSection';
-import CallPinsSettingsSection from '../modules/call_pins/components/CallPinsSettingsSection';
+import CallPinsSettingsSection, {
+  createCallPinFieldUid,
+  type CallPinEditableField,
+} from '../modules/call_pins/components/CallPinsSettingsSection';
+import { callPinsApi, type CallPinOutputLanguage } from '../modules/call_pins/api/callPins.api';
 
 interface AiSettingsModalProps {
   accountId: number;
   subdomain?: string;
   onClose: () => void;
-  initialTab?: 'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes' | 'telegram_bots' | 'call_pins';
 }
 
 const CHAT_MODEL_PRESETS = [
@@ -246,16 +247,11 @@ export default function AiSettingsModal({
   accountId,
   subdomain = 'amoCRM',
   onClose,
-  initialTab = 'general',
 }: AiSettingsModalProps) {
   const qc = useQueryClient();
   const { t, lang } = useLanguage();
 
-  const [activeTab, setActiveTab] = useState<'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes' | 'telegram_bots' | 'call_pins'>(
-    initialTab === 'general' || initialTab === 'chat' || initialTab === 'qc' || initialTab === 'anomalies' || initialTab === 'predictions' || initialTab === 'crm_nodes' || initialTab === 'telegram_bots' || initialTab === 'call_pins'
-      ? initialTab
-      : 'general'
-  );
+  const [activeTab, setActiveTab] = useState<'general' | 'chat' | 'qc' | 'anomalies' | 'predictions' | 'crm_nodes' | 'telegram_bots' | 'call_pins'>('general');
 
   // General AI settings (Base Fallback model)
   const [model, setModel] = useState('gemini-2.5-flash');
@@ -297,6 +293,14 @@ export default function AiSettingsModal({
 
   // Call Pins settings
   const [callPinsEnabled, setCallPinsEnabled] = useState(false);
+  const [callPinsAutoPostToCrm, setCallPinsAutoPostToCrm] = useState(true);
+  const [callPinsOutputLanguage, setCallPinsOutputLanguage] = useState<CallPinOutputLanguage>('auto');
+  const [callPinsMinDurationSec, setCallPinsMinDurationSec] = useState(30);
+  const [callPinsAiModel, setCallPinsAiModel] = useState('');
+  const [callPinsTemplateFields, setCallPinsTemplateFields] = useState<CallPinEditableField[]>([]);
+  const [callPinsSystemPrompt, setCallPinsSystemPrompt] = useState('');
+  const [callPinsWebhookUrl, setCallPinsWebhookUrl] = useState<string | null>(null);
+  const callPinsHydratedForAccountRef = useRef<number | null>(null);
 
   // 3-Level Visibility settings for Client Account (1: Hidden, 2: Gray Teaser, 3: Active)
   const [chatVisibility, setChatVisibility] = useState<1 | 2 | 3>(1);
@@ -323,6 +327,46 @@ export default function AiSettingsModal({
     queryFn: () => analyticsApi.pipelines(accountId),
     enabled: !!accountId,
   });
+
+  const callPinsSettingsQuery = useQuery({
+    queryKey: ['call-pins-settings', accountId],
+    queryFn: () => callPinsApi.getSettings(accountId),
+    enabled: !!accountId,
+  });
+
+  useEffect(() => {
+    if (callPinsHydratedForAccountRef.current !== accountId) {
+      callPinsHydratedForAccountRef.current = null;
+      setCallPinsWebhookUrl(null);
+    }
+  }, [accountId]);
+
+  useEffect(() => {
+    const data = callPinsSettingsQuery.data;
+    if (!data || data.accountId !== accountId) return;
+    if (callPinsHydratedForAccountRef.current === accountId) {
+      if (!callPinsWebhookUrl && data.webhookUrl) {
+        setCallPinsWebhookUrl(data.webhookUrl);
+      }
+      return;
+    }
+
+    setCallPinsAutoPostToCrm(data.autoPostToCrm);
+    setCallPinsOutputLanguage(data.outputLanguage || 'auto');
+    setCallPinsMinDurationSec(data.minDurationSec || 30);
+    setCallPinsAiModel(data.aiModel || '');
+    setCallPinsTemplateFields(
+      (data.templateFields || []).map((f) => ({
+        _uid: createCallPinFieldUid(),
+        key: f.key,
+        label: f.label,
+        instruction: f.instruction || '',
+      }))
+    );
+    setCallPinsSystemPrompt(data.systemPrompt || '');
+    setCallPinsWebhookUrl(data.webhookUrl ?? null);
+    callPinsHydratedForAccountRef.current = accountId;
+  }, [callPinsSettingsQuery.data, accountId, callPinsWebhookUrl]);
 
   useEffect(() => {
     if (settingsQuery.data) {
@@ -474,6 +518,27 @@ export default function AiSettingsModal({
         callPinsEnabled: callPinsEnabled,
         callPinsVisibility: callPinsVisibility,
       };
+      if (callPinsHydratedForAccountRef.current === accountId) {
+        const sanitizedMinDuration = Math.max(5, Number(callPinsMinDurationSec) || 30);
+        const sanitizedEditableFields = callPinsTemplateFields
+          .map((f) => ({
+            ...f,
+            key: f.key.trim().replace(/\s+/g, '_').toLowerCase(),
+            label: f.label.trim(),
+            instruction: (f.instruction || '').trim(),
+          }))
+          .filter((f) => f.key && f.label);
+
+        payload.callPinsAutoPostToCrm = callPinsAutoPostToCrm;
+        payload.callPinsOutputLanguage = callPinsOutputLanguage;
+        payload.callPinsMinDurationSec = sanitizedMinDuration;
+        payload.callPinsAiModel = callPinsAiModel.trim();
+        payload.callPinsTemplateFields = sanitizedEditableFields.map(({ _uid, ...rest }) => rest);
+        payload.callPinsSystemPrompt = callPinsSystemPrompt.trim();
+
+        setCallPinsMinDurationSec(sanitizedMinDuration);
+        setCallPinsTemplateFields(sanitizedEditableFields);
+      }
       if (token.trim()) {
         payload.aiToken = token.trim();
       }
@@ -507,12 +572,12 @@ export default function AiSettingsModal({
           </button>
         </div>
 
-        {/* Tab Navigation Bar (4 Modules) */}
+        {/* Tab Navigation Bar (8 Modules) */}
         <div className="px-6 py-2.5 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 shrink-0 overflow-x-auto">
           <button
             type="button"
             onClick={() => setActiveTab('general')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'general'
                 ? 'bg-purple-600 text-white shadow-xs'
                 : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -525,7 +590,7 @@ export default function AiSettingsModal({
           <button
             type="button"
             onClick={() => setActiveTab('chat')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'chat'
                 ? 'bg-purple-600 text-white shadow-xs'
                 : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -538,7 +603,7 @@ export default function AiSettingsModal({
           <button
             type="button"
             onClick={() => setActiveTab('qc')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'qc'
                 ? 'bg-purple-600 text-white shadow-xs'
                 : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -551,7 +616,7 @@ export default function AiSettingsModal({
           <button
             type="button"
             onClick={() => setActiveTab('anomalies')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'anomalies'
                 ? 'bg-purple-600 text-white shadow-xs'
                 : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -564,7 +629,7 @@ export default function AiSettingsModal({
           <button
             type="button"
             onClick={() => setActiveTab('predictions')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'predictions'
                 ? 'bg-purple-600 text-white shadow-xs'
                 : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -577,7 +642,7 @@ export default function AiSettingsModal({
           <button
             type="button"
             onClick={() => setActiveTab('crm_nodes')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'crm_nodes'
                 ? 'bg-purple-600 text-white shadow-xs'
                 : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -590,7 +655,7 @@ export default function AiSettingsModal({
           <button
             type="button"
             onClick={() => setActiveTab('telegram_bots')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'telegram_bots'
                 ? 'bg-purple-600 text-white shadow-xs'
                 : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -603,14 +668,14 @@ export default function AiSettingsModal({
           <button
             type="button"
             onClick={() => setActiveTab('call_pins')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 ${
+            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer shrink-0 whitespace-nowrap ${
               activeTab === 'call_pins'
                 ? 'bg-purple-600 text-white shadow-xs'
                 : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60 hover:bg-slate-100 dark:hover:bg-slate-800'
             }`}
           >
             <Pin size={14} />
-            <span>{lang === 'uz' ? "Qo'ng'iroq xulosalari" : 'Итоги звонков'}</span>
+            <span>{t('ai_tab_call_pins')}</span>
           </button>
         </div>
 
@@ -1108,7 +1173,7 @@ export default function AiSettingsModal({
 
               {/* TAB 4: ANOMALIES & LOSS REASONS */}
               {activeTab === 'anomalies' && (
-                <div className="space-y-6">
+                <div className="space-y-5">
                   <ModuleStatusCard
                     icon={<AlertTriangle size={20} />}
                     title={t('ai_tab_anomalies')}
@@ -1164,7 +1229,7 @@ export default function AiSettingsModal({
                       <select
                         value={lossReasonFieldId}
                         onChange={(e) => setLossReasonFieldId(e.target.value)}
-                        className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                        className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-purple-500 focus:outline-none"
                       >
                         <option value="">{t('ai_anomalies_loss_field_native')}</option>
                         {(settingsQuery.data?.customFields || []).map((cf: any) => {
@@ -1374,7 +1439,7 @@ export default function AiSettingsModal({
                         value={anomalySystemPrompt}
                         onChange={(e) => setAnomalySystemPrompt(e.target.value)}
                         placeholder={DEFAULT_ANOMALY_SYSTEM_PROMPT}
-                        className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+                        className="w-full px-3.5 py-2.5 text-xs font-mono rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 focus:ring-2 focus:ring-purple-500 focus:outline-none"
                       />
                       <p className="text-[11px] text-slate-400 dark:text-slate-500 mt-1">
                         {lang === 'uz'
@@ -1448,15 +1513,11 @@ export default function AiSettingsModal({
 
               {/* TAB 8: CALL PINS */}
               {activeTab === 'call_pins' && (
-                <div className="space-y-4">
+                <div className="space-y-5">
                   <ModuleStatusCard
                     icon={<Pin size={20} />}
-                    title={lang === 'uz' ? "Qo'ng'iroq xulosalari" : 'Итоги звонков'}
-                    description={
-                      lang === 'uz'
-                        ? "Qo'ng'iroqlardan asosiy kelishuvlarni mustaqil ajratib, AmoCRM bitimiga yozish"
-                        : 'Независимое извлечение ключевых фактов из звонков с записью в AmoCRM'
-                    }
+                    title={t('ai_tab_call_pins')}
+                    description={t('ai_module_call_pins_desc')}
                     enabled={callPinsEnabled}
                     onToggle={() => setCallPinsEnabled(!callPinsEnabled)}
                     visibilityLevel={callPinsVisibility}
@@ -1465,7 +1526,27 @@ export default function AiSettingsModal({
                     disabledText={t('ai_status_disabled')}
                     disabledNotice={t('ai_module_disabled_hint')}
                   />
-                  <CallPinsSettingsSection accountId={accountId} />
+                  <CallPinsSettingsSection
+                    accountId={accountId}
+                    autoPostToCrm={callPinsAutoPostToCrm}
+                    onAutoPostToCrmChange={setCallPinsAutoPostToCrm}
+                    outputLanguage={callPinsOutputLanguage}
+                    onOutputLanguageChange={setCallPinsOutputLanguage}
+                    minDurationSec={callPinsMinDurationSec}
+                    onMinDurationSecChange={setCallPinsMinDurationSec}
+                    aiModel={callPinsAiModel}
+                    onAiModelChange={setCallPinsAiModel}
+                    templateFields={callPinsTemplateFields}
+                    onTemplateFieldsChange={setCallPinsTemplateFields}
+                    systemPrompt={callPinsSystemPrompt}
+                    onSystemPromptChange={setCallPinsSystemPrompt}
+                    effectiveAiModel={callPinsSettingsQuery.data?.effectiveAiModel || model || 'gemini-2.5-flash'}
+                    presets={callPinsSettingsQuery.data?.presets || []}
+                    webhookUrl={callPinsWebhookUrl}
+                    onWebhookUrlChange={setCallPinsWebhookUrl}
+                    isLoading={callPinsSettingsQuery.isLoading}
+                    isError={callPinsSettingsQuery.isError}
+                  />
                 </div>
               )}
             </div>

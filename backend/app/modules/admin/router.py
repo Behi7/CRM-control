@@ -13,6 +13,7 @@ from app.core.security import (
 )
 from app.core.module_access import parse_module_settings, parse_qc_settings
 from app.modules.ai_chat.agent import normalize_thinking_level
+from app.modules.call_pins.router import apply_call_pins_settings_update
 from app.core.crm_client import CrmClient
 from app.models import Account, User, Notification, QcSettings, CustomFieldDefinition, QcCallEvaluation
 from app.modules.admin.schemas import (
@@ -229,6 +230,7 @@ async def create_account(dto: CreateAccountDto, db: AsyncSession = Depends(get_d
             anomaly_settings=_default_disabled_module_settings(),
             predictions_settings=_default_disabled_module_settings(),
             crm_nodes_settings=_default_disabled_module_settings(),
+            telegram_bots_settings=_default_disabled_module_settings(),
             call_pins_settings=_default_disabled_module_settings(),
         )
         db.add(account)
@@ -629,19 +631,38 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     acc.telegram_bots_settings = cur_tg
     flag_modified(acc, "telegram_bots_settings")
 
-    # Call Pins settings (preserve webhook_secret, template_fields, system_prompt, ai_model, min_duration_sec)
-    cur_pins = dict(acc.call_pins_settings or {})
-    if dto.callPinsEnabled is not None:
-        if dto.callPinsEnabled and not cur_pins.get("is_enabled", False):
-            cur_pins["started_at"] = now_utc.isoformat()
-        cur_pins["is_enabled"] = dto.callPinsEnabled
-    if dto.callPinsVisibility is not None:
-        cur_pins["visibility_level"] = max(1, min(3, dto.callPinsVisibility))
-    acc.call_pins_settings = cur_pins
-    flag_modified(acc, "call_pins_settings")
+    # Call Pins settings (preserve untouched keys such as webhook_secret, template_fields, etc.)
+    apply_call_pins_settings_update(
+        acc,
+        is_enabled=dto.callPinsEnabled,
+        visibility_level=dto.callPinsVisibility,
+        auto_post_to_crm=dto.callPinsAutoPostToCrm,
+        output_language=dto.callPinsOutputLanguage,
+        ai_model=dto.callPinsAiModel,
+        min_duration_sec=dto.callPinsMinDurationSec,
+        disabled_pipeline_ids=dto.callPinsDisabledPipelineIds,
+        template_fields=dto.callPinsTemplateFields,
+        system_prompt=dto.callPinsSystemPrompt,
+        now_utc=now_utc,
+    )
 
     await db.commit()
     await db.refresh(qc)
+
+    anomaly_cfg = acc.anomaly_settings or {}
+    chat_cfg = acc.chat_settings or {}
+    pred_cfg = acc.predictions_settings or {}
+    nodes_cfg = acc.crm_nodes_settings or {}
+    tg_cfg = acc.telegram_bots_settings or {}
+    pins_cfg = acc.call_pins_settings or {}
+
+    chat_enabled, chat_vis = parse_module_settings(chat_cfg)
+    qc_enabled, qc_vis = parse_qc_settings(qc)
+    anom_enabled, anom_vis = parse_module_settings(anomaly_cfg)
+    pred_enabled, pred_vis = parse_module_settings(pred_cfg)
+    nodes_enabled, nodes_vis = parse_module_settings(nodes_cfg)
+    tg_enabled, tg_vis = parse_module_settings(tg_cfg)
+    pins_enabled, pins_vis = parse_module_settings(pins_cfg)
 
     return {
         "accountId": acc.id,
@@ -649,32 +670,32 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "aiModel": acc.ai_model or "gemini-2.5-flash",
         "hasToken": bool(acc.ai_encrypted_token),
         "aiCompanyContext": acc.ai_company_context or "",
-        "chatEnabled": acc.chat_settings.get("is_enabled", False) if acc.chat_settings else False,
-        "chatVisibility": acc.chat_settings.get("visibility_level", 3 if acc.chat_settings.get("is_enabled", False) else 1) if acc.chat_settings else 1,
-        "chatAiModel": acc.chat_settings.get("ai_model") or "" if acc.chat_settings else "",
-        "chatThinkingLevel": normalize_thinking_level(acc.chat_settings.get("thinking_level") if acc.chat_settings else None),
-        "chatSystemPrompt": acc.chat_settings.get("system_prompt") if acc.chat_settings else None,
-        "qcEnabled": qc.is_enabled,
-        "qcVisibility": qc.visibility_level,
+        "chatEnabled": chat_enabled,
+        "chatVisibility": chat_vis,
+        "chatAiModel": chat_cfg.get("ai_model") or "",
+        "chatThinkingLevel": normalize_thinking_level(chat_cfg.get("thinking_level")),
+        "chatSystemPrompt": chat_cfg.get("system_prompt"),
+        "qcEnabled": qc_enabled,
+        "qcVisibility": qc_vis,
         "qcAiModel": qc.ai_model or "",
         "qcMinDurationSec": qc.min_duration_sec,
         "qcMaxDurationSec": qc.max_duration_sec,
         "qcSystemPrompt": qc.system_prompt,
         "qcDisabledPipelineIds": qc.disabled_pipeline_ids or [],
-        "anomalyEnabled": acc.anomaly_settings.get("is_enabled", False) if acc.anomaly_settings else False,
-        "anomalyVisibility": acc.anomaly_settings.get("visibility_level", 3 if acc.anomaly_settings.get("is_enabled", False) else 1) if acc.anomaly_settings else 1,
-        "anomalyAiModel": acc.anomaly_settings.get("ai_model") or "" if acc.anomaly_settings else "",
-        "anomalyLossReasonFieldId": acc.anomaly_settings.get("loss_reason_field_id") if acc.anomaly_settings else None,
-        "anomalyIgnoredReasons": acc.anomaly_settings.get("ignored_reasons", []) if acc.anomaly_settings else [],
-        "anomalySystemPrompt": acc.anomaly_settings.get("system_prompt") if acc.anomaly_settings else None,
-        "predictionsEnabled": acc.predictions_settings.get("is_enabled", False) if acc.predictions_settings else False,
-        "predictionsVisibility": acc.predictions_settings.get("visibility_level", 3 if acc.predictions_settings.get("is_enabled", False) else 1) if acc.predictions_settings else 1,
-        "crmNodesEnabled": acc.crm_nodes_settings.get("is_enabled", False) if acc.crm_nodes_settings else False,
-        "crmNodesVisibility": acc.crm_nodes_settings.get("visibility_level", 3 if acc.crm_nodes_settings.get("is_enabled", False) else 1) if acc.crm_nodes_settings else 1,
-        "telegramBotsEnabled": acc.telegram_bots_settings.get("is_enabled", False) if acc.telegram_bots_settings else False,
-        "telegramBotsVisibility": acc.telegram_bots_settings.get("visibility_level", 3 if acc.telegram_bots_settings.get("is_enabled", False) else 1) if acc.telegram_bots_settings else 1,
-        "callPinsEnabled": acc.call_pins_settings.get("is_enabled", False) if acc.call_pins_settings else False,
-        "callPinsVisibility": acc.call_pins_settings.get("visibility_level", 3 if acc.call_pins_settings.get("is_enabled", False) else 1) if acc.call_pins_settings else 1,
+        "anomalyEnabled": anom_enabled,
+        "anomalyVisibility": anom_vis,
+        "anomalyAiModel": anomaly_cfg.get("ai_model") or "",
+        "anomalyLossReasonFieldId": anomaly_cfg.get("loss_reason_field_id"),
+        "anomalyIgnoredReasons": anomaly_cfg.get("ignored_reasons", []),
+        "anomalySystemPrompt": anomaly_cfg.get("system_prompt"),
+        "predictionsEnabled": pred_enabled,
+        "predictionsVisibility": pred_vis,
+        "crmNodesEnabled": nodes_enabled,
+        "crmNodesVisibility": nodes_vis,
+        "telegramBotsEnabled": tg_enabled,
+        "telegramBotsVisibility": tg_vis,
+        "callPinsEnabled": pins_enabled,
+        "callPinsVisibility": pins_vis,
     }
 
 @router.get("/notifications")

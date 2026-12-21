@@ -1,4 +1,5 @@
 import { baseApi } from '../../../shared/api/base-client';
+import type { CallPinOutputLanguage, CallPinTemplateField } from '../../call_pins/api/callPins.api';
 
 export interface CustomFieldDefinitionDto {
   id: string;
@@ -74,6 +75,13 @@ export interface PatchAiSettingsDto {
   telegramBotsVisibility?: number;
   callPinsEnabled?: boolean;
   callPinsVisibility?: number;
+  callPinsAutoPostToCrm?: boolean;
+  callPinsOutputLanguage?: CallPinOutputLanguage;
+  callPinsMinDurationSec?: number;
+  callPinsAiModel?: string;
+  callPinsDisabledPipelineIds?: number[];
+  callPinsTemplateFields?: CallPinTemplateField[];
+  callPinsSystemPrompt?: string;
 }
 
 export const adminApi = {
