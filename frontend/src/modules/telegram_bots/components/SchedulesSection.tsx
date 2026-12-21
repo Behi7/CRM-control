@@ -341,7 +341,6 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
             <thead>
               <tr className="text-left text-slate-500 border-b border-slate-200 dark:border-slate-800">
                 <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Menejer' : 'Менеджер'}</th>
-                <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Holat' : 'Вкл.'}</th>
                 <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Status' : 'Статус'}</th>
                 <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Mavzu' : 'Топик'}</th>
                 <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Vaqt' : 'Время'}</th>
@@ -355,47 +354,12 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
                 const isToggling = togglingMgrId === m.amoUserId;
                 const dimmed = isPaused ? 'opacity-60' : '';
                 return (
-                <tr key={m.amoUserId}>
+                <tr
+                  key={m.amoUserId}
+                  className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                >
                   <td className={`py-2.5 pr-3 font-semibold text-slate-900 dark:text-white transition-opacity ${dimmed}`}>
                     {m.managerName}
-                  </td>
-                  <td className="py-2.5 pr-3">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={!isPaused}
-                      aria-label={
-                        isPaused
-                          ? lang === 'uz'
-                            ? `${m.managerName}: kunlik hisobotlarni yoqish`
-                            : `${m.managerName}: включить ежедневные отчёты`
-                          : lang === 'uz'
-                          ? `${m.managerName}: kunlik hisobotlarni to‘xtatish`
-                          : `${m.managerName}: поставить ежедневные отчёты на паузу`
-                      }
-                      title={
-                        isPaused
-                          ? lang === 'uz'
-                            ? 'Ushbu menejer uchun kunlik hisobotlarni yoqish'
-                            : 'Включить ежедневные отчёты для этого менеджера'
-                          : lang === 'uz'
-                          ? 'Ushbu menejer uchun kunlik hisobotlarni vaqtincha to‘xtatish'
-                          : 'Отключить ежедневные отчёты для этого менеджера'
-                      }
-                      disabled={isToggling}
-                      onClick={() => handleToggleManager(m)}
-                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
-                        isPaused
-                          ? 'bg-slate-300 dark:bg-slate-700'
-                          : 'bg-emerald-500 hover:bg-emerald-600'
-                      }`}
-                    >
-                      <span
-                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                          isPaused ? 'translate-x-0.5' : 'translate-x-4'
-                        }`}
-                      />
-                    </button>
                   </td>
                   <td className="py-2.5 pr-3">
                     {isPaused ? (
@@ -423,34 +387,73 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
                       ? m.effective.daysOfWeek.map((d) => dayLabels[d]).join(', ')
                       : '—'}
                   </td>
-                  <td className="py-2.5 text-right whitespace-nowrap space-x-1.5">
-                    <button
-                      type="button"
-                      onClick={() => openEditor(m)}
-                      className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
-                    >
-                      <Edit3 size={12} />
-                      <span>{lang === 'uz' ? 'Tahrir' : 'Изм.'}</span>
-                    </button>
-                    {m.effective.isOverridden && (
+                  <td className="py-2.5 text-right whitespace-nowrap">
+                    <div className="inline-flex items-center justify-end gap-2">
                       <button
                         type="button"
-                        onClick={() => resetMgrMut.mutate(m.amoUserId)}
-                        className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 inline-flex items-center cursor-pointer"
-                        title={lang === 'uz' ? 'Umumiyga qaytarish' : 'Сбросить к общему'}
+                        onClick={() => openEditor(m)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
                       >
-                        <RotateCcw size={12} />
+                        <Edit3 size={12} />
+                        <span>{lang === 'uz' ? 'Tahrir' : 'Изм.'}</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleTestSend(m)}
-                      disabled={testingMgrId === m.amoUserId || (!m.effective.topicId && !gTopicId)}
-                      className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
-                    >
-                      {testingMgrId === m.amoUserId ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
-                      <span>{lang === 'uz' ? 'Test' : 'Тест'}</span>
-                    </button>
+                      {m.effective.isOverridden && (
+                        <button
+                          type="button"
+                          onClick={() => resetMgrMut.mutate(m.amoUserId)}
+                          className="px-2 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-800 inline-flex items-center cursor-pointer"
+                          title={lang === 'uz' ? 'Umumiyga qaytarish' : 'Сбросить к общему'}
+                        >
+                          <RotateCcw size={12} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleTestSend(m)}
+                        disabled={testingMgrId === m.amoUserId || (!m.effective.topicId && !gTopicId)}
+                        className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                      >
+                        {testingMgrId === m.amoUserId ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}
+                        <span>{lang === 'uz' ? 'Test' : 'Тест'}</span>
+                      </button>
+                      <span className="h-5 w-px bg-slate-200 dark:bg-slate-700 mx-0.5" aria-hidden="true" />
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={!isPaused}
+                        aria-label={
+                          isPaused
+                            ? lang === 'uz'
+                              ? `${m.managerName}: kunlik hisobotlarni yoqish`
+                              : `${m.managerName}: включить ежедневные отчёты`
+                            : lang === 'uz'
+                            ? `${m.managerName}: kunlik hisobotlarni to‘xtatish`
+                            : `${m.managerName}: поставить ежедневные отчёты на паузу`
+                        }
+                        title={
+                          isPaused
+                            ? lang === 'uz'
+                              ? 'Ushbu menejer uchun kunlik hisobotlarni yoqish'
+                              : 'Включить ежедневные отчёты для этого менеджера'
+                            : lang === 'uz'
+                            ? 'Ushbu menejer uchun kunlik hisobotlarni vaqtincha to‘xtatish'
+                            : 'Отключить ежедневные отчёты для этого менеджера'
+                        }
+                        disabled={isToggling}
+                        onClick={() => handleToggleManager(m)}
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
+                          isPaused
+                            ? 'bg-slate-300 dark:bg-slate-700'
+                            : 'bg-emerald-500 hover:bg-emerald-600'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                            isPaused ? 'translate-x-0.5' : 'translate-x-4'
+                          }`}
+                        />
+                      </button>
+                    </div>
                   </td>
                 </tr>
                 );
