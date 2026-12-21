@@ -5,7 +5,7 @@ import signal
 import time
 from datetime import datetime, timezone
 from typing import Optional
-from sqlalchemy import select, update
+from sqlalchemy import select, update, text
 from app.core.database import AsyncSessionLocal, async_engine
 from app.models import Account
 from app.sync.pipeline_sync import sync_pipelines_and_stages
@@ -31,7 +31,11 @@ DELTA_POLL_SECONDS = max(5, int(os.getenv("DELTA_POLL_SECONDS", "15")))
 BACKFILL_POLL_SECONDS = max(5, int(os.getenv("BACKFILL_POLL_SECONDS", "20")))
 MAINTENANCE_POLL_SECONDS = 60
 PIPELINE_SYNC_INTERVAL_SECONDS = 3600
+PIPELINE_RETRY_ON_ERROR_SECONDS = 600
+DELTA_RETRY_ON_ERROR_SECONDS = 120
 CLEANUP_INTERVAL_SECONDS = 86400
+CRM_SYNC_WORKER_ADVISORY_LOCK_ID = 742010  # Distinct from backend (742001-742004)
+ADVISORY_LOCK_RETRY_SECONDS = 15
 
 
 class AccountLockRegistry:
@@ -123,6 +127,8 @@ async def _run_delta_account(
     registry: AccountLockRegistry,
     last_attempt: dict[int, float],
 ) -> None:
+    interval_sec = settings.SYNC_INTERVAL_MINUTES * 60
+    all_ok = False
     try:
         async with sem:
             async with AsyncSessionLocal() as session:
@@ -135,6 +141,7 @@ async def _run_delta_account(
                     or acc_fresh.sync_status != "active"
                     or acc_fresh.backfill_status != "done"
                 ):
+                    all_ok = True
                     return
                 had_partial_error = bool(
                     acc_fresh.backfill_error and acc_fresh.backfill_error.startswith("Partial backfill:")
@@ -150,7 +157,9 @@ async def _run_delta_account(
             async with AsyncSessionLocal() as tasks_session:
                 tasks_ok = await run_tasks_sync(tasks_session, acc_id)
 
-            if had_partial_error and delta_ok and calls_ok and tasks_ok:
+            all_ok = bool(delta_ok and calls_ok and tasks_ok)
+
+            if had_partial_error and all_ok:
                 async with AsyncSessionLocal() as clear_session:
                     await clear_session.execute(
                         update(Account)
@@ -163,7 +172,12 @@ async def _run_delta_account(
     except Exception as e:
         logger.error(f"Delta lane error for account #{acc_id} ({subdomain}): {e}", exc_info=True)
     finally:
-        last_attempt[acc_id] = time.monotonic()
+        now_mono = time.monotonic()
+        if all_ok or interval_sec <= DELTA_RETRY_ON_ERROR_SECONDS:
+            last_attempt[acc_id] = now_mono
+        else:
+            # Schedule shorter retry cooldown (2m) when delta/calls/tasks failed
+            last_attempt[acc_id] = now_mono - (interval_sec - DELTA_RETRY_ON_ERROR_SECONDS)
         await registry.release(acc_id)
 
 
@@ -186,6 +200,9 @@ async def delta_loop(
             if len(inflight) < SYNC_DELTA_CONCURRENCY:
                 try:
                     accounts = await get_active_accounts(backfill_statuses=("done",))
+                    active_ids = {a["id"] for a in accounts}
+                    for stale_id in [k for k in last_attempt if k not in active_ids]:
+                        last_attempt.pop(stale_id, None)
                     now_mono = time.monotonic()
                     now_utc = datetime.now(timezone.utc)
 
@@ -325,6 +342,9 @@ async def run_pipelines_pass(
 ) -> None:
     try:
         accounts = await get_active_accounts()
+        active_ids = {a["id"] for a in accounts}
+        for stale_id in [k for k in last_pipeline_synced if k not in active_ids]:
+            last_pipeline_synced.pop(stale_id, None)
         now_mono = time.monotonic()
         due_accounts = [
             a for a in accounts
@@ -352,19 +372,27 @@ async def run_pipelines_pass(
                         continue
 
                     token = decrypt_token(acc_fresh.encrypted_token)
-                    await sync_pipelines_and_stages(
+                    pipe_ok = await sync_pipelines_and_stages(
                         session,
                         acc_fresh.id,
                         acc_fresh.subdomain,
                         acc_fresh.base_domain,
                         token,
                     )
-                    last_pipeline_synced[acc_id] = time.monotonic()
+                    now_done = time.monotonic()
+                    if pipe_ok:
+                        last_pipeline_synced[acc_id] = now_done
+                    else:
+                        last_pipeline_synced[acc_id] = now_done - (
+                            PIPELINE_SYNC_INTERVAL_SECONDS - PIPELINE_RETRY_ON_ERROR_SECONDS
+                        )
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 logger.error(f"Error syncing pipelines for account #{acc_id}: {e}")
-                last_pipeline_synced[acc_id] = time.monotonic()
+                last_pipeline_synced[acc_id] = time.monotonic() - (
+                    PIPELINE_SYNC_INTERVAL_SECONDS - PIPELINE_RETRY_ON_ERROR_SECONDS
+                )
             finally:
                 await registry.release(acc_id)
     except asyncio.CancelledError:
@@ -423,26 +451,83 @@ async def run_worker() -> None:
         except NotImplementedError:
             signal.signal(sig, lambda s, f, name=sig.name: loop.call_soon_threadsafe(_request_shutdown, name))
 
-    logger.info(
-        "🚀 AmoCRM Python Sync Worker initialized and started "
-        f"(delta_concurrency={SYNC_DELTA_CONCURRENCY}, backfill_concurrency={SYNC_BACKFILL_CONCURRENCY}, "
-        f"interval={settings.SYNC_INTERVAL_MINUTES}m, overlap={settings.SYNC_OVERLAP_MINUTES}m, "
-        f"rps={settings.AMO_CRM_RATE_LIMIT_RPS})."
-    )
-
-    registry = AccountLockRegistry()
-    bg_tasks = [
-        asyncio.create_task(backfill_loop(stop_event, registry), name="backfill_lane"),
-        asyncio.create_task(delta_loop(stop_event, registry), name="delta_lane"),
-        asyncio.create_task(maintenance_loop(stop_event, registry), name="maintenance_lane"),
-    ]
-
+    lock_conn = None
+    ac_conn = None
+    lock_acquired = False
     try:
-        await stop_event.wait()
+        while not stop_event.is_set() and not lock_acquired:
+            try:
+                lock_conn = await async_engine.connect()
+                ac_conn = await lock_conn.execution_options(isolation_level="AUTOCOMMIT")
+                lock_acquired = bool(
+                    (await ac_conn.execute(
+                        text("SELECT pg_try_advisory_lock(:id)"),
+                        {"id": CRM_SYNC_WORKER_ADVISORY_LOCK_ID},
+                    )).scalar()
+                )
+                if not lock_acquired:
+                    await lock_conn.close()
+                    lock_conn = None
+                    ac_conn = None
+                    logger.warning(
+                        f"Another crm_sync worker already holds advisory lock {CRM_SYNC_WORKER_ADVISORY_LOCK_ID}; "
+                        f"retrying in {ADVISORY_LOCK_RETRY_SECONDS}s..."
+                    )
+                    await _sleep_or_stop(stop_event, ADVISORY_LOCK_RETRY_SECONDS)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error(f"Error acquiring advisory lock {CRM_SYNC_WORKER_ADVISORY_LOCK_ID}: {e}")
+                if lock_conn is not None:
+                    try:
+                        await lock_conn.close()
+                    except Exception:
+                        pass
+                    lock_conn = None
+                    ac_conn = None
+                await _sleep_or_stop(stop_event, ADVISORY_LOCK_RETRY_SECONDS)
+
+        if stop_event.is_set() or not lock_acquired:
+            logger.info("Sync worker stopped before acquiring advisory lock.")
+            return
+
+        logger.info(
+            "🚀 AmoCRM Python Sync Worker initialized and started "
+            f"(lock={CRM_SYNC_WORKER_ADVISORY_LOCK_ID}, "
+            f"delta_concurrency={SYNC_DELTA_CONCURRENCY}, backfill_concurrency={SYNC_BACKFILL_CONCURRENCY}, "
+            f"interval={settings.SYNC_INTERVAL_MINUTES}m, overlap={settings.SYNC_OVERLAP_MINUTES}m, "
+            f"rps={settings.AMO_CRM_RATE_LIMIT_RPS})."
+        )
+
+        registry = AccountLockRegistry()
+        bg_tasks = [
+            asyncio.create_task(backfill_loop(stop_event, registry), name="backfill_lane"),
+            asyncio.create_task(delta_loop(stop_event, registry), name="delta_lane"),
+            asyncio.create_task(maintenance_loop(stop_event, registry), name="maintenance_lane"),
+        ]
+
+        try:
+            await stop_event.wait()
+        finally:
+            for task in bg_tasks:
+                task.cancel()
+            await asyncio.gather(*bg_tasks, return_exceptions=True)
     finally:
-        for task in bg_tasks:
-            task.cancel()
-        await asyncio.gather(*bg_tasks, return_exceptions=True)
+        if lock_acquired and ac_conn is not None:
+            try:
+                await asyncio.shield(
+                    ac_conn.execute(
+                        text("SELECT pg_advisory_unlock(:id)"),
+                        {"id": CRM_SYNC_WORKER_ADVISORY_LOCK_ID},
+                    )
+                )
+            except (Exception, asyncio.CancelledError):
+                pass
+        if lock_conn is not None:
+            try:
+                await lock_conn.close()
+            except Exception:
+                pass
 
         try:
             await crm_client.close()

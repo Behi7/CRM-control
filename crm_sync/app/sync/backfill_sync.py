@@ -52,13 +52,37 @@ async def _flush_event_groups(
 
 async def run_backfill(session: AsyncSession, account_id: int) -> bool:
     acc = (await session.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
-    if not acc or not acc.encrypted_token or acc.status != "connected" or acc.sync_status == "stopped":
+    if not acc or acc.status != "connected" or acc.sync_status == "stopped":
+        return False
+
+    if not acc.encrypted_token:
+        logger.error(f"Account {account_id}: encrypted_token is missing during backfill")
+        await session.execute(
+            update(Account)
+            .where(Account.id == account_id)
+            .values(
+                backfill_status="error",
+                backfill_error="Missing AmoCRM token",
+                backfill_error_at=datetime.now(timezone.utc),
+            )
+        )
+        await session.commit()
         return False
 
     try:
         token = decrypt_token(acc.encrypted_token)
     except Exception as e:
         logger.error(f"Cannot decrypt token for account {account_id}: {e}")
+        await session.execute(
+            update(Account)
+            .where(Account.id == account_id)
+            .values(
+                backfill_status="error",
+                backfill_error=f"Token decryption failed: {e}",
+                backfill_error_at=datetime.now(timezone.utc),
+            )
+        )
+        await session.commit()
         return False
 
     logger.info(f"Starting initial historical backfill for account {account_id} ({acc.subdomain})...")
@@ -91,13 +115,24 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
             await session.commit()
             return False
 
-        if acc_status == 200 and acc_data:
-            tz = acc_data.get("timezone", "UTC")
-            ext_id = str(acc_data.get("id", ""))
+        if acc_status != 200 or not isinstance(acc_data, dict):
+            logger.error(f"Account {account_id}: /api/v4/account fetch failed with status={acc_status}")
             await session.execute(
-                update(Account).where(Account.id == account_id).values(timezone=tz, external_account_id=ext_id)
+                update(Account).where(Account.id == account_id).values(
+                    backfill_status="error",
+                    backfill_error=f"Account info fetch failed: status={acc_status}",
+                    backfill_error_at=datetime.now(timezone.utc),
+                )
             )
             await session.commit()
+            return False
+
+        tz = acc_data.get("timezone", "UTC")
+        ext_id = str(acc_data.get("id", ""))
+        await session.execute(
+            update(Account).where(Account.id == account_id).values(timezone=tz, external_account_id=ext_id)
+        )
+        await session.commit()
 
         # 2. Sync pipelines, stages, managers, fields
         pipe_sync_ok = await sync_pipelines_and_stages(session, account_id, acc.subdomain, acc.base_domain, token)
@@ -119,6 +154,9 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
         current_stage = cursor.get("stage", "leads")
         ctx = await build_sync_context(session, account_id)
         total_leads = cursor.get("total_leads", 0)
+        leads_truncated = bool(cursor.get("leads_truncated", False))
+        events_truncated = bool(cursor.get("events_truncated", False))
+        truncated_event_windows: List[str] = list(cursor.get("truncated_event_windows") or [])
 
         if current_stage == "leads":
             MAX_LEADS_PAGES = 2000  # safety cap: 2000 * 250 = 500,000 leads
@@ -135,6 +173,7 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                     method="GET",
                     path="/api/v4/leads",
                     params={
+                        "order[updated_at]": "asc",
                         "page": page,
                         "limit": 250,
                         "with": "tags,contacts,loss_reason,source_id,source",
@@ -153,7 +192,7 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                     await session.commit()
                     return False
 
-                if status == 204 or not data:
+                if status == 204 or (status == 200 and not data):
                     break
                 if status != 200:
                     logger.error(f"Error fetching backfill leads for account {account_id}: status={status}")
@@ -176,6 +215,7 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                 current_first_id = items[0].get("id") if items else None
                 if current_first_id and current_first_id == last_leads_first_id:
                     logger.warning(f"Backfill: detected pagination loop on page {page} for account {account_id}. Breaking.")
+                    leads_truncated = True
                     break
                 last_leads_first_id = current_first_id
 
@@ -202,6 +242,7 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
 
             if page > MAX_LEADS_PAGES:
                 logger.warning(f"Backfill hit max leads pages limit ({MAX_LEADS_PAGES}) for account {account_id}")
+                leads_truncated = True
 
             logger.info(f"Backfill: downloaded {total_leads} historical leads for account {account_id}")
 
@@ -211,6 +252,9 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                 "window_from": None,
                 "total_leads": total_leads,
                 "total_events": 0,
+                "leads_truncated": leads_truncated,
+                "events_truncated": events_truncated,
+                "truncated_event_windows": truncated_event_windows,
             }
             await session.execute(
                 update(Account).where(Account.id == account_id).values(backfill_cursor=cursor_events)
@@ -295,6 +339,8 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                 current_first_id = items[0].get("id") if items else None
                 if current_first_id and current_first_id == last_events_first_id:
                     logger.warning(f"Backfill events: detected pagination loop on page {page} for account {account_id}. Breaking.")
+                    events_truncated = True
+                    truncated_event_windows.append(f"{window_from}-{window_to}:loop@{page}")
                     break
                 last_events_first_id = current_first_id
 
@@ -320,6 +366,9 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                                 "window_from": window_from,
                                 "total_leads": total_leads,
                                 "total_events": total_events,
+                                "leads_truncated": leads_truncated,
+                                "events_truncated": events_truncated,
+                                "truncated_event_windows": truncated_event_windows,
                             }
                         )
                     )
@@ -335,6 +384,8 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                     f"Backfill events hit max pages limit ({MAX_EVENTS_PAGES}) "
                     f"in window {window_from}-{window_to} for account {account_id}"
                 )
+                events_truncated = True
+                truncated_event_windows.append(f"{window_from}-{window_to}:cap@{MAX_EVENTS_PAGES}")
 
             # Flush remaining events in this window
             await _flush_event_groups(
@@ -360,6 +411,9 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                 "window_from": window_from,
                 "total_leads": total_leads,
                 "total_events": total_events,
+                "leads_truncated": leads_truncated,
+                "events_truncated": events_truncated,
+                "truncated_event_windows": truncated_event_windows,
             }
             await session.execute(
                 update(Account).where(Account.id == account_id).values(backfill_cursor=next_cursor)
@@ -386,9 +440,26 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
             logger.warning(f"Tasks sync during backfill failed for account {account_id}: {e}")
             partial_errors.append("tasks")
 
+        truncated_parts: List[str] = []
+        if leads_truncated:
+            truncated_parts.append(f"leads truncated at {total_leads}")
+        if events_truncated:
+            win_detail = f" ({len(truncated_event_windows)} window(s))" if truncated_event_windows else ""
+            truncated_parts.append(f"events truncated at {total_events}{win_detail}")
+
         backfill_err_msg = None
         backfill_err_at = None
-        if partial_errors:
+        if truncated_parts:
+            # Do NOT use "Partial backfill:" prefix so delta lane will not silently clear
+            # historical truncation warnings, and keep status='done' to avoid infinite 30m retries
+            # on accounts that genuinely exceed safety pagination caps.
+            msg_parts = [f"Truncated backfill: {', '.join(truncated_parts)}"]
+            if partial_errors:
+                msg_parts.append(f"incomplete: {', '.join(partial_errors)}")
+            backfill_err_msg = "; ".join(msg_parts)
+            backfill_err_at = datetime.now(timezone.utc)
+            logger.error(f"Account {account_id}: {backfill_err_msg}")
+        elif partial_errors:
             backfill_err_msg = (
                 f"Partial backfill: {', '.join(partial_errors)} sync incomplete "
                 "(will retry in delta lane)"

@@ -82,6 +82,6 @@ All checks and actions must be as fast as possible so they do not block the deve
     - `auth/` — authentication API.
   - **Sync Microservice (`crm_sync/`)**:
     - Autonomous Python worker for background data synchronization from AmoCRM (deals, events, notes, calls).
-    - **Separation of Concerns**: `crm_sync` handles **only data transport** from AmoCRM to the DB (call validation, saving metadata with `pending` or `skipped` status). All heavy business logic, audio downloading, transcription, and LLM calls run **exclusively inside `backend`**.
+    - **Separation of Concerns**: `crm_sync` handles **only data transport** from AmoCRM to the DB (saving raw call metadata with `raw` status). All heavy business logic, call qualification, audio downloading, transcription, and LLM calls run **exclusively inside `backend`**.
 - Any enhancements or new services must be added in isolation within their own folders without affecting code in other services.
 - Do not bloat pages into monoliths (extract tabs, filters, and charts into separate ~100–300 line components).

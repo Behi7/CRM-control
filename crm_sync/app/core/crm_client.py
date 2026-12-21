@@ -1,11 +1,16 @@
 import asyncio
 import http.cookiejar
+import logging
+import math
 import socket
 import time
 import re
 import httpx
 from typing import Optional, Dict, Any, Tuple
+from sqlalchemy import text
 from app.config import settings
+
+logger = logging.getLogger("CrmClient")
 
 # AmoCRM cluster routing fix:
 # cfa.trunk.amocrm.ru (Selectel Russia 95.213.161.42, 95.213.201.60) drops HTTPS port 443
@@ -50,8 +55,8 @@ try:
         return new_res
 
     AsyncIOBackend.getaddrinfo = _safe_anyio_gai
-except Exception:
-    pass
+except Exception as _dns_patch_err:
+    logging.getLogger("CrmClient").warning(f"Could not apply AnyIO DNS patch for AmoCRM routing: {_dns_patch_err}")
 
 _SAFE_SUBDOMAIN_RE = re.compile(r'^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$')
 _ALLOWED_BASE_DOMAINS = {"amocrm.ru", "amocrm.com", "kommo.com"}
@@ -76,14 +81,52 @@ class CrmClient:
         self._client: Optional[httpx.AsyncClient] = None
         self._client_lock = asyncio.Lock()
 
+    async def _reserve_db_rate_slot(self, key: str) -> Optional[float]:
+        """Atomically reserves the next allowed request slot in PostgreSQL across containers."""
+        try:
+            from app.core.database import AsyncSessionLocal
+            interval = float(self._min_interval)
+            async with AsyncSessionLocal() as session:
+                res = await session.execute(
+                    text("""
+                        INSERT INTO crm_rate_limits (domain, next_allowed_at)
+                        VALUES (:domain, NOW() + make_interval(secs => :interval))
+                        ON CONFLICT (domain) DO UPDATE
+                        SET next_allowed_at = GREATEST(NOW(), crm_rate_limits.next_allowed_at) + make_interval(secs => :interval)
+                        RETURNING GREATEST(
+                            0.0,
+                            EXTRACT(EPOCH FROM (next_allowed_at - make_interval(secs => :interval) - NOW()))
+                        )
+                    """),
+                    {"domain": key, "interval": interval},
+                )
+                wait_val = res.scalar_one_or_none()
+                await session.commit()
+            if wait_val is None:
+                return 0.0
+            return min(max(0.0, float(wait_val)), 10.0)
+        except Exception as e:
+            logger.debug(f"DB rate limiter unavailable for {key}, falling back to memory: {e}")
+            return None
+
     async def _rate_limit(self, key: str):
+        norm_key = (key or "").lower()
+        db_delay = await self._reserve_db_rate_slot(norm_key)
+        if db_delay is not None:
+            if db_delay > 0:
+                await asyncio.sleep(db_delay)
+            return
+
         async with self._rate_lock:
             now = time.monotonic()
-            wait_until = max(self._next_allowed_time.get(key, 0.0), now)
-            self._next_allowed_time[key] = wait_until + self._min_interval
+            if norm_key not in self._next_allowed_time and len(self._next_allowed_time) >= 500:
+                oldest_key = min(self._next_allowed_time, key=self._next_allowed_time.get)
+                self._next_allowed_time.pop(oldest_key, None)
+            wait_until = max(self._next_allowed_time.get(norm_key, 0.0), now)
+            self._next_allowed_time[norm_key] = wait_until + self._min_interval
             delay = wait_until - now
         if delay > 0:
-            await asyncio.sleep(delay)
+            await asyncio.sleep(min(delay, 10.0))
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -126,7 +169,8 @@ class CrmClient:
         }
 
         client = await self._get_client()
-        rate_key = f"{subdomain}.{base_domain}"
+        rate_key = f"{subdomain}.{base_domain}".lower()
+        is_post = (method or "GET").upper() == "POST"
 
         for attempt in range(max_retries):
             await self._rate_limit(rate_key)
@@ -141,48 +185,55 @@ class CrmClient:
 
                 if resp.status_code == 429:
                     if attempt < max_retries - 1:
+                        default_wait = 2.0 * (attempt + 1)
                         retry_after_hdr = resp.headers.get("Retry-After")
-                        try:
-                            wait_sec = float(retry_after_hdr) if retry_after_hdr else 2.0 * (attempt + 1)
-                        except Exception:
-                            wait_sec = 2.0 * (attempt + 1)
-                        await asyncio.sleep(max(wait_sec, 1.5 * (attempt + 1)))
+                        wait_sec = default_wait
+                        if retry_after_hdr is not None:
+                            try:
+                                parsed_wait = float(retry_after_hdr)
+                                if math.isfinite(parsed_wait) and parsed_wait >= 0:
+                                    wait_sec = parsed_wait
+                            except (ValueError, TypeError):
+                                wait_sec = default_wait
+                        await asyncio.sleep(min(max(wait_sec, 1.5 * (attempt + 1)), 15.0))
                         continue
                     else:
-                        return 429, {"error": "Rate limit exceeded"}
+                        return 429, {"error": "Rate limit exceeded", "ambiguous_write": False}
 
-                if resp.status_code in (502, 503, 504):
+                if resp.status_code == 503:
                     if attempt < max_retries - 1:
                         await asyncio.sleep(1.5 * (attempt + 1))
                         continue
 
-                if resp.status_code == 401 and attempt < max_retries - 1:
-                    # Transient gateway throttling spike protection
-                    await asyncio.sleep(2.0 * (attempt + 1))
-                    continue
+                if resp.status_code in (502, 504) and not is_post:
+                    if attempt < max_retries - 1:
+                        await asyncio.sleep(1.5 * (attempt + 1))
+                        continue
 
                 if resp.status_code == 204:
                     return 204, None
 
                 data = None
-                if resp.status_code < 400:
-                    try:
-                        data = resp.json()
-                    except Exception:
-                        data = resp.text
-                else:
-                    try:
-                        data = resp.json()
-                    except Exception:
-                        data = resp.text
+                try:
+                    data = resp.json()
+                except Exception:
+                    data = resp.text
 
+                # Do not retry/sleep on HTTP 401 — return immediately
                 return resp.status_code, data
 
-            except (httpx.TimeoutException, httpx.NetworkError) as e:
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout) as e:
+                # Request never reached the server: safe to retry even for POST
                 if attempt == max_retries - 1:
-                    return 504, {"error": str(e)}
+                    return 503, {"error": str(e), "ambiguous_write": False}
+                await asyncio.sleep(1.5 * (attempt + 1))
+            except (httpx.ReadTimeout, httpx.WriteTimeout, httpx.RemoteProtocolError, httpx.TimeoutException, httpx.NetworkError) as e:
+                # Ambiguous outcome: request may have been received/applied by server
+                if is_post or attempt == max_retries - 1:
+                    return 504, {"error": str(e), "ambiguous_write": True}
                 await asyncio.sleep(1.5 * (attempt + 1))
             except Exception as e:
+                logger.exception(f"Unexpected error in CrmClient.request({method} {path}): {e}")
                 return 500, {"error": str(e)}
 
         return 500, {"error": "Max retries exceeded"}

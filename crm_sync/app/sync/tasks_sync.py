@@ -1,11 +1,11 @@
+import json
 import logging
 import os
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, update, text, func, case
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm.attributes import flag_modified
 
 from app.models import (
     Account, Lead, AmoUser, LeadTask
@@ -17,6 +17,18 @@ logger = logging.getLogger("TasksSync")
 
 MAX_TASKS_PAGES = max(1, int(os.getenv("MAX_TASKS_PAGES", "500")))
 
+
+def _safe_utc_dt(ts: Any, fallback: Optional[datetime] = None) -> Optional[datetime]:
+    if ts is None or ts == "":
+        return fallback
+    try:
+        num = float(ts)
+        if num <= 0:
+            return fallback
+        return datetime.fromtimestamp(num, tz=timezone.utc)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return fallback
+
 async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
     """Синхронизирует задачи по сделкам из AmoCRM и сохраняет их в таблицу lead_tasks."""
     try:
@@ -27,7 +39,11 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
         if not acc or not acc.encrypted_token or acc.status != "connected" or acc.sync_status == "stopped":
             return False
 
-        amo_token = decrypt_token(acc.encrypted_token)
+        try:
+            amo_token = decrypt_token(acc.encrypted_token)
+        except Exception as e:
+            logger.error(f"Account #{account_id}: failed to decrypt token for tasks sync: {e}")
+            return False
         if not amo_token:
             return False
 
@@ -39,6 +55,7 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
         now_utc = datetime.now(timezone.utc)
         filter_params: Dict[str, Any] = {
             "filter[entity_type]": "leads",
+            "order[updated_at]": "asc",
             "limit": 250,
         }
 
@@ -74,6 +91,13 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                 params=filter_params,
             )
 
+            if status_code == 401:
+                logger.warning(f"Tasks sync: account #{account_id} token expired (401)")
+                await session.execute(
+                    update(Account).where(Account.id == account_id).values(token_status="expired")
+                )
+                await session.commit()
+                return False
             if status_code == 204 or (status_code == 200 and not data):
                 break
             if status_code != 200:
@@ -145,15 +169,10 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                 resp_user_ext = str(t.get("responsible_user_id") or "")
                 responsible_user_id = users_cache.get(resp_user_ext) if resp_user_ext else None
 
-                created_ts = t.get("created_at")
-                task_created_at = datetime.fromtimestamp(created_ts, tz=timezone.utc) if created_ts else now_utc
-
-                complete_till_ts = t.get("complete_till")
-                complete_till = datetime.fromtimestamp(complete_till_ts, tz=timezone.utc) if complete_till_ts else None
-
+                task_created_at = _safe_utc_dt(t.get("created_at"), fallback=now_utc)
+                complete_till = _safe_utc_dt(t.get("complete_till"), fallback=None)
                 is_completed = bool(t.get("is_completed"))
-                updated_ts = t.get("updated_at")
-                task_closed_at = datetime.fromtimestamp(updated_ts, tz=timezone.utc) if (is_completed and updated_ts) else None
+                task_closed_at = _safe_utc_dt(t.get("updated_at"), fallback=None) if is_completed else None
 
                 batch_by_id[task_id] = {
                     "account_id": account_id,
@@ -184,7 +203,10 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                         "text": insert_stmt.excluded.text,
                         "is_completed": insert_stmt.excluded.is_completed,
                         "complete_till": insert_stmt.excluded.complete_till,
-                        "task_closed_at": insert_stmt.excluded.task_closed_at,
+                        "task_closed_at": case(
+                            (insert_stmt.excluded.is_completed.is_(False), None),
+                            else_=func.coalesce(LeadTask.task_closed_at, insert_stmt.excluded.task_closed_at),
+                        ),
                         "updated_at": insert_stmt.excluded.updated_at,
                     },
                 )
@@ -207,11 +229,15 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
             )
             return False
 
-        # Store cursor ONLY in anomaly_settings (never mutate backfill_cursor)
-        anomaly_cfg = dict(acc.anomaly_settings or {})
-        anomaly_cfg["last_tasks_synced_at"] = now_utc.isoformat()
-        acc.anomaly_settings = anomaly_cfg
-        flag_modified(acc, "anomaly_settings")
+        # Store cursor ONLY in anomaly_settings via atomic JSONB merge (never overwrite concurrent keys)
+        await session.execute(
+            text(
+                "UPDATE accounts "
+                "SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb) "
+                "WHERE id = :account_id"
+            ),
+            {"patch": json.dumps({"last_tasks_synced_at": now_utc.isoformat()}), "account_id": account_id},
+        )
         await session.commit()
 
         logger.info(f"Account #{account_id}: Tasks sync completed. Synced {total_synced} tasks.")

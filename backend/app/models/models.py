@@ -597,6 +597,7 @@ class CrmWebhookEvent(Base):
     max_attempts = Column(Integer, nullable=False, default=5)
     next_retry_at = Column(DateTime(timezone=True), nullable=True)
     last_error = Column(Text, nullable=True)
+    processing_started_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     processed_at = Column(DateTime(timezone=True), nullable=True)
 
@@ -623,6 +624,7 @@ class CrmOutbox(Base):
     next_retry_at = Column(DateTime(timezone=True), nullable=True)
     external_result_id = Column(Text, nullable=True)
     last_error = Column(Text, nullable=True)
+    processing_started_at = Column(DateTime(timezone=True), nullable=True)
     source_module = Column(Text, nullable=True)
     source_ref_id = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))

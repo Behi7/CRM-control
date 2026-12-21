@@ -36,6 +36,8 @@ def decrypt_token(data_str: str) -> str:
     { "version": 1, "nonce": "...", "ciphertext": "...", "authTag": "..." }
     """
     obj = json.loads(data_str)
+    if not isinstance(obj, dict) or obj.get("version") != 1:
+        raise ValueError(f"Unsupported encrypted token format/version: {obj.get('version') if isinstance(obj, dict) else type(obj).__name__}")
     nonce = base64.b64decode(obj["nonce"])
     ct = base64.b64decode(obj["ciphertext"])
     tag = base64.b64decode(obj["authTag"])

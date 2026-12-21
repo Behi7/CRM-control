@@ -37,6 +37,7 @@ class Account(Base):
     chat_settings = Column(JSONB, nullable=True, default=dict)
     predictions_settings = Column(JSONB, nullable=True, default=dict)
     crm_nodes_settings = Column(JSONB, nullable=True, default=dict)
+    telegram_bots_settings = Column(JSONB, nullable=True, default=dict)
     call_pins_settings = Column(JSONB, nullable=True, default=dict)
 
     __table_args__ = (
@@ -53,7 +54,7 @@ class Pipeline(Base):
     __tablename__ = 'pipelines'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('accounts.id', ondelete='CASCADE'), nullable=False)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=False)
     external_id = Column(String, nullable=False)
     name = Column(String, nullable=False)
     is_archived = Column(Boolean, default=False, nullable=False)
@@ -70,10 +71,10 @@ class Stage(Base):
     __tablename__ = 'stages'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    pipeline_id = Column(Integer, ForeignKey('pipelines.id', ondelete='CASCADE'), nullable=False)
+    pipeline_id = Column(Integer, ForeignKey('pipelines.id'), nullable=False)
     external_id = Column(String, nullable=False)
     name = Column(String, nullable=False)
-    sort_order = Column(Integer, default=0, nullable=True)
+    sort_order = Column(Integer, nullable=True)
     is_archived = Column(Boolean, default=False, nullable=False)
 
     pipeline = relationship('Pipeline', back_populates='stages')
@@ -87,18 +88,18 @@ class Lead(Base):
     __tablename__ = 'leads'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('accounts.id', ondelete='CASCADE'), nullable=False)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=False)
     external_id = Column(String, nullable=False)
     name = Column(String, nullable=True)
-    pipeline_id = Column(Integer, ForeignKey('pipelines.id', ondelete='SET NULL'), nullable=True)
-    current_stage_id = Column(Integer, ForeignKey('stages.id', ondelete='SET NULL'), nullable=True)
+    pipeline_id = Column(Integer, ForeignKey('pipelines.id'), nullable=True)
+    current_stage_id = Column(Integer, ForeignKey('stages.id'), nullable=True)
     status = Column(String, default='open', nullable=False)
     price = Column(Numeric(18, 2), nullable=True)
     crm_created_at = Column(DateTime(timezone=True), nullable=False)
     crm_closed_at = Column(DateTime(timezone=True), nullable=True)
     updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
     last_seen_at = Column(DateTime(timezone=True), nullable=True)
-    responsible_user_id = Column(Integer, ForeignKey('amo_users.id', ondelete='SET NULL'), nullable=True)
+    responsible_user_id = Column(Integer, ForeignKey('amo_users.id'), nullable=True)
     loss_reason_id = Column(String, nullable=True)
     loss_reason_name = Column(String, nullable=True)
     main_contact_id = Column(String, nullable=True)
@@ -128,8 +129,8 @@ class LeadStageHistory(Base):
     __tablename__ = 'lead_stage_history'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    lead_id = Column(Integer, ForeignKey('leads.id', ondelete='CASCADE'), nullable=False)
-    stage_id = Column(Integer, ForeignKey('stages.id', ondelete='CASCADE'), nullable=False)
+    lead_id = Column(Integer, ForeignKey('leads.id'), nullable=False)
+    stage_id = Column(Integer, ForeignKey('stages.id'), nullable=False)
     entered_at = Column(DateTime(timezone=True), nullable=False)
     exited_at = Column(DateTime(timezone=True), nullable=True)
     duration_seconds = Column(Integer, nullable=True)
@@ -147,8 +148,8 @@ class LeadStageSkip(Base):
     __tablename__ = 'lead_stage_skips'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('accounts.id', ondelete='CASCADE'), nullable=False)
-    lead_id = Column(Integer, ForeignKey('leads.id', ondelete='CASCADE'), nullable=False)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=False)
+    lead_id = Column(Integer, ForeignKey('leads.id'), nullable=False)
     pipeline_id = Column(Integer, ForeignKey('pipelines.id', ondelete='CASCADE'), nullable=False)
     from_stage_id = Column(Integer, ForeignKey('stages.id', ondelete='CASCADE'), nullable=False)
     to_stage_id = Column(Integer, ForeignKey('stages.id', ondelete='CASCADE'), nullable=False)
@@ -170,7 +171,7 @@ class Tag(Base):
     __tablename__ = 'tags'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('accounts.id', ondelete='CASCADE'), nullable=False)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=False)
     external_id = Column(String, nullable=False)
     name = Column(String, nullable=False)
     is_archived = Column(Boolean, default=False, nullable=False)
@@ -198,7 +199,7 @@ class AmoUser(Base):
     __tablename__ = 'amo_users'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('accounts.id', ondelete='CASCADE'), nullable=False)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=False)
     external_id = Column(String, nullable=False)
     name = Column(String, nullable=False)
     email = Column(String, nullable=True)
@@ -219,7 +220,7 @@ class CustomFieldDefinition(Base):
     external_id = Column(String, nullable=False)
     name = Column(String, nullable=False)
     code = Column(String, nullable=True)
-    field_type = Column(String, default='text', nullable=False)
+    field_type = Column(Text, nullable=False)
     sort_order = Column(Integer, default=0, nullable=False)
     enums = Column(JSONB, nullable=True)
     is_archived = Column(Boolean, default=False, nullable=False)
@@ -234,9 +235,9 @@ class ProcessedCrmEvent(Base):
     __tablename__ = 'processed_crm_events'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('accounts.id', ondelete='CASCADE'), nullable=False)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=False)
     external_event_id = Column(String, nullable=False)
-    lead_external_id = Column(String, nullable=False)
+    lead_external_id = Column(Text, nullable=True)
     result = Column(String, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
@@ -251,7 +252,7 @@ class Notification(Base):
     __tablename__ = 'notifications'
 
     id = Column(Integer, primary_key=True, autoincrement=True)
-    account_id = Column(Integer, ForeignKey('accounts.id', ondelete='CASCADE'), nullable=True)
+    account_id = Column(Integer, ForeignKey('accounts.id'), nullable=False)
     type = Column(String, nullable=False)
     message = Column(Text, nullable=False)
     is_read = Column(Boolean, default=False, nullable=False)
@@ -263,7 +264,8 @@ class QcSettings(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), unique=True, nullable=False)
     is_enabled = Column(Boolean, nullable=False, default=False)
-    ai_model = Column(Text, nullable=False, default="gemini-2.5-flash")
+    visibility_level = Column(Integer, nullable=False, default=1)
+    ai_model = Column(Text, nullable=True, default=None)
     min_duration_sec = Column(Integer, nullable=False, default=20)
     max_duration_sec = Column(Integer, nullable=False, default=600)
     disabled_pipeline_ids = Column(JSONB, nullable=True, default=list)
@@ -376,6 +378,7 @@ class CrmWebhookEvent(Base):
     max_attempts = Column(Integer, nullable=False, default=5)
     next_retry_at = Column(DateTime(timezone=True), nullable=True)
     last_error = Column(Text, nullable=True)
+    processing_started_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     processed_at = Column(DateTime(timezone=True), nullable=True)
 
@@ -402,6 +405,7 @@ class CrmOutbox(Base):
     next_retry_at = Column(DateTime(timezone=True), nullable=True)
     external_result_id = Column(Text, nullable=True)
     last_error = Column(Text, nullable=True)
+    processing_started_at = Column(DateTime(timezone=True), nullable=True)
     source_module = Column(Text, nullable=True)
     source_ref_id = Column(Integer, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))

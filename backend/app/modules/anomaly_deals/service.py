@@ -1,12 +1,12 @@
 import asyncio
+import json
 import logging
 import os
 from typing import Optional, List, Dict, Any
 from datetime import datetime, timezone, timedelta
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, and_, or_, desc, update, case, exists
+from sqlalchemy import select, func, and_, or_, desc, update, case, exists, text
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm.attributes import flag_modified
 
 from app.config import settings
 from app.core.database import AsyncSessionLocal
@@ -1012,9 +1012,14 @@ async def run_batch_audit(
     if not cursor_str:
         # Первичная инициализация курсора сразу после бэкфила или после нажатия "Старт" в админке.
         # Фиксируем точку отсчета на текущее время. Старый архив и период "Стоп" полностью отсекаются!
-        anomaly_cfg["last_anomaly_audited_at"] = now_utc.isoformat()
-        acc.anomaly_settings = anomaly_cfg
-        flag_modified(acc, "anomaly_settings")
+        await session.execute(
+            text(
+                "UPDATE accounts "
+                "SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb) "
+                "WHERE id = :account_id"
+            ),
+            {"patch": json.dumps({"last_anomaly_audited_at": now_utc.isoformat()}), "account_id": account_id},
+        )
         await session.commit()
         logger.info(f"Account #{account_id}: Anomaly baseline cursor initialized to {now_utc.isoformat()}. Past archive and stop-period skipped.")
         return 0
@@ -1026,9 +1031,14 @@ async def run_batch_audit(
     except Exception as e:
         logger.warning(f"Account #{account_id}: invalid cursor '{cursor_str}', resetting to now. Error: {e}")
         cursor_dt = now_utc
-        anomaly_cfg["last_anomaly_audited_at"] = now_utc.isoformat()
-        acc.anomaly_settings = anomaly_cfg
-        flag_modified(acc, "anomaly_settings")
+        await session.execute(
+            text(
+                "UPDATE accounts "
+                "SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb) "
+                "WHERE id = :account_id"
+            ),
+            {"patch": json.dumps({"last_anomaly_audited_at": now_utc.isoformat()}), "account_id": account_id},
+        )
         await session.commit()
         return 0
 
@@ -1068,9 +1078,14 @@ async def run_batch_audit(
 
     if not leads:
         # Все сделки в подтвержденном окне проаудированы — продвигаем курсор ровно до вотермарки звонков
-        anomaly_cfg["last_anomaly_audited_at"] = last_call_synced_at.isoformat()
-        acc.anomaly_settings = anomaly_cfg
-        flag_modified(acc, "anomaly_settings")
+        await session.execute(
+            text(
+                "UPDATE accounts "
+                "SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb) "
+                "WHERE id = :account_id"
+            ),
+            {"patch": json.dumps({"last_anomaly_audited_at": last_call_synced_at.isoformat()}), "account_id": account_id},
+        )
         await session.commit()
         return 0
 
@@ -1134,16 +1149,24 @@ async def run_batch_audit(
     # Продвижение курсора:
     # Если какие-то сделки ждали QC, курсор ставим на время самой ранней ожидающей сделки, чтобы не потерять её.
     # Иначе сдвигаем курсор до времени закрытия последней обработанной сделки (или до last_call_synced_at)
+    new_cursor_iso: Optional[str] = None
     if earliest_pending_qc_time:
-        anomaly_cfg["last_anomaly_audited_at"] = earliest_pending_qc_time.isoformat()
+        new_cursor_iso = earliest_pending_qc_time.isoformat()
     elif latest_processed_closed_at:
-        anomaly_cfg["last_anomaly_audited_at"] = latest_processed_closed_at.isoformat()
+        new_cursor_iso = latest_processed_closed_at.isoformat()
     elif processed_count == 0:
-        anomaly_cfg["last_anomaly_audited_at"] = last_call_synced_at.isoformat()
+        new_cursor_iso = last_call_synced_at.isoformat()
 
-    acc.anomaly_settings = anomaly_cfg
-    flag_modified(acc, "anomaly_settings")
-    await session.commit()
+    if new_cursor_iso is not None:
+        await session.execute(
+            text(
+                "UPDATE accounts "
+                "SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb) "
+                "WHERE id = :account_id"
+            ),
+            {"patch": json.dumps({"last_anomaly_audited_at": new_cursor_iso}), "account_id": account_id},
+        )
+        await session.commit()
 
     return processed_count
 
