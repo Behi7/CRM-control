@@ -31,6 +31,7 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
 
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
   const [testingMgrId, setTestingMgrId] = useState<number | null>(null);
+  const [togglingMgrId, setTogglingMgrId] = useState<number | null>(null);
 
   const topicsQuery = useQuery({
     queryKey: ['tg-topics', accountId],
@@ -123,6 +124,42 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
       showToast(false, e?.message || 'Error');
     } finally {
       setTestingMgrId(null);
+    }
+  };
+
+  const handleToggleManager = async (m: TgManagerScheduleItemDto) => {
+    const nextEnabled = Boolean(m.effective.paused);
+    setTogglingMgrId(m.amoUserId);
+    try {
+      if (!nextEnabled) {
+        await telegramBotsApi.upsertManagerSchedule(accountId, m.amoUserId, { isEnabled: false });
+      } else {
+        const hasCustomFields = Boolean(
+          m.override?.topicId ||
+            m.override?.sendTime ||
+            (m.override?.daysOfWeek && m.override.daysOfWeek.length > 0)
+        );
+        if (!hasCustomFields) {
+          await telegramBotsApi.resetManagerSchedule(accountId, m.amoUserId);
+        } else {
+          await telegramBotsApi.upsertManagerSchedule(accountId, m.amoUserId, { isEnabled: true });
+        }
+      }
+      qc.invalidateQueries({ queryKey: ['tg-schedules', accountId] });
+      showToast(
+        true,
+        nextEnabled
+          ? lang === 'uz'
+            ? `${m.managerName}: yoqildi`
+            : `${m.managerName}: включён`
+          : lang === 'uz'
+          ? `${m.managerName}: to‘xtatildi`
+          : `${m.managerName}: на паузе`
+      );
+    } catch (e: any) {
+      showToast(false, e?.message || 'Error');
+    } finally {
+      setTogglingMgrId(null);
     }
   };
 
@@ -304,6 +341,7 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
             <thead>
               <tr className="text-left text-slate-500 border-b border-slate-200 dark:border-slate-800">
                 <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Menejer' : 'Менеджер'}</th>
+                <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Holat' : 'Вкл.'}</th>
                 <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Status' : 'Статус'}</th>
                 <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Mavzu' : 'Топик'}</th>
                 <th className="py-2 pr-3 font-semibold">{lang === 'uz' ? 'Vaqt' : 'Время'}</th>
@@ -312,13 +350,55 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800/70">
-              {managers.map((m) => (
+              {managers.map((m) => {
+                const isPaused = Boolean(m.effective.paused);
+                const isToggling = togglingMgrId === m.amoUserId;
+                const dimmed = isPaused ? 'opacity-60' : '';
+                return (
                 <tr key={m.amoUserId}>
-                  <td className="py-2.5 pr-3 font-semibold text-slate-900 dark:text-white">
+                  <td className={`py-2.5 pr-3 font-semibold text-slate-900 dark:text-white transition-opacity ${dimmed}`}>
                     {m.managerName}
                   </td>
                   <td className="py-2.5 pr-3">
-                    {m.effective.paused ? (
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={!isPaused}
+                      aria-label={
+                        isPaused
+                          ? lang === 'uz'
+                            ? `${m.managerName}: kunlik hisobotlarni yoqish`
+                            : `${m.managerName}: включить ежедневные отчёты`
+                          : lang === 'uz'
+                          ? `${m.managerName}: kunlik hisobotlarni to‘xtatish`
+                          : `${m.managerName}: поставить ежедневные отчёты на паузу`
+                      }
+                      title={
+                        isPaused
+                          ? lang === 'uz'
+                            ? 'Ushbu menejer uchun kunlik hisobotlarni yoqish'
+                            : 'Включить ежедневные отчёты для этого менеджера'
+                          : lang === 'uz'
+                          ? 'Ushbu menejer uchun kunlik hisobotlarni vaqtincha to‘xtatish'
+                          : 'Отключить ежедневные отчёты для этого менеджера'
+                      }
+                      disabled={isToggling}
+                      onClick={() => handleToggleManager(m)}
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
+                        isPaused
+                          ? 'bg-slate-300 dark:bg-slate-700'
+                          : 'bg-emerald-500 hover:bg-emerald-600'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          isPaused ? 'translate-x-0.5' : 'translate-x-4'
+                        }`}
+                      />
+                    </button>
+                  </td>
+                  <td className="py-2.5 pr-3">
+                    {isPaused ? (
                       <span className="px-2 py-0.5 rounded-md bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 text-[10px] font-bold">
                         {lang === 'uz' ? 'To‘xtatilgan' : 'Пауза'}
                       </span>
@@ -332,13 +412,13 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
                       </span>
                     )}
                   </td>
-                  <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
+                  <td className={`py-2.5 pr-3 text-slate-600 dark:text-slate-300 transition-opacity ${dimmed}`}>
                     {m.effective.topicName || '—'}
                   </td>
-                  <td className="py-2.5 pr-3 font-mono text-slate-700 dark:text-slate-200">
+                  <td className={`py-2.5 pr-3 font-mono text-slate-700 dark:text-slate-200 transition-opacity ${dimmed}`}>
                     {m.effective.sendTime || '—'}
                   </td>
-                  <td className="py-2.5 pr-3 text-slate-600 dark:text-slate-300">
+                  <td className={`py-2.5 pr-3 text-slate-600 dark:text-slate-300 transition-opacity ${dimmed}`}>
                     {m.effective.daysOfWeek.length > 0
                       ? m.effective.daysOfWeek.map((d) => dayLabels[d]).join(', ')
                       : '—'}
@@ -373,7 +453,8 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
                     </button>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>
