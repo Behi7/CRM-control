@@ -51,14 +51,15 @@ All checks and actions must be as fast as possible so they do not block the deve
 - **Overwrite Protection**: if unwanted changes appear from the user's IDE auto-save, restore the state using `git restore .`.
 
 ### Fast Docker Updates (No Slow Rebuilds):
-- Source code is mounted into containers via `volumes` (`- ./backend:/app`, `- ./crm_sync:/app`), so code changes take effect immediately.
-- **Regular code changes (`.py`, `.ts`, `.tsx`)**:
-  - A fast container restart is sufficient (~1s):
-    ```bash
-    docker compose restart <service>
-    ```
-- **Full rebuild (`docker compose up -d --build --no-deps <service>`)**:
-  - Performed **ONLY** if dependencies (`requirements.txt`, `package.json`) or `Dockerfile` / `docker-compose.yml` configuration changed. Otherwise, slow `--build` is forbidden.
+- **Bind-mounted source services (`backend`, `crm_sync`, `crm_fast`)**: source code is mounted via `volumes` (`./backend:/app`, `./crm_sync:/app`), so code changes take effect immediately. For regular `.py` changes, a fast restart is sufficient (~1s):
+  ```bash
+  docker compose restart <service>
+  ```
+- **Built static services without bind-mounted source code (`frontend` via nginx)**: only config/certs are mounted (`nginx.conf`, `letsencrypt`), so a restart alone serves stale built assets. When source files (`.ts`, `.tsx`, CSS, etc.) change, rebuild and recreate the service:
+  ```bash
+  docker compose up -d --build --no-deps frontend
+  ```
+- **Dependencies, `Dockerfile`, or `docker-compose.yml` changes**: always rebuild the affected service via `docker compose up -d --build --no-deps <service>` (for bind-mounted services, do not use slow `--build` otherwise).
 
 ## 3. Modular Architecture (Backend Mirror)
 - Frontend and backend architectures are synchronized around isolated modules:
