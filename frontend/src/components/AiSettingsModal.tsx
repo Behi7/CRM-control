@@ -26,6 +26,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import RulesSettingsTab from '../modules/quality_control/components/RulesSettingsTab';
+import TopicsSection from '../modules/telegram_bots/components/TopicsSection';
 
 interface AiSettingsModalProps {
   accountId: number;
@@ -1413,9 +1414,10 @@ export default function AiSettingsModal({
                   />
                   <div className="px-4 py-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-700/60 text-xs text-slate-500 dark:text-slate-400">
                     {lang === 'uz'
-                      ? 'Token va ruxsat etilgan foydalanuvchilar — admin yuqori panelidagi «TG-bot» tugmasida. Mavzular, jadval va kartochkalar — «TG-botlar» bo‘limida.'
-                      : 'Токен и подтверждённые пользователи настраиваются кнопкой «TG-бот» в шапке админки. Топики, расписание и состав карточек — на странице модуля «TG-боты».'}
+                      ? 'Token va ruxsat etilgan foydalanuvchilar — admin yuqori panelidagi «TG-bot» tugmasida. Mavzular shu yerda sozlanadi. Jadval, kartochkalar va jurnal — «Telegram-botlar» bo‘limida.'
+                      : 'Токен и подтверждённые пользователи настраиваются кнопкой «TG-бот» в шапке админки. Топики настраиваются здесь. Расписание, состав карточек и журнал — на странице модуля «Telegram-боты».'}
                   </div>
+                  <TopicsSection accountId={accountId} />
                 </div>
               )}
             </div>

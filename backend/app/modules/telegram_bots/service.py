@@ -788,13 +788,12 @@ def resolve_effective_schedule(
     Returns effective schedule dict for a manager:
     - Individual row with is_enabled == False -> paused/skipped.
     - Individual row with is_enabled == True -> coalesce (topic_id, send_time, days_of_week, timezone) with global.
-    - No individual row -> require global row is_enabled == True with all 3 fields set.
+    - No individual row -> active whenever global topic_id, send_time, and days_of_week are all configured.
     """
     g_topic = global_row.topic_id if global_row else None
     g_time = global_row.send_time if global_row else None
     g_days = list(global_row.days_of_week) if (global_row and global_row.days_of_week) else None
     g_tz = (global_row.timezone if global_row and global_row.timezone else DEFAULT_TZ)
-    g_enabled = bool(global_row.is_enabled) if global_row else False
 
     if mgr_row is not None:
         if not mgr_row.is_enabled:
@@ -822,7 +821,7 @@ def resolve_effective_schedule(
             "timezone": eff_tz,
         }
 
-    active = bool(g_enabled and g_topic and g_time and g_days)
+    active = bool(g_topic and g_time and g_days)
     return {
         "isOverridden": False,
         "isActive": active,
@@ -882,7 +881,7 @@ async def get_schedules_overview(db: AsyncSession, account_id: int) -> Dict[str,
             "topicId": None,
             "sendTime": "20:00",
             "daysOfWeek": [1, 2, 3, 4, 5, 6],
-            "isEnabled": False,
+            "isEnabled": True,
             "timezone": DEFAULT_TZ,
             "updatedAt": None,
         },
@@ -907,7 +906,7 @@ async def upsert_global_schedule(
             account_id=account_id,
             amo_user_id=None,
             timezone=DEFAULT_TZ,
-            is_enabled=False,
+            is_enabled=True,
             days_of_week=[1, 2, 3, 4, 5, 6],
             send_time="20:00",
             created_at=now,
@@ -922,8 +921,7 @@ async def upsert_global_schedule(
     if "daysOfWeek" in dto_dict and dto_dict["daysOfWeek"] is not None:
         row.days_of_week = dto_dict["daysOfWeek"]
         flag_modified(row, "days_of_week")
-    if "isEnabled" in dto_dict and dto_dict["isEnabled"] is not None:
-        row.is_enabled = bool(dto_dict["isEnabled"])
+    row.is_enabled = True
     if "timezone" in dto_dict and dto_dict["timezone"]:
         row.timezone = dto_dict["timezone"].strip()
     row.updated_at = now
@@ -1176,16 +1174,15 @@ async def send_test_report(
         raise HTTPException(status_code=404, detail="Account not found")
     tg_settings = default_tg_settings(acc.telegram_bots_settings)
 
-    # Resolve target topic
-    target_topic_id = topic_id
-    if target_topic_id is None:
-        sched_rows = (
-            await db.execute(select(TgReportSchedule).where(TgReportSchedule.account_id == account_id))
-        ).scalars().all()
-        g_row = next((s for s in sched_rows if s.amo_user_id is None), None)
-        m_row = next((s for s in sched_rows if s.amo_user_id == amo_user_id), None)
-        eff = resolve_effective_schedule(g_row, m_row)
-        target_topic_id = eff.get("topicId")
+    # Resolve effective schedule (target topic & timezone)
+    sched_rows = (
+        await db.execute(select(TgReportSchedule).where(TgReportSchedule.account_id == account_id))
+    ).scalars().all()
+    g_row = next((s for s in sched_rows if s.amo_user_id is None), None)
+    m_row = next((s for s in sched_rows if s.amo_user_id == amo_user_id), None)
+    eff = resolve_effective_schedule(g_row, m_row)
+
+    target_topic_id = topic_id if topic_id is not None else eff.get("topicId")
     if not target_topic_id:
         raise HTTPException(status_code=400, detail="Не выбран топик для отправки")
 
@@ -1201,7 +1198,7 @@ async def send_test_report(
     if not topic:
         raise HTTPException(status_code=404, detail="Активный топик не найден")
 
-    tz_name = DEFAULT_TZ
+    tz_name = eff.get("timezone") or DEFAULT_TZ
     rdate = report_date or datetime.now(_safe_zoneinfo(tz_name)).strftime("%Y-%m-%d")
     d_from_utc, d_to_utc = get_day_bounds_utc(rdate, tz_name)
 
@@ -1333,6 +1330,8 @@ async def process_due_schedules(db: AsyncSession) -> int:
                 if res.get("ok"):
                     sent_count += 1
 
+    if sent_count > 0:
+        logger.info("[TelegramBots] Auto-sent %d report(s)", sent_count)
     return sent_count
 
 

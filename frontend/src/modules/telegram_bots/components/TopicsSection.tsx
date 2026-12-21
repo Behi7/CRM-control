@@ -314,6 +314,9 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                         type="text"
                         value={editingName}
                         onChange={(e) => setEditingName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') e.preventDefault();
+                        }}
                         className="px-2.5 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
                       />
                       <button
@@ -382,6 +385,9 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
               type="text"
               value={mChatId}
               onChange={(e) => setMChatId(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.preventDefault();
+              }}
               placeholder="chat_id (-100...)"
               className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
             />
@@ -389,6 +395,9 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
               type="text"
               value={mThreadId}
               onChange={(e) => setMThreadId(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.preventDefault();
+              }}
               placeholder={lang === 'uz' ? 'thread_id (ixtiyoriy)' : 'thread_id (необяз.)'}
               className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
             />
@@ -396,6 +405,9 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
               type="text"
               value={mTopicName}
               onChange={(e) => setMTopicName(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.preventDefault();
+              }}
               placeholder={lang === 'uz' ? 'Mavzu nomi' : 'Название топика'}
               className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
             />

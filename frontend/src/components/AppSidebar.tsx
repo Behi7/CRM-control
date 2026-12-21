@@ -251,7 +251,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
     app03: lang === 'uz' ? 'SI-Prognozlar' : 'ИИ-Прогнозы',
     crmNodes: lang === 'uz' ? 'CRM Tugunlari' : 'CRM Ноды',
     anomalyDeals: lang === 'uz' ? 'Anomal bitimlar' : 'Аномальные сделки',
-    tgBots: lang === 'uz' ? 'Telegram-botlar' : 'TG-боты',
+    tgBots: lang === 'uz' ? 'Telegram-botlar' : 'Telegram-боты',
     clients: lang === 'uz' ? 'AmoCRM Mijozlar' : 'Клиенты AmoCRM',
     notifs: lang === 'uz' ? 'Bildirishnomalar' : 'Уведомления',
     activeAccount: lang === 'uz' ? 'Faol AmoCRM hisobi' : 'Активный аккаунт AmoCRM',

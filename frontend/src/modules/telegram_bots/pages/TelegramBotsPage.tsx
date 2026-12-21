@@ -1,18 +1,17 @@
 import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Send, MessageSquare, Clock, LayoutGrid, History } from 'lucide-react';
+import { Send, Clock, LayoutGrid, History } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
-import TopicsSection from '../components/TopicsSection';
 import SchedulesSection from '../components/SchedulesSection';
 import TelegramBotsSettingsTab from '../components/TelegramBotsSettingsTab';
 import DeliveryLogsSection from '../components/DeliveryLogsSection';
 
-type TgTab = 'topics' | 'schedules' | 'cards' | 'logs';
+type TgTab = 'schedules' | 'cards' | 'logs';
 
 export default function TelegramBotsPage() {
   const { lang } = useLanguage();
@@ -22,7 +21,7 @@ export default function TelegramBotsPage() {
   const storedAccountId = Number(localStorage.getItem('active_account_id')) || 1;
   const accountId = params.accountId ? parseInt(params.accountId, 10) : storedAccountId;
 
-  const [tab, setTab] = useState<TgTab>('topics');
+  const [tab, setTab] = useState<TgTab>('schedules');
 
   const accountsQuery = useQuery({
     queryKey: ['sidebar-accounts', role],
@@ -92,7 +91,6 @@ export default function TelegramBotsPage() {
   }
 
   const tabs: Array<{ id: TgTab; label: string; icon: React.ReactNode }> = [
-    { id: 'topics', label: lang === 'uz' ? 'Mavzular' : 'Топики', icon: <MessageSquare size={14} /> },
     { id: 'schedules', label: lang === 'uz' ? 'Jadval' : 'Расписание', icon: <Clock size={14} /> },
     { id: 'cards', label: lang === 'uz' ? 'Kartochkalar' : 'Карточки', icon: <LayoutGrid size={14} /> },
     { id: 'logs', label: lang === 'uz' ? 'Jurnal' : 'Журнал', icon: <History size={14} /> },
@@ -136,7 +134,6 @@ export default function TelegramBotsPage() {
         </div>
       </div>
 
-      {tab === 'topics' && <TopicsSection accountId={accountId} />}
       {tab === 'schedules' && <SchedulesSection accountId={accountId} />}
       {tab === 'cards' && <TelegramBotsSettingsTab accountId={accountId} />}
       {tab === 'logs' && <DeliveryLogsSection accountId={accountId} />}

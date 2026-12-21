@@ -101,7 +101,7 @@ async def patch_settings(
 @router.post("/accounts/{account_id}/telegram-bots/regenerate-code")
 async def regenerate_code(
     account_id: int,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     _check_account_access(user, account_id)
@@ -112,7 +112,7 @@ async def regenerate_code(
 @router.post("/accounts/{account_id}/telegram-bots/poll-updates")
 async def sync_updates(
     account_id: int,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     _check_account_access(user, account_id)
@@ -137,7 +137,7 @@ async def get_topics(
 async def add_topic(
     account_id: int,
     dto: CreateTopicDto,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     _check_account_access(user, account_id)
@@ -152,7 +152,7 @@ async def patch_topic(
     account_id: int,
     topic_id: int,
     dto: UpdateTopicDto,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     _check_account_access(user, account_id)
@@ -171,7 +171,7 @@ async def patch_topic(
 async def approve_pending_topic(
     account_id: int,
     topic_id: int,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     _check_account_access(user, account_id)
@@ -183,7 +183,7 @@ async def approve_pending_topic(
 async def remove_topic(
     account_id: int,
     topic_id: int,
-    user: dict = Depends(get_current_user),
+    user: dict = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
     _check_account_access(user, account_id)

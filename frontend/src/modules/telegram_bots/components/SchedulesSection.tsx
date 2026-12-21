@@ -20,7 +20,6 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
   const [gTopicId, setGTopicId] = useState<string>('');
   const [gTime, setGTime] = useState('20:00');
   const [gDays, setGDays] = useState<number[]>([1, 2, 3, 4, 5, 6]);
-  const [gEnabled, setGEnabled] = useState(false);
   const [gTz, setGTz] = useState('Asia/Tashkent');
 
   // Manager override editor state
@@ -52,7 +51,6 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
       setGTopicId(g.topicId ? String(g.topicId) : '');
       setGTime(g.sendTime || '20:00');
       setGDays(g.daysOfWeek || [1, 2, 3, 4, 5, 6]);
-      setGEnabled(Boolean(g.isEnabled));
       setGTz(g.timezone || 'Asia/Tashkent');
     }
   }, [schedQuery.data]);
@@ -68,7 +66,6 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
         topicId: gTopicId ? parseInt(gTopicId, 10) : null,
         sendTime: gTime,
         daysOfWeek: gDays,
-        isEnabled: gEnabled,
         timezone: gTz || 'Asia/Tashkent',
       }),
     onSuccess: () => {
@@ -143,6 +140,21 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
   };
 
   const managers = schedQuery.data?.managers || [];
+  const savedGlobal = schedQuery.data?.global;
+  const savedTopicId = savedGlobal?.topicId ? String(savedGlobal.topicId) : '';
+  const savedTime = savedGlobal?.sendTime || '20:00';
+  const savedDays = [...(savedGlobal?.daysOfWeek || [1, 2, 3, 4, 5, 6])].sort((a, b) => a - b);
+  const savedTz = savedGlobal?.timezone || 'Asia/Tashkent';
+  const normGDays = [...gDays].sort((a, b) => a - b);
+  const isDirty = Boolean(
+    savedGlobal &&
+      (gTopicId !== savedTopicId ||
+        gTime !== savedTime ||
+        gTz !== savedTz ||
+        normGDays.length !== savedDays.length ||
+        normGDays.some((d, i) => d !== savedDays[i]))
+  );
+  const isGlobalReady = Boolean(gTopicId && gTime && gDays.length > 0);
 
   return (
     <div className="space-y-5">
@@ -176,15 +188,28 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
             </div>
           </div>
 
-          <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
-            <input
-              type="checkbox"
-              checked={gEnabled}
-              onChange={(e) => setGEnabled(e.target.checked)}
-              className="rounded border-slate-300 text-sky-600"
-            />
-            <span>{gEnabled ? (lang === 'uz' ? 'Yoqilgan' : 'Включено') : (lang === 'uz' ? 'O‘chirilgan' : 'Выключено')}</span>
-          </label>
+          {isGlobalReady ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/50">
+              <CheckCircle2 size={13} />
+              <span>{lang === 'uz' ? 'Avtoyuborishga tayyor' : 'Готово к автоотправке'}</span>
+            </span>
+          ) : (
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-900/50"
+              title={
+                lang === 'uz'
+                  ? 'Mavzu, vaqt va hafta kunlarini tanlang'
+                  : 'Укажите топик, время и дни недели'
+              }
+            >
+              <AlertCircle size={13} />
+              <span>
+                {lang === 'uz'
+                  ? 'To‘liq sozlanmagan (mavzu, vaqt, kunlar)'
+                  : 'Не настроено (нужны топик, время, дни)'}
+              </span>
+            </span>
+          )}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
@@ -249,15 +274,22 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
               );
             })}
           </div>
-          <button
-            type="button"
-            onClick={() => saveGlobalMut.mutate()}
-            disabled={saveGlobalMut.isPending}
-            className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            {saveGlobalMut.isPending ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
-            <span>{lang === 'uz' ? 'Saqlash' : 'Сохранить'}</span>
-          </button>
+          <div className="flex items-center gap-2.5">
+            {isDirty && (
+              <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400">
+                {lang === 'uz' ? 'Saqlanmagan' : 'Не сохранено'}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => saveGlobalMut.mutate()}
+              disabled={saveGlobalMut.isPending}
+              className="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {saveGlobalMut.isPending ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+              <span>{lang === 'uz' ? 'Saqlash' : 'Сохранить'}</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -296,7 +328,7 @@ export default function SchedulesSection({ accountId }: SchedulesSectionProps) {
                       </span>
                     ) : (
                       <span className="px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 text-[10px] font-bold">
-                        {lang === 'uz' ? 'O‘chirilgan' : 'Выкл'}
+                        {lang === 'uz' ? 'Sozlanmagan' : 'Не настроено'}
                       </span>
                     )}
                   </td>

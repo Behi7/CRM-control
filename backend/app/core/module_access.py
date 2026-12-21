@@ -35,7 +35,7 @@ MODULE_CONFIG: Dict[str, Dict[str, Any]] = {
     "telegram_bots": {
         "requires_ai": False,
         "jsonb_col": "telegram_bots_settings",
-        "detail": "Модуль TG-ботов отключен",
+        "detail": "Модуль Telegram-ботов отключен",
     },
 }
 
