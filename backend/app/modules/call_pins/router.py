@@ -196,6 +196,8 @@ async def generate_call_pin_endpoint(
     user: dict = Depends(get_current_user),
 ):
     check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can generate call summaries")
     await require_module_access_async(session, account_id, user, "call_pins")
 
     pin, outbox = await generate_pin_for_call(
@@ -222,6 +224,8 @@ async def push_call_pin_endpoint(
     user: dict = Depends(get_current_user),
 ):
     check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can push call summaries to CRM")
     await require_module_access_async(session, account_id, user, "call_pins")
 
     pin, outbox = await push_pin_to_crm(session, account_id, pin_id)

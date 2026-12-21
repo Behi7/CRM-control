@@ -1,16 +1,13 @@
-import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ListChecks, Pin, Settings2 } from 'lucide-react';
+import { ArrowLeft, Pin } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
+import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 import CallPinsListTab from '../components/CallPinsListTab';
-import CallPinsSettingsTab from '../components/CallPinsSettingsTab';
-
-type PinsTab = 'feed' | 'settings';
 
 export default function CallPinsPage() {
   const { lang } = useLanguage();
@@ -19,10 +16,9 @@ export default function CallPinsPage() {
   const params = useParams<{ accountId?: string }>();
   const isUz = lang === 'uz';
 
+  const { effectiveAccountId } = useFilterContext();
   const storedAccountId = Number(localStorage.getItem('active_account_id')) || 1;
-  const accountId = params.accountId ? parseInt(params.accountId, 10) : storedAccountId;
-
-  const [tab, setTab] = useState<PinsTab>('feed');
+  const accountId = params.accountId ? parseInt(params.accountId, 10) : (effectiveAccountId || storedAccountId);
 
   const accountsQuery = useQuery({
     queryKey: ['sidebar-accounts', role],
@@ -40,7 +36,7 @@ export default function CallPinsPage() {
     return (
       <ModuleUpsellView
         icon={<Pin size={36} />}
-        moduleName={isUz ? 'AI-Xulosa (qo‘ng‘iroqdan keyin)' : 'AI-Закреп после звонка'}
+        moduleName={isUz ? "Qo'ng'iroq xulosalari" : 'Итоги звонков'}
         tagline={
           isUz
             ? "Har bir qo'ng'iroqdan keyin qisqa va aniq xulosani avtomatik AmoCRM bitimiga yozib qo'yadi"
@@ -63,74 +59,46 @@ export default function CallPinsPage() {
   if (isHidden) {
     return (
       <div className="min-h-[70vh] flex items-center justify-center p-6">
-        <div className="max-w-md w-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-8 text-center shadow-sm">
-          <div className="w-16 h-16 rounded-2xl bg-emerald-500/10 text-emerald-500 mx-auto flex items-center justify-center mb-4">
-            <Pin size={32} />
+        <div className="max-w-md w-full ui-card p-8 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-amber-500/10 text-amber-500 mx-auto flex items-center justify-center mb-4">
+            <Pin size={28} />
           </div>
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white mb-2">
+          <h2 className="text-xl font-semibold text-slate-900 dark:text-white mb-2">
             {isUz ? 'Modul mavjud emas' : 'Модуль недоступен'}
           </h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mb-6">
+          <p className="text-[13px] text-slate-500 dark:text-slate-400 mb-6">
             {isUz
               ? 'Ushbu modul sizning hisobingiz uchun ulanmagan.'
               : 'Этот модуль в данный момент не подключен для вашего аккаунта.'}
           </p>
           <button
             onClick={() => navigate('/bi')}
-            className="w-full py-2.5 px-4 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
+            className="w-full h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-[13px] font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
           >
-            {isUz ? 'Tahlil bo‘limiga qaytish' : 'Перейти в Аналитику продаж'}
+            <ArrowLeft size={16} />
+            <span>{isUz ? 'Tahlil bo‘limiga qaytish' : 'Перейти в Аналитику продаж'}</span>
           </button>
         </div>
       </div>
     );
   }
 
-  const tabs: Array<{ id: PinsTab; label: string; icon: React.ReactNode }> = [
-    { id: 'feed', label: isUz ? 'Xulosalar lentasi' : 'Лента закрепов', icon: <ListChecks size={14} /> },
-    { id: 'settings', label: isUz ? 'Sozlamalar va shablon' : 'Настройки и шаблон', icon: <Settings2 size={14} /> },
-  ];
-
   return (
-    <div className="p-4 lg:p-6 mx-auto max-w-[1600px] space-y-5">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-xs flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="p-3 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-            <Pin size={24} />
-          </div>
-          <div>
-            <h1 className="text-xl lg:text-2xl font-bold text-slate-900 dark:text-white">
-              {isUz ? 'AI-Xulosa' : 'AI-Закреп'}
-            </h1>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {isUz
-                ? "Qo'ng'iroqdan keyingi avtomatik qisqa xulosalar (AmoCRM)"
-                : 'Автоматические выжимки из звонков с записью в AmoCRM'}
-            </p>
-          </div>
+    <div className="ui-page">
+      <header className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
+            {isUz ? "Qo'ng'iroq xulosalari" : 'Итоги звонков'}
+          </h1>
+          <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1">
+            {isUz
+              ? "Qo'ng'iroqlardan avtomatik ajratib olingan muhim kelishuvlar va AmoCRMga yuborish lentasi"
+              : 'Автоматические выжимки ключевых фактов из звонков с записью примечаний в AmoCRM'}
+          </p>
         </div>
+      </header>
 
-        <div className="flex flex-wrap items-center gap-1.5 bg-slate-100 dark:bg-slate-800 p-1 rounded-xl">
-          {tabs.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
-                tab === item.id
-                  ? 'bg-white dark:bg-slate-900 text-emerald-600 dark:text-emerald-400 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {tab === 'feed' && <CallPinsListTab accountId={accountId} />}
-      {tab === 'settings' && <CallPinsSettingsTab accountId={accountId} />}
+      <CallPinsListTab accountId={accountId} />
     </div>
   );
 }

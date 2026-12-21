@@ -2,20 +2,27 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Clock,
+  Copy,
   FileText,
   Loader2,
+  PhoneCall,
   PhoneIncoming,
   PhoneOutgoing,
   RefreshCw,
   Search,
   Send,
   SkipForward,
+  X,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import { useAuth } from '../../../auth/AuthContext';
 import { callPinsApi, type CallPinItem } from '../api/callPins.api';
 
 interface CallPinsListTabProps {
@@ -43,13 +50,16 @@ function formatDuration(sec?: number | null): string {
 
 export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
   const { lang } = useLanguage();
+  const { role } = useAuth();
   const qc = useQueryClient();
   const isUz = lang === 'uz';
+  const isAdmin = role === 'admin';
 
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [expandedNotes, setExpandedNotes] = useState<Record<number, boolean>>({});
+  const [copiedId, setCopiedId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const listQuery = useQuery({
@@ -70,7 +80,7 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
       qc.invalidateQueries({ queryKey: ['call-pins-list', accountId] });
       setFeedback({
         type: 'ok',
-        text: isUz ? 'AI-Xulosa qayta yaratildi' : 'Закреп успешно пересоздан',
+        text: isUz ? 'Xulosa qayta yaratildi' : 'Итог звонка успешно пересоздан',
       });
       setTimeout(() => setFeedback(null), 3500);
     },
@@ -100,6 +110,17 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
     },
   });
 
+  const handleCopyNote = async (pin: CallPinItem) => {
+    if (!pin.formattedNote) return;
+    try {
+      await navigator.clipboard.writeText(pin.formattedNote);
+      setCopiedId(pin.id);
+      setTimeout(() => setCopiedId((prev) => (prev === pin.id ? null : prev)), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const items = listQuery.data?.items || [];
   const total = listQuery.data?.total || 0;
   const totalPages = Math.max(1, Math.ceil(total / 20));
@@ -107,34 +128,34 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
   const statusBadge = (status: string) => {
     const map: Record<string, { cls: string; label: string; icon: React.ReactNode }> = {
       completed: {
-        cls: 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800',
+        cls: 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/70',
         label: isUz ? 'Tayyor' : 'Готово',
-        icon: <CheckCircle2 size={12} />,
+        icon: <CheckCircle2 size={11} />,
       },
       skipped: {
-        cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700',
-        label: isUz ? "O'tkazib yuborildi" : 'Пропущен',
-        icon: <SkipForward size={12} />,
+        cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700',
+        label: isUz ? "O'tkazildi" : 'Пропущен',
+        icon: <SkipForward size={11} />,
       },
       error: {
-        cls: 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800',
+        cls: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/70',
         label: isUz ? 'Xatolik' : 'Ошибка',
-        icon: <AlertCircle size={12} />,
+        icon: <AlertCircle size={11} />,
       },
       processing: {
-        cls: 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800',
+        cls: 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200/80 dark:border-indigo-800/70',
         label: isUz ? 'Ishlanmoqda' : 'В обработке',
-        icon: <Loader2 size={12} className="animate-spin" />,
+        icon: <Loader2 size={11} className="animate-spin" />,
       },
       pending: {
-        cls: 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800',
+        cls: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/70',
         label: isUz ? 'Navbatda' : 'Ожидает',
-        icon: <Clock size={12} />,
+        icon: <Clock size={11} />,
       },
     };
     const spec = map[status] || map.pending;
     return (
-      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold border ${spec.cls}`}>
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border ${spec.cls}`}>
         {spec.icon}
         <span>{spec.label}</span>
       </span>
@@ -146,59 +167,57 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
     if (!st && !pin.externalNoteId) return null;
     const cls =
       st === 'sent'
-        ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800'
+        ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border-sky-200/80 dark:border-sky-800/70'
         : st === 'failed'
-        ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-        : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800';
+        ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/70'
+        : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/70';
     const label =
       st === 'sent'
-        ? `CRM: ${isUz ? 'Yuborildi' : 'Записано'}${pin.externalNoteId ? ` #${pin.externalNoteId}` : ''}`
+        ? `${isUz ? 'CRM: Yuborildi' : 'CRM: Записано'}${pin.externalNoteId ? ` #${pin.externalNoteId}` : ''}`
         : st === 'failed'
-        ? `CRM: ${isUz ? 'Xato' : 'Ошибка'}`
+        ? isUz ? 'CRM: Xato' : 'CRM: Ошибка'
         : st === 'retry'
-        ? `CRM: ${isUz ? 'Qayta urinish' : 'Повтор'}`
-        : `CRM: ${isUz ? 'Navbatda' : 'В очереди'}`;
+        ? isUz ? 'CRM: Qayta urinish' : 'CRM: Повтор'
+        : isUz ? 'CRM: Navbatda' : 'CRM: В очереди';
     return (
-      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border ${cls}`}>
-        <Send size={11} />
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border tabular-nums ${cls}`}>
+        <Send size={10} />
         <span>{label}</span>
       </span>
     );
   };
 
-  const statuses = [
-    { id: 'all', label: isUz ? 'Barchasi' : 'Все' },
-    { id: 'completed', label: isUz ? 'Tayyor' : 'Готовые' },
-    { id: 'skipped', label: isUz ? "O'tkazilgan" : 'Пропущенные' },
-    { id: 'error', label: isUz ? 'Xatolar' : 'Ошибки' },
-    { id: 'pending', label: isUz ? 'Navbatda' : 'В очереди' },
-  ];
-
   return (
-    <div className="space-y-4">
-      {/* Filter bar */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {statuses.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => {
-                setStatusFilter(s.id);
-                setPage(1);
-              }}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                statusFilter === s.id
-                  ? 'bg-emerald-600 text-white shadow-xs'
-                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-              }`}
-            >
-              {s.label}
-            </button>
-          ))}
+    <section className="ui-card overflow-hidden">
+      {/* Integrated Feed Header */}
+      <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <PhoneCall size={16} className="text-slate-500 dark:text-slate-400" />
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {isUz ? 'Xulosalar lentasi' : 'Лента итогов'}
+          </h2>
+          <span className="px-2 py-0.5 rounded-full text-xs font-medium tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+            {total}
+          </span>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
+            aria-label={isUz ? 'Holat' : 'Статус'}
+            className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+          >
+            <option value="all">{isUz ? 'Barcha holatlar' : 'Все статусы'}</option>
+            <option value="completed">{isUz ? 'Tayyor' : 'Готовые'}</option>
+            <option value="skipped">{isUz ? "O'tkazilgan" : 'Пропущенные'}</option>
+            <option value="error">{isUz ? 'Xatolar' : 'Ошибки'}</option>
+            <option value="pending">{isUz ? 'Navbatda' : 'В очереди'}</option>
+          </select>
+
           <div className="relative flex-1 sm:w-64">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
@@ -209,13 +228,27 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
                 setPage(1);
               }}
               placeholder={isUz ? 'Bitim ID yoki sarlavha...' : 'ID сделки или заголовок...'}
-              className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearch('');
+                  setPage(1);
+                }}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label={isUz ? 'Tozalash' : 'Очистить'}
+              >
+                <X size={14} />
+              </button>
+            )}
           </div>
+
           <button
             type="button"
             onClick={() => listQuery.refetch()}
-            className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer transition-colors"
             title={isUz ? 'Yangilash' : 'Обновить'}
           >
             <RefreshCw size={14} className={listQuery.isFetching ? 'animate-spin' : ''} />
@@ -223,41 +256,43 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
         </div>
       </div>
 
+      {/* Inline feedback banner */}
       {feedback && (
         <div
-          className={`px-4 py-2.5 rounded-xl text-xs font-medium border flex items-center gap-2 ${
+          className={`mx-5 mt-4 px-3.5 py-2.5 rounded-lg text-xs font-medium border flex items-center gap-2 ${
             feedback.type === 'ok'
-              ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-              : 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300'
+              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200/80 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
+              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200/80 dark:border-rose-800/70 text-rose-700 dark:text-rose-300'
           }`}
         >
-          {feedback.type === 'ok' ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+          {feedback.type === 'ok' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
           <span>{feedback.text}</span>
         </div>
       )}
 
-      {/* List */}
+      {/* Feed Content */}
       {listQuery.isLoading ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 flex items-center justify-center gap-2 text-slate-500">
-          <Loader2 size={20} className="animate-spin text-emerald-600" />
-          <span className="text-sm">{isUz ? 'Yuklanmoqda...' : 'Загрузка...'}</span>
+        <div className="py-20 flex flex-col items-center justify-center gap-3 text-slate-400">
+          <Loader2 size={24} className="animate-spin text-indigo-600" />
+          <span className="text-[13px]">{isUz ? 'Yuklanmoqda...' : 'Загрузка итогов звонков...'}</span>
         </div>
       ) : items.length === 0 ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-12 text-center space-y-2">
-          <FileText size={32} className="mx-auto text-slate-300 dark:text-slate-600" />
-          <p className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-            {isUz ? 'Hozircha AI-Xulosalar yo‘q' : 'Пока нет AI-Закрепов'}
-          </p>
-          <p className="text-xs text-slate-500 dark:text-slate-400">
+        <div className="p-14 text-center text-slate-400 space-y-2">
+          <FileText size={32} className="mx-auto text-slate-300 dark:text-slate-600 mb-2" />
+          <h3 className="font-semibold text-slate-800 dark:text-slate-200 text-sm">
+            {isUz ? "Hozircha qo'ng'iroq xulosalari yo'q" : 'Пока нет итогов звонков'}
+          </h3>
+          <p className="text-[13px] max-w-md mx-auto">
             {isUz
-              ? 'Webhook ulangandan keyin har bir mazmunli qo‘ng‘iroq bo‘yicha kartochka shu yerda paydo bo‘ladi.'
-              : 'После подключения вебхука карточки по содержательным звонкам будут появляться здесь автоматически.'}
+              ? "Har bir mazmunli qo'ng'iroqdan keyin avtomatik shakllantirilgan xulosa shu yerda ko'rinadi."
+              : 'После обработки содержательных звонков структурированные итоги будут появляться здесь автоматически.'}
           </p>
         </div>
       ) : (
-        <div className="space-y-3">
+        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
           {items.map((pin) => {
             const fields = pin.pinData?.fields || {};
+            const fieldEntries = Object.entries(fields).filter(([, v]) => v && String(v).trim());
             const customExtracted = Array.isArray(pin.pinData?.custom_extracted)
               ? pin.pinData!.custom_extracted!.filter((x) => x && x.label && x.value)
               : [];
@@ -267,43 +302,43 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
               : new Date(pin.createdAt).toLocaleString(isUz ? 'uz-UZ' : 'ru-RU');
 
             return (
-              <div
+              <article
                 key={pin.id}
-                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3.5 shadow-2xs"
+                className="px-5 py-5 space-y-3.5 hover:bg-slate-50/50 dark:hover:bg-slate-800/20 transition-colors"
               >
-                {/* Header */}
+                {/* Row header */}
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {statusBadge(pin.status)}
                       {pin.language && (
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold uppercase bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
+                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
                           {pin.language}
                         </span>
                       )}
                       {outboxBadge(pin)}
-                      {pin.aiModel && (
-                        <span className="text-[10px] font-mono text-slate-400 dark:text-slate-500">
+                      {isAdmin && pin.aiModel && (
+                        <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 pl-1">
                           {pin.aiModel}
                         </span>
                       )}
                     </div>
 
-                    <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-snug">
-                      {pin.title || (isUz ? "Qo'ng'iroq natijasi" : 'Итоги звонка')}
+                    <h3 className="text-[15px] font-semibold text-slate-900 dark:text-slate-50 leading-snug">
+                      {pin.title || (isUz ? "Qo'ng'iroq xulosasi" : 'Итог звонка')}
                     </h3>
 
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                       <span className="inline-flex items-center gap-1">
                         {pin.callDirection === 'in' ? <PhoneIncoming size={12} /> : <PhoneOutgoing size={12} />}
                         {pin.callDirection === 'in'
                           ? isUz ? 'Kiruvchi' : 'Входящий'
                           : isUz ? 'Chiquvchi' : 'Исходящий'}
                       </span>
-                      <span>{formatDuration(pin.callDurationSec)}</span>
-                      <span>{dateStr}</span>
+                      <span className="tabular-nums">{formatDuration(pin.callDurationSec)}</span>
+                      <span className="tabular-nums">{dateStr}</span>
                       {(pin.leadName || pin.leadExternalId) && (
-                        <span className="font-medium text-slate-700 dark:text-slate-300">
+                        <span className="text-slate-700 dark:text-slate-300 font-medium">
                           {isUz ? 'Bitim' : 'Сделка'}: {pin.leadName || `#${pin.leadExternalId}`}
                           {pin.leadExternalId ? ` (${pin.leadExternalId})` : ''}
                         </span>
@@ -313,25 +348,41 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
 
                   {/* Actions */}
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    {pin.callId && (
+                    {pin.formattedNote && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopyNote(pin)}
+                        className="h-8 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        {copiedId === pin.id ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                        <span>
+                          {copiedId === pin.id
+                            ? isUz ? 'Nusxalandi' : 'Скопировано'
+                            : isUz ? 'Nusxalash' : 'Копировать'}
+                        </span>
+                      </button>
+                    )}
+
+                    {isAdmin && pin.callId && (
                       <button
                         type="button"
                         disabled={regenMut.isPending}
                         onClick={() => regenMut.mutate(pin.callId!)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        className="h-8 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                       >
-                        <RefreshCw size={13} className={regenMut.isPending && regenMut.variables === pin.callId ? 'animate-spin' : ''} />
+                        <RefreshCw size={12} className={regenMut.isPending && regenMut.variables === pin.callId ? 'animate-spin' : ''} />
                         <span>{isUz ? 'Qayta yaratish' : 'Пересоздать'}</span>
                       </button>
                     )}
-                    {pin.formattedNote && pin.leadId && (
+
+                    {isAdmin && pin.formattedNote && pin.leadId && (
                       <button
                         type="button"
                         disabled={pushMut.isPending}
                         onClick={() => pushMut.mutate(pin.id)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                        className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                       >
-                        <Send size={13} />
+                        <Send size={12} />
                         <span>
                           {pin.outboxStatus === 'sent'
                             ? isUz ? 'Qayta yuborish' : 'Переотправить'
@@ -344,87 +395,78 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
 
                 {/* Error or skip reason */}
                 {pin.errorMessage && (
-                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
+                  <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
                     {pin.errorMessage}
                   </div>
                 )}
                 {pin.status === 'skipped' && pin.skipReason && (
-                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
+                  <div className="px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 text-xs text-slate-600 dark:text-slate-300">
                     {isUz ? 'Sabab' : 'Причина пропуска'}: {pin.skipReason}
                   </div>
                 )}
 
                 {/* Summary */}
                 {pin.pinData?.summary && (
-                  <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 leading-relaxed bg-slate-50 dark:bg-slate-800/50 rounded-xl p-3 border border-slate-200/70 dark:border-slate-700/50">
+                  <p className="text-[13px] text-slate-700 dark:text-slate-300 leading-relaxed max-w-4xl">
                     {pin.pinData.summary}
                   </p>
                 )}
 
-                {/* Structured fields */}
-                {(Object.values(fields).some((v) => v && String(v).trim()) || customExtracted.length > 0) && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                    {Object.entries(fields).map(([key, val]) => {
-                      if (!val || !String(val).trim()) return null;
+                {/* Flat structured key-value grid (no box-in-box clutter) */}
+                {(fieldEntries.length > 0 || customExtracted.length > 0) && (
+                  <dl className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 pt-1">
+                    {fieldEntries.map(([key, val]) => {
                       const lbl = DEFAULT_FIELD_LABELS[key]?.[isUz ? 'uz' : 'ru'] || key;
                       return (
-                        <div
-                          key={key}
-                          className="p-2.5 rounded-xl border border-slate-200/80 dark:border-slate-700/60 bg-slate-50/70 dark:bg-slate-800/40"
-                        >
-                          <div className="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                            {lbl}
-                          </div>
-                          <div className="text-xs text-slate-800 dark:text-slate-100 mt-0.5 leading-snug">
+                        <div key={key} className="min-w-0">
+                          <dt className="ui-section-label text-[10px]">{lbl}</dt>
+                          <dd className="text-[13px] text-slate-800 dark:text-slate-200 mt-0.5 leading-snug">
                             {String(val)}
-                          </div>
+                          </dd>
                         </div>
                       );
                     })}
                     {customExtracted.map((item, idx) => (
-                      <div
-                        key={`ext-${idx}`}
-                        className="p-2.5 rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/40 dark:bg-indigo-950/30"
-                      >
-                        <div className="text-[10px] font-bold uppercase tracking-wide text-indigo-600 dark:text-indigo-400">
+                      <div key={`ext-${idx}`} className="min-w-0">
+                        <dt className="text-[10px] font-medium uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                           {item.label}
-                        </div>
-                        <div className="text-xs text-slate-800 dark:text-slate-100 mt-0.5 leading-snug">
+                        </dt>
+                        <dd className="text-[13px] text-slate-800 dark:text-slate-200 mt-0.5 leading-snug">
                           {item.value}
-                        </div>
+                        </dd>
                       </div>
                     ))}
-                  </div>
+                  </dl>
                 )}
 
-                {/* Collapsible AmoCRM exact note preview */}
+                {/* Light/dark-aware collapsible AmoCRM note preview */}
                 {pin.formattedNote && (
-                  <div>
+                  <div className="pt-0.5">
                     <button
                       type="button"
                       onClick={() => setExpandedNotes((prev) => ({ ...prev, [pin.id]: !prev[pin.id] }))}
-                      className="text-[11px] font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 flex items-center gap-1 cursor-pointer"
+                      className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 inline-flex items-center gap-1 cursor-pointer transition-colors"
                     >
-                      {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                      {isExpanded ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                       <span>{isUz ? 'AmoCRM eslatma matni' : 'Текст примечания в AmoCRM'}</span>
                     </button>
                     {isExpanded && (
-                      <pre className="mt-2 p-3 rounded-xl bg-slate-900 text-slate-100 text-[11px] leading-relaxed whitespace-pre-wrap font-mono overflow-x-auto border border-slate-700">
+                      <pre className="mt-2 p-3.5 rounded-lg bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs leading-relaxed whitespace-pre-wrap font-mono overflow-x-auto">
                         {pin.formattedNote}
                       </pre>
                     )}
                   </div>
                 )}
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      {/* Pagination */}
+      {/* Integrated Pagination Footer */}
       {totalPages > 1 && (
-        <div className="flex items-center justify-between pt-2">
-          <span className="text-xs text-slate-500 dark:text-slate-400">
+        <div className="px-5 py-3 border-t border-slate-200/80 dark:border-slate-800 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+          <span className="tabular-nums">
             {isUz ? `Jami: ${total}` : `Всего: ${total}`}
           </span>
           <div className="flex items-center gap-2">
@@ -432,24 +474,24 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
               type="button"
               disabled={page <= 1}
               onClick={() => setPage((p) => Math.max(1, p - 1))}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
             >
-              {isUz ? 'Oldingi' : 'Назад'}
+              <ChevronLeft size={16} />
             </button>
-            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+            <span className="font-medium text-slate-800 dark:text-slate-200 tabular-nums px-1">
               {page} / {totalPages}
             </span>
             <button
               type="button"
               disabled={page >= totalPages}
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 disabled:opacity-40 cursor-pointer"
+              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer transition-colors"
             >
-              {isUz ? 'Keyingi' : 'Вперёд'}
+              <ChevronRight size={16} />
             </button>
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

@@ -262,7 +262,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
     crmNodes: lang === 'uz' ? 'CRM Tugunlari' : 'CRM Ноды',
     anomalyDeals: lang === 'uz' ? 'Anomal bitimlar' : 'Аномальные сделки',
     tgBots: lang === 'uz' ? 'Telegram-botlar' : 'Telegram-боты',
-    callPins: lang === 'uz' ? 'AI-Xulosa' : 'AI-Закреп',
+    callPins: lang === 'uz' ? "Qo'ng'iroq xulosalari" : 'Итоги звонков',
     clients: lang === 'uz' ? 'AmoCRM Mijozlar' : 'Клиенты AmoCRM',
     notifs: lang === 'uz' ? 'Bildirishnomalar' : 'Уведомления',
     activeAccount: lang === 'uz' ? 'Faol AmoCRM hisobi' : 'Активный аккаунт AmoCRM',
@@ -646,7 +646,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                       ? 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                       : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-600 dark:hover:text-slate-300 opacity-75 hover:opacity-100'
                     : isCallPinsActive
-                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-md shadow-emerald-950/50'
+                    ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-950/50'
                     : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
                 }`}
                 title={isCallPinsLocked ? `${labels.callPins} (${proBadge})` : labels.callPins}

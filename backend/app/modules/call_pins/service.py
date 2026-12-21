@@ -137,20 +137,20 @@ _FIELD_SYMBOLS: Dict[str, str] = {
 
 _LOCALIZED_UI: Dict[str, Dict[str, str]] = {
     "ru": {
-        "tag": "[AI-Закреп]",
+        "tag": "[Итог звонка]",
         "in": "Входящий",
         "out": "Исходящий",
         "unknown": "Звонок",
         "extra": "Дополнительно",
-        "footer": "Сформировано автоматически (AI-Закреп)",
+        "footer": "Сформировано автоматически (Итоги звонков)",
     },
     "uz": {
-        "tag": "[AI-Xulosa]",
+        "tag": "[Qo'ng'iroq xulosasi]",
         "in": "Kiruvchi",
         "out": "Chiquvchi",
         "unknown": "Qo'ng'iroq",
         "extra": "Qo'shimcha",
-        "footer": "Avtomatik shakllantirildi (AI-Xulosa)",
+        "footer": "Avtomatik shakllantirildi (Qo'ng'iroq xulosalari)",
     },
 }
 
