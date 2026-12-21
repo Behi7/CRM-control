@@ -34,11 +34,13 @@ def _reset_account_modules(account: Account) -> None:
     account.predictions_settings = _default_disabled_module_settings()
     account.crm_nodes_settings = _default_disabled_module_settings()
     account.telegram_bots_settings = _default_disabled_module_settings()
+    account.call_pins_settings = _default_disabled_module_settings()
     flag_modified(account, "chat_settings")
     flag_modified(account, "anomaly_settings")
     flag_modified(account, "predictions_settings")
     flag_modified(account, "crm_nodes_settings")
     flag_modified(account, "telegram_bots_settings")
+    flag_modified(account, "call_pins_settings")
 
 
 def serialize_account(acc: Account) -> dict:
@@ -47,6 +49,7 @@ def serialize_account(acc: Account) -> dict:
     pred_cfg = dict(acc.predictions_settings or {})
     nodes_cfg = dict(acc.crm_nodes_settings or {})
     tg_cfg = dict(acc.telegram_bots_settings or {})
+    pins_cfg = dict(acc.call_pins_settings or {})
     
     # Safely inspect relationships to avoid triggering async lazy-loading (MissingGreenlet)
     qc_rel = acc.__dict__.get("qc_settings")
@@ -57,6 +60,7 @@ def serialize_account(acc: Account) -> dict:
     pred_enabled, pred_visibility = parse_module_settings(pred_cfg)
     nodes_enabled, nodes_visibility = parse_module_settings(nodes_cfg)
     tg_enabled, tg_visibility = parse_module_settings(tg_cfg)
+    pins_enabled, pins_visibility = parse_module_settings(pins_cfg)
 
     users_rel = acc.__dict__.get("users") or []
     viewer_users = [
@@ -97,6 +101,8 @@ def serialize_account(acc: Account) -> dict:
         "crmNodesVisibility": nodes_visibility,
         "telegramBotsEnabled": tg_enabled,
         "telegramBotsVisibility": tg_visibility,
+        "callPinsEnabled": pins_enabled,
+        "callPinsVisibility": pins_visibility,
     }
 
 @router.get("/accounts")
@@ -223,6 +229,7 @@ async def create_account(dto: CreateAccountDto, db: AsyncSession = Depends(get_d
             anomaly_settings=_default_disabled_module_settings(),
             predictions_settings=_default_disabled_module_settings(),
             crm_nodes_settings=_default_disabled_module_settings(),
+            call_pins_settings=_default_disabled_module_settings(),
         )
         db.add(account)
         await db.flush()
@@ -440,6 +447,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
     pred_cfg = acc.predictions_settings or {}
     nodes_cfg = acc.crm_nodes_settings or {}
     tg_cfg = acc.telegram_bots_settings or {}
+    pins_cfg = acc.call_pins_settings or {}
 
     chat_enabled, chat_vis = parse_module_settings(chat_cfg)
     qc_enabled, qc_vis = parse_qc_settings(qc)
@@ -447,6 +455,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
     pred_enabled, pred_vis = parse_module_settings(pred_cfg)
     nodes_enabled, nodes_vis = parse_module_settings(nodes_cfg)
     tg_enabled, tg_vis = parse_module_settings(tg_cfg)
+    pins_enabled, pins_vis = parse_module_settings(pins_cfg)
 
     return {
         "accountId": acc.id,
@@ -478,6 +487,8 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "crmNodesVisibility": nodes_vis,
         "telegramBotsEnabled": tg_enabled,
         "telegramBotsVisibility": tg_vis,
+        "callPinsEnabled": pins_enabled,
+        "callPinsVisibility": pins_vis,
         "customFields": custom_fields,
     }
 
@@ -618,6 +629,17 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     acc.telegram_bots_settings = cur_tg
     flag_modified(acc, "telegram_bots_settings")
 
+    # Call Pins settings (preserve webhook_secret, template_fields, system_prompt, ai_model, min_duration_sec)
+    cur_pins = dict(acc.call_pins_settings or {})
+    if dto.callPinsEnabled is not None:
+        if dto.callPinsEnabled and not cur_pins.get("is_enabled", False):
+            cur_pins["started_at"] = now_utc.isoformat()
+        cur_pins["is_enabled"] = dto.callPinsEnabled
+    if dto.callPinsVisibility is not None:
+        cur_pins["visibility_level"] = max(1, min(3, dto.callPinsVisibility))
+    acc.call_pins_settings = cur_pins
+    flag_modified(acc, "call_pins_settings")
+
     await db.commit()
     await db.refresh(qc)
 
@@ -651,6 +673,8 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "crmNodesVisibility": acc.crm_nodes_settings.get("visibility_level", 3 if acc.crm_nodes_settings.get("is_enabled", False) else 1) if acc.crm_nodes_settings else 1,
         "telegramBotsEnabled": acc.telegram_bots_settings.get("is_enabled", False) if acc.telegram_bots_settings else False,
         "telegramBotsVisibility": acc.telegram_bots_settings.get("visibility_level", 3 if acc.telegram_bots_settings.get("is_enabled", False) else 1) if acc.telegram_bots_settings else 1,
+        "callPinsEnabled": acc.call_pins_settings.get("is_enabled", False) if acc.call_pins_settings else False,
+        "callPinsVisibility": acc.call_pins_settings.get("visibility_level", 3 if acc.call_pins_settings.get("is_enabled", False) else 1) if acc.call_pins_settings else 1,
     }
 
 @router.get("/notifications")

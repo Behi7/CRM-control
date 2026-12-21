@@ -110,7 +110,7 @@ class CrmClient:
         method: str,
         path: str,
         params: Optional[Dict[str, Any]] = None,
-        json_data: Optional[Dict[str, Any]] = None,
+        json_data: Optional[Any] = None,
         max_retries: int = 3,
     ) -> Tuple[int, Any]:
         if not subdomain or not _SAFE_SUBDOMAIN_RE.match(subdomain):

@@ -64,12 +64,32 @@ services:
       TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY}
       SYNC_INTERVAL_MINUTES: "10"
       SYNC_OVERLAP_MINUTES: "2"
-      AMO_CRM_RATE_LIMIT_RPS: "5"
+      AMO_CRM_RATE_LIMIT_RPS: "3"
       STALE_THRESHOLD_MINUTES: "30"
       DB_POOL_SIZE: "8"
       DB_MAX_OVERFLOW: "12"
       SYNC_DELTA_CONCURRENCY: "4"
       SYNC_BACKFILL_CONCURRENCY: "3"
+    volumes:
+      - ./crm_sync:/app
+
+  # === Fast Bridge (Webhooks + Outbox -> AmoCRM) ===
+  crm_fast:
+    build:
+      context: ./crm_sync
+      dockerfile: Dockerfile
+    command: ["uvicorn", "app.fast_bridge:app", "--host", "0.0.0.0", "--port", "8001"]
+    restart: always
+    mem_limit: 512m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/amocrm_analytics
+      TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY}
+      AMO_CRM_RATE_LIMIT_RPS: "3"
+      DB_POOL_SIZE: "4"
+      DB_MAX_OVERFLOW: "6"
     volumes:
       - ./crm_sync:/app
 

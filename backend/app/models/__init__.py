@@ -4,5 +4,6 @@ from app.models.models import (
     Notification, CustomFieldDefinition, ProcessedCrmEvent,
     QcSettings, QcRule, QcCallEvaluation, DealAnomalyAudit, LeadTask,
     AiChatSession, AiChatMessage,
-    TgBotConfig, TgAllowedUser, TgTopic, TgReportSchedule, TgDeliveryLog
+    TgBotConfig, TgAllowedUser, TgTopic, TgReportSchedule, TgDeliveryLog,
+    CrmWebhookEvent, CrmOutbox, CallPin
 )

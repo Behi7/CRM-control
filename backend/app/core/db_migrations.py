@@ -12,6 +12,7 @@ SCALE_MIGRATION_STATEMENTS: tuple[str, ...] = (
     "ALTER TABLE qc_call_evaluations SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
     "ALTER TABLE leads SET (autovacuum_vacuum_scale_factor = 0.05, autovacuum_analyze_scale_factor = 0.02)",
     "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS telegram_bots_settings JSONB DEFAULT '{}'::jsonb",
+    "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS call_pins_settings JSONB DEFAULT '{}'::jsonb",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_topics_acc_chat_null_thread ON tg_topics (account_id, chat_id) WHERE thread_id IS NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_topics_acc_chat_thread ON tg_topics (account_id, chat_id, thread_id) WHERE thread_id IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_schedules_global ON tg_report_schedules (account_id) WHERE amo_user_id IS NULL",

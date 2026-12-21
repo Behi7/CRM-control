@@ -2,7 +2,7 @@ import logging
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -148,15 +148,21 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                 continue
 
             note_ids = [str(n.get("id")) for n in call_notes if n.get("id") is not None]
-            existing_ids: set = set()
+            existing_rows: Dict[str, tuple] = {}
             if note_ids:
-                existing_ids_stmt = select(QcCallEvaluation.external_call_id).where(
+                existing_stmt = select(
+                    QcCallEvaluation.external_call_id,
+                    QcCallEvaluation.id,
+                    QcCallEvaluation.recording_url,
+                ).where(
                     QcCallEvaluation.account_id == account_id,
                     QcCallEvaluation.external_call_id.in_(note_ids)
                 )
-                existing_ids = set((await session.execute(existing_ids_stmt)).scalars().all())
+                for ext_cid, row_id, rec_url in (await session.execute(existing_stmt)).all():
+                    existing_rows[ext_cid] = (row_id, rec_url)
 
             batch_calls = []
+            backfilled_recordings = 0
 
             for note in call_notes:
                 raw_note_id = note.get("id")
@@ -164,7 +170,21 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                     continue
                 total_found += 1
                 note_id = str(raw_note_id)
-                if note_id in existing_ids:
+                if note_id in existing_rows:
+                    existing_row_id, existing_rec_url = existing_rows[note_id]
+                    if not existing_rec_url:
+                        p_tmp = note.get("params") or {}
+                        raw_l = p_tmp.get("link")
+                        if isinstance(raw_l, str) and raw_l.strip().startswith("http"):
+                            await session.execute(
+                                update(QcCallEvaluation)
+                                .where(
+                                    QcCallEvaluation.id == existing_row_id,
+                                    QcCallEvaluation.recording_url.is_(None),
+                                )
+                                .values(recording_url=raw_l.strip())
+                            )
+                            backfilled_recordings += 1
                     continue
 
                 lead_ext_id = str(note.get("entity_id") or "")
@@ -252,7 +272,7 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                 acc.anomaly_settings = anomaly_cfg
                 flag_modified(acc, "anomaly_settings")
 
-            if batch_calls or is_backfill:
+            if batch_calls or backfilled_recordings or is_backfill:
                 await session.commit()
 
             if len(notes) < 250:

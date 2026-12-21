@@ -37,6 +37,7 @@ class Account(Base):
     chat_settings = Column(JSONB, nullable=True, default=dict)
     predictions_settings = Column(JSONB, nullable=True, default=dict)
     crm_nodes_settings = Column(JSONB, nullable=True, default=dict)
+    call_pins_settings = Column(JSONB, nullable=True, default=dict)
 
     __table_args__ = (
         UniqueConstraint('subdomain', 'base_domain', name='accounts_subdomain_base_domain_key'),
@@ -357,3 +358,88 @@ class LeadTask(Base):
     account = relationship("Account")
     lead = relationship("Lead")
     responsible_user = relationship("AmoUser")
+
+
+class CrmWebhookEvent(Base):
+    __tablename__ = "crm_webhook_events"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    source = Column(Text, nullable=False, default="amocrm")
+    event_type = Column(Text, nullable=False)
+    external_entity_id = Column(Text, nullable=True)
+    external_lead_id = Column(Text, nullable=True)
+    dedup_key = Column(Text, nullable=True)
+    payload = Column(JSONB, nullable=False)
+    status = Column(Text, nullable=False, default="pending")
+    attempts = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=5)
+    next_retry_at = Column(DateTime(timezone=True), nullable=True)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    processed_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("idx_crm_webhook_events_status_retry", "status", "next_retry_at", "id"),
+        Index("idx_crm_webhook_events_account_created", "account_id", "created_at"),
+    )
+
+
+class CrmOutbox(Base):
+    __tablename__ = "crm_outbox"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    action_type = Column(Text, nullable=False)
+    target_entity = Column(Text, nullable=False, default="leads")
+    target_external_id = Column(Text, nullable=False)
+    lead_id = Column(Integer, ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
+    idempotency_key = Column(Text, unique=True, nullable=False)
+    payload = Column(JSONB, nullable=False)
+    status = Column(Text, nullable=False, default="pending")
+    attempts = Column(Integer, nullable=False, default=0)
+    max_attempts = Column(Integer, nullable=False, default=5)
+    next_retry_at = Column(DateTime(timezone=True), nullable=True)
+    external_result_id = Column(Text, nullable=True)
+    last_error = Column(Text, nullable=True)
+    source_module = Column(Text, nullable=True)
+    source_ref_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    sent_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index("idx_crm_outbox_status_retry", "status", "next_retry_at", "id"),
+        Index("idx_crm_outbox_account_status", "account_id", "status"),
+    )
+
+
+class CallPin(Base):
+    __tablename__ = "call_pins"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    call_id = Column(Integer, ForeignKey("qc_call_evaluations.id", ondelete="CASCADE"), nullable=True)
+    external_call_id = Column(Text, nullable=False)
+    lead_id = Column(Integer, ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
+    lead_external_id = Column(Text, nullable=True)
+    outbox_id = Column(Integer, ForeignKey("crm_outbox.id", ondelete="SET NULL"), nullable=True)
+    external_note_id = Column(Text, nullable=True)
+    status = Column(Text, nullable=False, default="pending")
+    skip_reason = Column(Text, nullable=True)
+    source_mode = Column(Text, nullable=True)
+    title = Column(Text, nullable=True)
+    is_meaningful = Column(Boolean, nullable=True)
+    pin_data = Column(JSONB, nullable=True)
+    formatted_note = Column(Text, nullable=True)
+    ai_model = Column(Text, nullable=True)
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        UniqueConstraint("account_id", "external_call_id", name="call_pins_account_external_call_id_key"),
+        Index("idx_call_pins_account_status", "account_id", "status"),
+        Index("idx_call_pins_account_lead", "account_id", "lead_id"),
+        Index("idx_call_pins_status_id", "status", "id"),
+    )
