@@ -67,7 +67,7 @@ async def test_build_sync_context(db_session, sample_account):
 
     ctx = await build_sync_context(db_session, sample_account.id)
     assert ctx.pipeline_map["p10"] == pipe.id
-    assert ctx.stage_map["stage_st101"] == st1.id
+    assert ctx.stage_map[(pipe.id, "st101")] == st1.id
     assert ctx.stage_objects[st1.id]["sort_order"] == 10
     assert ctx.stage_objects[st1.id]["name"] == "Stage 1"
     assert ctx.amo_user_map["u50"] == user.id
