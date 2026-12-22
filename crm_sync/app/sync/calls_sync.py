@@ -44,11 +44,14 @@ async def _merge_anomaly_settings(
     remove_keys: tuple[str, ...] = (),
 ) -> None:
     expr = "COALESCE(anomaly_settings, '{}'::jsonb)"
-    for k in remove_keys:
-        expr = f"({expr} - '{k}')"
+    params: Dict[str, Any] = {"patch": json.dumps(patch), "account_id": account_id}
+    for idx, k in enumerate(remove_keys):
+        rk = f"rk_{idx}"
+        expr = f"({expr} - :{rk})"
+        params[rk] = k
     await session.execute(
         text(f"UPDATE accounts SET anomaly_settings = {expr} || CAST(:patch AS jsonb) WHERE id = :account_id"),
-        {"patch": json.dumps(patch), "account_id": account_id},
+        params,
     )
 
 async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
@@ -77,14 +80,14 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
         if not amo_token:
             return False
 
-        # 2. Получаем курсор последней синхронизации звонков (get_or_create QcSettings)
+        # 2. Получаем курсор последней синхронизации звонков (атомарный get_or_create QcSettings)
+        await session.execute(
+            insert(QcSettings)
+            .values(account_id=account_id)
+            .on_conflict_do_nothing(index_elements=["account_id"])
+        )
         qc_stmt = select(QcSettings).where(QcSettings.account_id == account_id)
-        qc_res = await session.execute(qc_stmt)
-        qc_settings = qc_res.scalar_one_or_none()
-        if not qc_settings:
-            qc_settings = QcSettings(account_id=account_id)
-            session.add(qc_settings)
-            await session.flush()
+        qc_settings = (await session.execute(qc_stmt)).scalar_one()
 
         # 3. Фиксируем временное окно и параметры синхронизации
         job_started_at = datetime.now(timezone.utc)
@@ -92,13 +95,15 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
         calls_backfill_done = anomaly_cfg.get("calls_backfill_done", False)
 
         filter_params: Dict[str, Any] = {
-            "filter[note_type]": "call_in,call_out",
+            "filter[note_type][]": ["call_in", "call_out"],
             "order[updated_at]": "asc",
             "limit": 250,
         }
 
         # Если бэкфилл уже выполнен — берем инкрементальную дельту по курсору
         is_backfill = not calls_backfill_done
+        last_synced_at: Optional[datetime] = None
+        window_from: Optional[datetime] = None
         if not is_backfill:
             last_synced_at = qc_settings.last_call_synced_at
             if not last_synced_at:
@@ -134,6 +139,7 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
         total_backfilled = 0
         had_error = False
         hit_limit = False
+        max_seen_updated_at: Optional[datetime] = None
 
         leads_cache: Dict[str, Optional[tuple]] = {}  # ext_id -> (id, pipeline_id, resp_user_id)
         users_cache: Dict[str, Optional[int]] = {}
@@ -167,6 +173,11 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
             notes = embedded.get("notes", [])
             if not notes:
                 break
+
+            for n in notes:
+                n_upd = _safe_utc_dt(n.get("updated_at"))
+                if n_upd is not None and (max_seen_updated_at is None or n_upd > max_seen_updated_at):
+                    max_seen_updated_at = n_upd
 
             # Loop detection
             current_first_id = notes[0].get("id") if notes else None
@@ -203,7 +214,6 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                     QcCallEvaluation.external_call_id,
                     QcCallEvaluation.id,
                     QcCallEvaluation.recording_url,
-                    QcCallEvaluation.status,
                     QcCallEvaluation.duration_seconds,
                     QcCallEvaluation.lead_id,
                     QcCallEvaluation.pipeline_id,
@@ -275,7 +285,7 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                 params = note.get("params") if isinstance(note.get("params"), dict) else {}
                 duration = _safe_int(params.get("duration"), 0)
                 raw_link = params.get("link")
-                link = raw_link.strip() if isinstance(raw_link, str) and raw_link.strip().startswith("http") else None
+                link = raw_link.strip() if isinstance(raw_link, str) and raw_link.strip().startswith(("http://", "https://")) else None
                 lead_ext_id = str(note.get("entity_id") or "")
                 responsible_user_ext_id = str(note.get("responsible_user_id") or "")
 
@@ -283,42 +293,69 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                     (
                         existing_row_id,
                         existing_rec_url,
-                        existing_status,
                         existing_dur,
                         existing_lead_id,
                         existing_pipeline_id,
                         existing_amo_user_id,
                     ) = existing_rows[note_id]
-                    update_vals: Dict[str, Any] = {}
+                    row_updated = False
                     if (not existing_rec_url or not existing_rec_url.strip()) and link:
-                        update_vals["recording_url"] = link
-                        if existing_status == "skipped_no_audio":
-                            update_vals["status"] = "raw"
-                            update_vals["skip_reason"] = None
-                    if not existing_dur and duration > 0:
-                        update_vals["duration_seconds"] = duration
+                        rec_res = await session.execute(
+                            text("""
+                                UPDATE qc_call_evaluations
+                                SET recording_url = :link
+                                WHERE id = :id
+                                  AND (recording_url IS NULL OR btrim(recording_url) = '')
+                            """),
+                            {"id": existing_row_id, "link": link},
+                        )
+                        if rec_res.rowcount:
+                            row_updated = True
+
+                    meta_sets: List[str] = []
+                    meta_params: Dict[str, Any] = {"id": existing_row_id}
+                    if (not existing_dur or existing_dur <= 0) and duration > 0:
+                        meta_sets.append("duration_seconds = COALESCE(NULLIF(duration_seconds, 0), :dur)")
+                        meta_params["dur"] = duration
+
+                    cand_lead_id = None
+                    cand_pipeline_id = None
+                    cand_amo_user_id = None
                     if existing_lead_id is None and lead_ext_id:
                         l_id, p_id, l_resp_id = await _lookup_lead(lead_ext_id)
                         if l_id is not None:
-                            update_vals["lead_id"] = l_id
+                            cand_lead_id = l_id
                             if existing_pipeline_id is None and p_id is not None:
-                                update_vals["pipeline_id"] = p_id
+                                cand_pipeline_id = p_id
                         if existing_amo_user_id is None and l_resp_id is not None and not responsible_user_ext_id:
-                            update_vals["amo_user_id"] = l_resp_id
-                    if existing_amo_user_id is None and "amo_user_id" not in update_vals:
+                            cand_amo_user_id = l_resp_id
+                    if existing_amo_user_id is None and cand_amo_user_id is None:
                         u_id = await _lookup_user(responsible_user_ext_id)
                         if u_id is None and lead_ext_id:
                             _, _, l_resp_id = await _lookup_lead(lead_ext_id)
                             u_id = l_resp_id
                         if u_id is not None:
-                            update_vals["amo_user_id"] = u_id
+                            cand_amo_user_id = u_id
 
-                    if update_vals:
-                        await session.execute(
-                            update(QcCallEvaluation)
-                            .where(QcCallEvaluation.id == existing_row_id)
-                            .values(**update_vals)
+                    if cand_lead_id is not None:
+                        meta_sets.append("lead_id = COALESCE(lead_id, :lead_id)")
+                        meta_params["lead_id"] = cand_lead_id
+                    if cand_pipeline_id is not None:
+                        meta_sets.append("pipeline_id = COALESCE(pipeline_id, :pipeline_id)")
+                        meta_params["pipeline_id"] = cand_pipeline_id
+                    if cand_amo_user_id is not None:
+                        meta_sets.append("amo_user_id = COALESCE(amo_user_id, :amo_user_id)")
+                        meta_params["amo_user_id"] = cand_amo_user_id
+
+                    if meta_sets:
+                        meta_res = await session.execute(
+                            text(f"UPDATE qc_call_evaluations SET {', '.join(meta_sets)} WHERE id = :id"),
+                            meta_params,
                         )
+                        if meta_res.rowcount:
+                            row_updated = True
+
+                    if row_updated:
                         backfilled_recordings += 1
                         total_backfilled += 1
                     continue
@@ -393,6 +430,28 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
             )
 
         if had_error or hit_limit:
+            if (
+                hit_limit
+                and not is_backfill
+                and not had_error
+                and max_seen_updated_at is not None
+                and window_from is not None
+                and last_synced_at is not None
+                and max_seen_updated_at > window_from
+            ):
+                safe_cursor = min(max_seen_updated_at + timedelta(minutes=5) - timedelta(seconds=1), job_started_at)
+                if safe_cursor > last_synced_at:
+                    qc_settings.last_call_synced_at = safe_cursor
+                    qc_settings.updated_at = datetime.now(timezone.utc)
+                    await session.commit()
+                    logger.warning(
+                        f"Account #{account_id}: incremental calls sync hit MAX_CALL_PAGES ({MAX_CALL_PAGES}) "
+                        f"with found={total_found}, saved={total_saved}; advanced last_call_synced_at to "
+                        f"{safe_cursor.isoformat()} (max_seen_updated_at={max_seen_updated_at.isoformat()}, "
+                        f"next window_from={(safe_cursor - timedelta(minutes=5)).isoformat()}) to prevent deadlock."
+                    )
+                    return False
+
             logger.warning(
                 f"Incomplete calls sync for account #{account_id}: "
                 f"found={total_found}, saved={total_saved}, is_backfill={is_backfill}, "

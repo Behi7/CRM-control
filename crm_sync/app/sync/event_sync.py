@@ -1,8 +1,9 @@
 import logging
+import math
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, delete, or_, func
+from sqlalchemy import select, update, delete, or_, and_, func
 from sqlalchemy.dialects.postgresql import insert
 from app.models import (
     Lead, Pipeline, Stage, AmoUser, Tag, LeadTag,
@@ -12,6 +13,38 @@ from app.models import (
 from app.core.crm_client import crm_client
 
 logger = logging.getLogger("EventSync")
+
+
+def _safe_int(val: Any) -> Optional[int]:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        return int(val)
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _safe_float(val: Any) -> Optional[float]:
+    if val is None or val == "" or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _safe_utc_dt(ts: Any, fallback: Optional[datetime] = None) -> Optional[datetime]:
+    if ts is None or ts == "" or isinstance(ts, bool):
+        return fallback
+    try:
+        num = float(ts)
+        if not math.isfinite(num) or num <= 0:
+            return fallback
+        return datetime.fromtimestamp(num, tz=timezone.utc)
+    except (ValueError, TypeError, OverflowError, OSError):
+        return fallback
+
 
 class SyncContext:
     def __init__(self):
@@ -125,12 +158,16 @@ async def upsert_lead(
     account_id: int,
     amo: Dict[str, Any],
     ctx: Optional[SyncContext] = None,
+    raise_on_error: bool = False,
 ) -> Optional[Lead]:
     try:
         async with session.begin_nested():
             return await _upsert_lead_impl(session, account_id, amo, ctx)
     except Exception as e:
-        logger.error(f"Error upserting lead {amo.get('id')} for account {account_id}: {e}", exc_info=True)
+        amo_id_log = amo.get("id") if isinstance(amo, dict) else None
+        logger.error(f"Error upserting lead {amo_id_log} for account {account_id}: {e}", exc_info=True)
+        if raise_on_error:
+            raise
         return None
 
 
@@ -141,7 +178,14 @@ async def _upsert_lead_impl(
     ctx: Optional[SyncContext] = None,
 ) -> Optional[Lead]:
     try:
-        amo_id = str(amo["id"])
+        if not isinstance(amo, dict):
+            logger.warning(f"Skipping non-dict lead payload for account {account_id}")
+            return None
+        amo_id_int = _safe_int(amo.get("id"))
+        if amo_id_int is None:
+            logger.warning(f"Skipping lead with invalid id {amo.get('id')!r} for account {account_id}")
+            return None
+        amo_id = str(amo_id_int)
         pipe_ext = str(amo.get("pipeline_id", ""))
         stage_ext = str(amo.get("status_id", ""))
 
@@ -164,23 +208,24 @@ async def _upsert_lead_impl(
                 stage_id = st_obj.id
                 if ctx:
                     ctx.stage_map[(pipeline_id, stage_ext)] = stage_id
+                    ctx.stage_objects[stage_id] = {
+                        "id": st_obj.id,
+                        "pipeline_id": st_obj.pipeline_id,
+                        "external_id": st_obj.external_id,
+                        "sort_order": st_obj.sort_order if st_obj.sort_order is not None else 0,
+                        "name": st_obj.name,
+                    }
 
         status = "open"
         closed_at = None
-        raw_status_num = amo.get("status_id")
-        try:
-            status_num = int(raw_status_num) if raw_status_num is not None and raw_status_num != "" else None
-        except (ValueError, TypeError):
-            status_num = None
+        status_num = _safe_int(amo.get("status_id"))
         if status_num == 142:
             status = "won"
-            closed_raw = amo.get("closed_at")
-            closed_at = datetime.fromtimestamp(closed_raw, tz=timezone.utc) if closed_raw else None
+            closed_at = _safe_utc_dt(amo.get("closed_at"), fallback=None)
             stage_id = None
         elif status_num == 143:
             status = "lost"
-            closed_raw = amo.get("closed_at")
-            closed_at = datetime.fromtimestamp(closed_raw, tz=timezone.utc) if closed_raw else None
+            closed_at = _safe_utc_dt(amo.get("closed_at"), fallback=None)
             stage_id = None
 
         # Responsible User
@@ -215,7 +260,8 @@ async def _upsert_lead_impl(
         # Loss reason
         loss_reason_id = str(amo.get("loss_reason_id")) if amo.get("loss_reason_id") else None
         loss_reason_name = None
-        embedded = amo.get("_embedded") or {}
+        raw_embedded = amo.get("_embedded")
+        embedded = raw_embedded if isinstance(raw_embedded, dict) else {}
         loss_reason_embedded = embedded.get("loss_reason")
         if isinstance(loss_reason_embedded, list) and loss_reason_embedded:
             loss_reason_name = loss_reason_embedded[0].get("name") if isinstance(loss_reason_embedded[0], dict) else None
@@ -229,15 +275,14 @@ async def _upsert_lead_impl(
             source_external_id = str(embedded_source.get("id"))
         source_name = embedded_source.get("name") if isinstance(embedded_source, dict) else None
 
-        contacts = embedded.get("contacts") or []
+        raw_contacts = embedded.get("contacts")
+        contacts = raw_contacts if isinstance(raw_contacts, list) else []
         main_contact = next((c for c in contacts if isinstance(c, dict) and c.get("is_main")), None) or (contacts[0] if (contacts and isinstance(contacts[0], dict)) else None)
         main_contact_id = str(main_contact["id"]) if main_contact and main_contact.get("id") else None
 
-        closest_task_raw = amo.get("closest_task_at")
-        closest_task_at = datetime.fromtimestamp(closest_task_raw, tz=timezone.utc) if closest_task_raw and isinstance(closest_task_raw, (int, float)) and closest_task_raw > 0 else None
+        closest_task_at = _safe_utc_dt(amo.get("closest_task_at"), fallback=None)
 
-        price = amo.get("price")
-        price_num = float(price) if price is not None else None
+        price_num = _safe_float(amo.get("price"))
 
         # Custom fields & UTM
         custom_fields = None
@@ -279,10 +324,8 @@ async def _upsert_lead_impl(
                 elif key == "UTM_TERM":
                     utm_term = utm_term or val
 
-        created_raw = int(amo.get("created_at") or 0)
-        crm_created_at = datetime.fromtimestamp(created_raw, tz=timezone.utc) if created_raw > 0 else datetime.now(timezone.utc)
-        updated_raw = int(amo.get("updated_at") or created_raw or 0)
-        crm_updated_at = datetime.fromtimestamp(updated_raw, tz=timezone.utc) if updated_raw > 0 else crm_created_at
+        crm_created_at = _safe_utc_dt(amo.get("created_at"), fallback=datetime.now(timezone.utc))
+        crm_updated_at = _safe_utc_dt(amo.get("updated_at"), fallback=crm_created_at)
 
         lead_insert_stmt = insert(Lead).values(
             account_id=account_id,
@@ -321,21 +364,30 @@ async def _upsert_lead_impl(
                 "crm_closed_at": closed_at,
                 "closest_task_at": closest_task_at,
                 "custom_fields": custom_fields,
-                "utm_source": utm_source,
-                "utm_medium": utm_medium,
-                "utm_campaign": utm_campaign,
-                "utm_content": utm_content,
-                "utm_term": utm_term,
-                "loss_reason_id": loss_reason_id,
-                "loss_reason_name": loss_reason_name,
-                "main_contact_id": main_contact_id,
-                "source_external_id": source_external_id,
-                "source_name": source_name,
+                "utm_source": func.coalesce(lead_insert_stmt.excluded.utm_source, Lead.utm_source),
+                "utm_medium": func.coalesce(lead_insert_stmt.excluded.utm_medium, Lead.utm_medium),
+                "utm_campaign": func.coalesce(lead_insert_stmt.excluded.utm_campaign, Lead.utm_campaign),
+                "utm_content": func.coalesce(lead_insert_stmt.excluded.utm_content, Lead.utm_content),
+                "utm_term": func.coalesce(lead_insert_stmt.excluded.utm_term, Lead.utm_term),
+                "loss_reason_id": func.coalesce(lead_insert_stmt.excluded.loss_reason_id, Lead.loss_reason_id),
+                "loss_reason_name": func.coalesce(lead_insert_stmt.excluded.loss_reason_name, Lead.loss_reason_name),
+                "main_contact_id": func.coalesce(lead_insert_stmt.excluded.main_contact_id, Lead.main_contact_id),
+                "source_external_id": func.coalesce(lead_insert_stmt.excluded.source_external_id, Lead.source_external_id),
+                "source_name": func.coalesce(lead_insert_stmt.excluded.source_name, Lead.source_name),
                 "updated_at": crm_updated_at,
             },
             where=or_(
                 Lead.updated_at.is_(None),
-                Lead.updated_at <= lead_insert_stmt.excluded.updated_at,
+                Lead.updated_at < lead_insert_stmt.excluded.updated_at,
+                and_(
+                    Lead.updated_at == lead_insert_stmt.excluded.updated_at,
+                    Lead.status.notin_(("gone", "won", "lost")),
+                ),
+                and_(
+                    Lead.updated_at == lead_insert_stmt.excluded.updated_at,
+                    Lead.status.in_(("won", "lost")),
+                    lead_insert_stmt.excluded.status.in_(("won", "lost")),
+                ),
             ),
         ).returning(Lead.id)
 
@@ -357,11 +409,17 @@ async def _upsert_lead_impl(
         ).scalar_one()
 
         # Tags
-        tags_data = (amo.get("_embedded") or {}).get("tags") or []
+        raw_tags = embedded.get("tags")
+        tags_data = raw_tags if isinstance(raw_tags, list) else []
         tag_ids = []
         for t in tags_data:
-            t_ext = str(t["id"])
-            t_name = t.get("name", f"Тег {t_ext}")
+            if not isinstance(t, dict):
+                continue
+            t_id_int = _safe_int(t.get("id"))
+            if t_id_int is None:
+                continue
+            t_ext = str(t_id_int)
+            t_name = t.get("name") or f"Тег {t_ext}"
             t_id = ctx.tag_map.get(t_ext) if ctx else None
             if not t_id:
                 t_stmt = insert(Tag).values(
@@ -457,9 +515,9 @@ async def process_status_changed(
             # Already processed or currently processing
             return
 
-        # Step 4: If lead was missing, upsert it now (upsert_lead has its own isolated savepoint)
+        # Step 4: If lead was missing, upsert it now (propagate DB/upsert errors so dedup marker is cleaned up)
         if not lead and fetched_lead_data:
-            lead = await upsert_lead(session, account_id, fetched_lead_data, ctx)
+            lead = await upsert_lead(session, account_id, fetched_lead_data, ctx, raise_on_error=True)
 
         if not lead:
             await session.execute(
@@ -502,8 +560,7 @@ async def _process_status_changed_impl(
 ):
     ev_id = str(event["id"])
     lead_ext = str(event["entity_id"])
-    created_at_sec = int(event.get("created_at") or 0)
-    ts = datetime.fromtimestamp(created_at_sec, tz=timezone.utc) if created_at_sec > 0 else datetime.now(timezone.utc)
+    ts = _safe_utc_dt(event.get("created_at"), fallback=datetime.now(timezone.utc))
 
     status_info = extract_status_info(event.get("value_after"))
     status_after = status_info.get("status_id") if status_info else None
@@ -523,36 +580,26 @@ async def _process_status_changed_impl(
 
     # Terminal Won (142) or Lost (143)
     if status_after in (142, 143):
-        open_hist_stmt = (
+        spanning_hist = (await session.execute(
             select(LeadStageHistory)
-            .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.exited_at.is_(None))
+            .where(
+                LeadStageHistory.lead_id == lead.id,
+                LeadStageHistory.entered_at <= ts,
+                or_(LeadStageHistory.exited_at.is_(None), LeadStageHistory.exited_at > ts),
+            )
             .order_by(LeadStageHistory.entered_at.desc())
-        )
-        open_hist = (await session.execute(open_hist_stmt)).scalars().first()
-        if open_hist and ts >= open_hist.entered_at:
-            dur = max(0, int((ts - open_hist.entered_at).total_seconds()))
+            .limit(1)
+        )).scalars().first()
+        if spanning_hist:
+            dur = max(0, int((ts - spanning_hist.entered_at).total_seconds()))
             await session.execute(
                 update(LeadStageHistory)
-                .where(LeadStageHistory.id == open_hist.id)
+                .where(LeadStageHistory.id == spanning_hist.id)
                 .values(exited_at=ts, duration_seconds=dur)
             )
-        elif open_hist and ts < open_hist.entered_at:
-            # Out-of-order older terminal event: do not close newer open interval backwards
-            prev_hist = (await session.execute(
-                select(LeadStageHistory)
-                .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.entered_at <= ts)
-                .order_by(LeadStageHistory.entered_at.desc())
-            )).scalars().first()
-            if prev_hist and (prev_hist.exited_at is None or prev_hist.exited_at > ts):
-                dur = max(0, int((ts - prev_hist.entered_at).total_seconds()))
-                await session.execute(
-                    update(LeadStageHistory)
-                    .where(LeadStageHistory.id == prev_hist.id)
-                    .values(exited_at=ts, duration_seconds=dur)
-                )
 
         term_status = "won" if status_after == 142 else "lost"
-        if not lead.updated_at or ts >= lead.updated_at:
+        if not lead.updated_at or ts > lead.updated_at or (ts == lead.updated_at and lead.status != "gone"):
             term_updates = {
                 "status": term_status,
                 "crm_closed_at": ts,
@@ -617,27 +664,23 @@ async def _process_status_changed_impl(
             )
             return
 
-        # Close previous open stage history interval
-        open_hist_stmt = (
+        # Always look up neighboring intervals chronologically so out-of-order replays
+        # never leave duplicate open intervals or reopen already-closed/deleted leads.
+        next_hist = (await session.execute(
             select(LeadStageHistory)
-            .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.exited_at.is_(None))
+            .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.entered_at > ts)
+            .order_by(LeadStageHistory.entered_at.asc())
+            .limit(1)
+        )).scalars().first()
+        prev_hist = (await session.execute(
+            select(LeadStageHistory)
+            .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.entered_at <= ts)
             .order_by(LeadStageHistory.entered_at.desc())
-        )
-        open_hist = (await session.execute(open_hist_stmt)).scalars().first()
+            .limit(1)
+        )).scalars().first()
 
-        if open_hist and ts < open_hist.entered_at:
-            # Out-of-order older event (e.g. descending API pages flushed in sub-batches):
-            # Insert chronologically between prev_hist and next_hist without corrupting open_hist.
-            next_hist = (await session.execute(
-                select(LeadStageHistory)
-                .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.entered_at > ts)
-                .order_by(LeadStageHistory.entered_at.asc())
-            )).scalars().first()
-            prev_hist = (await session.execute(
-                select(LeadStageHistory)
-                .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.entered_at <= ts)
-                .order_by(LeadStageHistory.entered_at.desc())
-            )).scalars().first()
+        if next_hist:
+            # Out-of-order historical transition: bound exited_at by next_hist.entered_at
             if not prev_hist or prev_hist.stage_id != stage_id:
                 if prev_hist and (prev_hist.exited_at is None or prev_hist.exited_at > ts):
                     dur_prev = max(0, int((ts - prev_hist.entered_at).total_seconds()))
@@ -646,82 +689,97 @@ async def _process_status_changed_impl(
                         .where(LeadStageHistory.id == prev_hist.id)
                         .values(exited_at=ts, duration_seconds=dur_prev)
                     )
-                next_entered = next_hist.entered_at if next_hist else open_hist.entered_at
-                dur_new = max(0, int((next_entered - ts).total_seconds()))
+                dur_new = max(0, int((next_hist.entered_at - ts).total_seconds()))
                 await session.execute(
                     insert(LeadStageHistory).values(
                         lead_id=lead.id,
                         stage_id=stage_id,
                         entered_at=ts,
-                        exited_at=next_entered,
+                        exited_at=next_hist.entered_at,
                         duration_seconds=dur_new,
                         source_event_id=ev_id,
                     )
                 )
         else:
-            if open_hist and open_hist.stage_id != stage_id:
-                dur = max(0, int((ts - open_hist.entered_at).total_seconds()))
+            prev_was_open = bool(prev_hist and prev_hist.exited_at is None)
+            if prev_hist and prev_hist.stage_id != stage_id:
+                if prev_hist.exited_at is None or prev_hist.exited_at > ts:
+                    dur = max(0, int((ts - prev_hist.entered_at).total_seconds()))
+                    await session.execute(
+                        update(LeadStageHistory)
+                        .where(LeadStageHistory.id == prev_hist.id)
+                        .values(exited_at=ts, duration_seconds=dur)
+                    )
+
+                # Check for skips only on normal forward open transitions
+                if prev_was_open:
+                    from_stage = ctx.stage_objects.get(prev_hist.stage_id)
+                    to_stage = ctx.stage_objects.get(stage_id)
+
+                    if from_stage and to_stage and from_stage["pipeline_id"] == to_stage["pipeline_id"]:
+                        from_sort = from_stage.get("sort_order") if from_stage.get("sort_order") is not None else 0
+                        to_sort = to_stage.get("sort_order") if to_stage.get("sort_order") is not None else 0
+                        diff = to_sort - from_sort
+                        if abs(diff) > 1:
+                            dir_str = "forward" if diff > 0 else "backward"
+                            lo = min(from_sort, to_sort)
+                            hi = max(from_sort, to_sort)
+
+                            # Intermediate stages
+                            between_stmt = select(Stage).where(
+                                Stage.pipeline_id == from_stage["pipeline_id"],
+                                Stage.sort_order > lo,
+                                Stage.sort_order < hi,
+                                Stage.is_archived.is_(False),
+                            )
+                            between_stages = (await session.execute(between_stmt)).scalars().all()
+
+                            for sk in between_stages:
+                                skip_stmt = insert(LeadStageSkip).values(
+                                    account_id=account_id,
+                                    lead_id=lead.id,
+                                    pipeline_id=from_stage["pipeline_id"],
+                                    from_stage_id=from_stage["id"],
+                                    to_stage_id=to_stage["id"],
+                                    skipped_stage_id=sk.id,
+                                    transition_at=ts,
+                                    direction=dir_str,
+                                    source_event_id=ev_id,
+                                ).on_conflict_do_nothing()
+                                await session.execute(skip_stmt)
+
+            # Create new interval (closed if lead is already terminally closed/deleted at/after ts)
+            if not prev_hist or prev_hist.stage_id != stage_id:
                 await session.execute(
                     update(LeadStageHistory)
-                    .where(LeadStageHistory.id == open_hist.id)
-                    .values(exited_at=ts, duration_seconds=dur)
-                )
-
-                # Check for skips
-                from_stage = ctx.stage_objects.get(open_hist.stage_id)
-                to_stage = ctx.stage_objects.get(stage_id)
-
-                if from_stage and to_stage and from_stage["pipeline_id"] == to_stage["pipeline_id"]:
-                    from_sort = from_stage.get("sort_order") if from_stage.get("sort_order") is not None else 0
-                    to_sort = to_stage.get("sort_order") if to_stage.get("sort_order") is not None else 0
-                    diff = to_sort - from_sort
-                    if abs(diff) > 1:
-                        dir_str = "forward" if diff > 0 else "backward"
-                        lo = min(from_sort, to_sort)
-                        hi = max(from_sort, to_sort)
-
-                        # Intermediate stages
-                        between_stmt = select(Stage).where(
-                            Stage.pipeline_id == from_stage["pipeline_id"],
-                            Stage.sort_order > lo,
-                            Stage.sort_order < hi,
-                            Stage.is_archived.is_(False),
-                        )
-                        between_stages = (await session.execute(between_stmt)).scalars().all()
-
-                        for sk in between_stages:
-                            skip_stmt = insert(LeadStageSkip).values(
-                                account_id=account_id,
-                                lead_id=lead.id,
-                                pipeline_id=from_stage["pipeline_id"],
-                                from_stage_id=from_stage["id"],
-                                to_stage_id=to_stage["id"],
-                                skipped_stage_id=sk.id,
-                                transition_at=ts,
-                                direction=dir_str,
-                                source_event_id=ev_id,
-                            ).on_conflict_do_nothing()
-                            await session.execute(skip_stmt)
-
-            # Create new open interval
-            if not open_hist or open_hist.stage_id != stage_id:
-                await session.execute(
-                    update(LeadStageHistory)
-                    .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.exited_at.is_(None))
+                    .where(
+                        LeadStageHistory.lead_id == lead.id,
+                        LeadStageHistory.exited_at.is_(None),
+                        LeadStageHistory.entered_at <= ts,
+                    )
                     .values(exited_at=ts, duration_seconds=0)
                 )
+
+                terminal_exit = None
+                if lead.status in ("won", "lost") and lead.crm_closed_at and lead.crm_closed_at >= ts:
+                    terminal_exit = lead.crm_closed_at
+                elif lead.status == "gone" and lead.updated_at and lead.updated_at >= ts:
+                    terminal_exit = lead.updated_at
+
+                new_dur = max(0, int((terminal_exit - ts).total_seconds())) if terminal_exit is not None else None
                 await session.execute(
                     insert(LeadStageHistory).values(
                         lead_id=lead.id,
                         stage_id=stage_id,
                         entered_at=ts,
-                        exited_at=None,
+                        exited_at=terminal_exit,
+                        duration_seconds=new_dur,
                         source_event_id=ev_id,
                     )
                 )
 
         # Update lead current status only if event is newer than current state in DB
-        if not lead.updated_at or ts >= lead.updated_at:
+        if (not lead.updated_at or ts >= lead.updated_at) and lead.status != "gone":
             updates = {"current_stage_id": stage_id, "updated_at": ts}
             if target_pipeline_id and target_pipeline_id != lead.pipeline_id:
                 updates["pipeline_id"] = target_pipeline_id
@@ -765,8 +823,7 @@ async def process_lead_deleted(session: AsyncSession, account_id: int, event: Di
 async def _process_lead_deleted_impl(session: AsyncSession, account_id: int, event: Dict[str, Any]):
     ev_id = str(event["id"])
     lead_ext = str(event["entity_id"])
-    created_at_sec = int(event.get("created_at") or 0)
-    ts = datetime.fromtimestamp(created_at_sec, tz=timezone.utc) if created_at_sec > 0 else datetime.now(timezone.utc)
+    ts = _safe_utc_dt(event.get("created_at"), fallback=datetime.now(timezone.utc))
 
     # Atomic dedup reservation
     dedup_stmt = (
@@ -796,18 +853,22 @@ async def _process_lead_deleted_impl(session: AsyncSession, account_id: int, eve
         )
         return
 
-    # Close open stage interval
-    open_hist_stmt = (
+    # Close spanning stage interval
+    spanning_hist = (await session.execute(
         select(LeadStageHistory)
-        .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.exited_at.is_(None))
+        .where(
+            LeadStageHistory.lead_id == lead.id,
+            LeadStageHistory.entered_at <= ts,
+            or_(LeadStageHistory.exited_at.is_(None), LeadStageHistory.exited_at > ts),
+        )
         .order_by(LeadStageHistory.entered_at.desc())
-    )
-    open_hist = (await session.execute(open_hist_stmt)).scalars().first()
-    if open_hist and ts >= open_hist.entered_at:
-        dur = max(0, int((ts - open_hist.entered_at).total_seconds()))
+        .limit(1)
+    )).scalars().first()
+    if spanning_hist:
+        dur = max(0, int((ts - spanning_hist.entered_at).total_seconds()))
         await session.execute(
             update(LeadStageHistory)
-            .where(LeadStageHistory.id == open_hist.id)
+            .where(LeadStageHistory.id == spanning_hist.id)
             .values(exited_at=ts, duration_seconds=dur)
         )
 
@@ -837,8 +898,7 @@ async def process_lead_restored(session: AsyncSession, account_id: int, event: D
 async def _process_lead_restored_impl(session: AsyncSession, account_id: int, event: Dict[str, Any]):
     ev_id = str(event["id"])
     lead_ext = str(event["entity_id"])
-    created_at_sec = int(event.get("created_at") or 0)
-    ts = datetime.fromtimestamp(created_at_sec, tz=timezone.utc) if created_at_sec > 0 else datetime.now(timezone.utc)
+    ts = _safe_utc_dt(event.get("created_at"), fallback=datetime.now(timezone.utc))
 
     # Atomic dedup reservation
     dedup_stmt = (
@@ -869,26 +929,52 @@ async def _process_lead_restored_impl(session: AsyncSession, account_id: int, ev
         return
 
     # If lead was marked gone, restore to open and clear crm_closed_at (only if event is not stale)
+    lead_status = lead.status
+    lead_closed_at = lead.crm_closed_at
+    lead_updated_at = lead.updated_at
     if lead.updated_at is None or ts >= lead.updated_at:
         updates = {"status": "open", "crm_closed_at": None, "updated_at": ts}
         await session.execute(
             update(Lead).where(Lead.id == lead.id).values(**updates)
         )
+        lead_status = "open"
+        lead_closed_at = None
+        lead_updated_at = ts
 
-    # If lead has current_stage_id, check if open interval exists
+    # If lead has current_stage_id, insert interval only if no spanning/open interval exists
     if lead.current_stage_id:
-        open_hist_stmt = (
+        spanning_hist = (await session.execute(
             select(LeadStageHistory)
-            .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.exited_at.is_(None))
-        )
-        open_hist = (await session.execute(open_hist_stmt)).scalars().first()
-        if not open_hist:
+            .where(
+                LeadStageHistory.lead_id == lead.id,
+                LeadStageHistory.entered_at <= ts,
+                or_(LeadStageHistory.exited_at.is_(None), LeadStageHistory.exited_at > ts),
+            )
+            .limit(1)
+        )).scalars().first()
+        if not spanning_hist:
+            next_hist = (await session.execute(
+                select(LeadStageHistory)
+                .where(LeadStageHistory.lead_id == lead.id, LeadStageHistory.entered_at > ts)
+                .order_by(LeadStageHistory.entered_at.asc())
+                .limit(1)
+            )).scalars().first()
+            if next_hist:
+                exited_at = next_hist.entered_at
+            elif lead_status in ("won", "lost") and lead_closed_at and lead_closed_at >= ts:
+                exited_at = lead_closed_at
+            elif lead_status == "gone" and lead_updated_at and lead_updated_at >= ts:
+                exited_at = lead_updated_at
+            else:
+                exited_at = None
+            dur = max(0, int((exited_at - ts).total_seconds())) if exited_at is not None else None
             await session.execute(
                 insert(LeadStageHistory).values(
                     lead_id=lead.id,
                     stage_id=lead.current_stage_id,
                     entered_at=ts,
-                    exited_at=None,
+                    exited_at=exited_at,
+                    duration_seconds=dur,
                     source_event_id=ev_id,
                 )
             )
@@ -967,15 +1053,17 @@ async def cleanup_old_events(
     if total_deleted > 0:
         logger.info(f"Cleaned up {total_deleted} old processed CRM events in batches (retention={retention_days}d)")
 
-    # Prune completed webhook events (processed/ignored/failed)
+    # Prune completed webhook events (processed/ignored/failed) using sargable predicates
     webhook_deleted = 0
     while True:
-        wh_ts = func.coalesce(CrmWebhookEvent.processed_at, CrmWebhookEvent.created_at)
         wh_subq = (
             select(CrmWebhookEvent.id)
             .where(
                 CrmWebhookEvent.status.in_(("processed", "ignored", "failed")),
-                wh_ts < cutoff,
+                or_(
+                    CrmWebhookEvent.processed_at < cutoff,
+                    and_(CrmWebhookEvent.processed_at.is_(None), CrmWebhookEvent.created_at < cutoff),
+                ),
             )
         )
         if account_id is not None:
@@ -992,15 +1080,17 @@ async def cleanup_old_events(
     if webhook_deleted > 0:
         logger.info(f"Cleaned up {webhook_deleted} old crm_webhook_events rows (retention={retention_days}d)")
 
-    # Prune completed outbox rows (sent/failed)
+    # Prune completed outbox rows (sent/failed) using sargable predicates
     outbox_deleted = 0
     while True:
-        ob_ts = func.coalesce(CrmOutbox.updated_at, CrmOutbox.created_at)
         ob_subq = (
             select(CrmOutbox.id)
             .where(
                 CrmOutbox.status.in_(("sent", "failed")),
-                ob_ts < cutoff,
+                or_(
+                    CrmOutbox.updated_at < cutoff,
+                    and_(CrmOutbox.updated_at.is_(None), CrmOutbox.created_at < cutoff),
+                ),
             )
         )
         if account_id is not None:

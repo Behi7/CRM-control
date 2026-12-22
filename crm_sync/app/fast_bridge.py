@@ -10,6 +10,7 @@ from urllib.parse import parse_qsl
 
 import asyncpg
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -20,7 +21,6 @@ from app.core.security import decrypt_token
 from app.models import (
     Account,
     AmoUser,
-    CallPin,
     CrmOutbox,
     CrmWebhookEvent,
     Lead,
@@ -154,9 +154,11 @@ def extract_webhook_events(body: Dict[str, Any]) -> List[Dict[str, Any]]:
 
     # 1. leads[note][...]
     for item in _as_items(leads.get("note")):
-        note_obj = item.get("note") if isinstance(item.get("note"), dict) else item
+        nested_note = item.get("note") if isinstance(item.get("note"), dict) else None
+        note_obj = nested_note if nested_note is not None else item
         note_id = str(note_obj.get("id") or "") or None
-        lead_id = str(note_obj.get("element_id") or note_obj.get("entity_id") or item.get("id") or "") or None
+        fallback_lead_id = item.get("id") if nested_note is not None else None
+        lead_id = str(note_obj.get("element_id") or note_obj.get("entity_id") or fallback_lead_id or "") or None
         note_type = str(note_obj.get("note_type") or "")
         events.append({
             "event_type": "note_lead",
@@ -229,12 +231,21 @@ def extract_webhook_events(body: Dict[str, Any]) -> List[Dict[str, Any]]:
     return deduped
 
 
+async def _sleep_or_stop(stop_event: asyncio.Event, timeout: float) -> None:
+    if stop_event.is_set():
+        return
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=timeout)
+    except asyncio.TimeoutError:
+        pass
+
+
 async def _listen_loop(channel: str, wakeup_event: asyncio.Event, stop_event: asyncio.Event) -> None:
     """Maintains a dedicated asyncpg LISTEN connection with auto-reconnect."""
     while not stop_event.is_set():
         conn: Optional[asyncpg.Connection] = None
         try:
-            conn = await asyncpg.connect(dsn=settings.sync_database_url)
+            conn = await asyncpg.connect(dsn=settings.sync_database_url, timeout=10)
 
             def _cb(_connection, _pid, _channel, _payload):
                 wakeup_event.set()
@@ -251,7 +262,7 @@ async def _listen_loop(channel: str, wakeup_event: asyncio.Event, stop_event: as
             break
         except Exception as e:
             logger.warning(f"LISTEN '{channel}' connection error: {e}; reconnecting in 3s")
-            await asyncio.sleep(3.0)
+            await _sleep_or_stop(stop_event, 3.0)
         finally:
             if conn is not None:
                 try:
@@ -272,12 +283,13 @@ async def _get_account_and_token(session, account_id: int) -> Tuple[Optional[Acc
     return acc, token
 
 
-async def _mark_account_token_expired(account_id: int) -> None:
+async def _mark_account_token_expired(account_id: int, used_encrypted_token: Optional[str] = None) -> None:
     try:
         async with AsyncSessionLocal() as s:
-            await s.execute(
-                update(Account).where(Account.id == account_id).values(token_status="expired")
-            )
+            stmt = update(Account).where(Account.id == account_id)
+            if used_encrypted_token is not None:
+                stmt = stmt.where(Account.encrypted_token == used_encrypted_token)
+            await s.execute(stmt.values(token_status="expired"))
             await s.commit()
     except Exception as e:
         logger.warning(f"Failed to mark token_status=expired for account #{account_id}: {e}")
@@ -288,6 +300,7 @@ async def _ensure_lead_local(
     acc: Account,
     amo_token: str,
     lead_ext_id: Optional[str],
+    used_encrypted_token: Optional[str] = None,
 ) -> Optional[Lead]:
     if not _is_valid_ext_id(lead_ext_id):
         return None
@@ -307,10 +320,10 @@ async def _ensure_lead_local(
         path=f"/api/v4/leads/{lead_ext_id}",
         params={"with": "tags,contacts,loss_reason,source_id,source"},
     )
-    if status_code in (429, 502, 503, 504):
+    if status_code in (429, 500, 502, 503, 504):
         raise RuntimeError(f"Transient AmoCRM HTTP {status_code} ensuring lead {lead_ext_id}")
     if status_code == 401:
-        await _mark_account_token_expired(acc.id)
+        await _mark_account_token_expired(acc.id, used_encrypted_token)
         logger.warning(f"Account #{acc.id}: token expired (401) ensuring lead {lead_ext_id}")
         return None
     if status_code != 200 or not isinstance(lead_data, dict):
@@ -320,7 +333,7 @@ async def _ensure_lead_local(
     ctx = await build_sync_context(session, acc.id)
     upserted = await upsert_lead(session, acc.id, lead_data, ctx)
     if upserted is None:
-        logger.warning(f"Account #{acc.id}: upsert_lead returned None for lead {lead_ext_id}")
+        raise RuntimeError(f"upsert_lead returned None for lead {lead_ext_id}")
     return upserted
 
 
@@ -389,6 +402,17 @@ async def _process_inbound_event(event_id: int) -> None:
                 ev.processing_started_at = None
                 await session.commit()
                 return
+            if acc.status != "connected" or acc.sync_status != "active" or acc.token_status == "expired":
+                ev.status = "failed"
+                ev.last_error = (
+                    f"account_inactive_or_token_expired "
+                    f"(status={acc.status}, sync_status={acc.sync_status}, token_status={acc.token_status})"
+                )
+                ev.processed_at = now
+                ev.processing_started_at = None
+                await session.commit()
+                return
+            used_encrypted_token = acc.encrypted_token
 
             if ev_type in ("add_lead", "update_lead", "status_lead"):
                 lead_ext_id = ev_external_lead_id or ev_external_entity_id
@@ -416,16 +440,12 @@ async def _process_inbound_event(event_id: int) -> None:
                     ev.status = "processed"
                     ev.processed_at = now
                     ev.processing_started_at = None
-                    await session.execute(
-                        text("SELECT pg_notify('lead_updated', :payload)"),
-                        {"payload": json.dumps({"account_id": ev_account_id, "lead_external_id": str(lead_ext_id)})},
-                    )
                     await session.commit()
                     return
-                if status_code in (429, 502, 503, 504):
+                if status_code in (429, 500, 502, 503, 504):
                     raise RuntimeError(f"Transient AmoCRM HTTP {status_code} fetching lead {lead_ext_id}")
                 if status_code == 401:
-                    await _mark_account_token_expired(ev_account_id)
+                    await _mark_account_token_expired(ev_account_id, used_encrypted_token)
                 ev.status = "failed"
                 ev.last_error = f"AmoCRM HTTP {status_code}: {str(lead_data)[:300]}"
                 ev.processed_at = now
@@ -471,10 +491,10 @@ async def _process_inbound_event(event_id: int) -> None:
                         path=f"/api/v4/leads/{lead_ext_id}/notes/{note_id}",
                     )
 
-                if status_code in (429, 502, 503, 504):
+                if status_code in (429, 500, 502, 503, 504):
                     raise RuntimeError(f"Transient AmoCRM HTTP {status_code} fetching note {note_id}")
                 if status_code == 401:
-                    await _mark_account_token_expired(ev_account_id)
+                    await _mark_account_token_expired(ev_account_id, used_encrypted_token)
                 if status_code != 200 or not isinstance(note_data, dict):
                     ev.status = "failed"
                     ev.last_error = f"AmoCRM HTTP {status_code} fetching note {note_id}: {str(note_data)[:300]}"
@@ -508,7 +528,7 @@ async def _process_inbound_event(event_id: int) -> None:
                     return
 
                 note_lead_ext = str(note_data.get("entity_id") or lead_ext_id or "") or None
-                lead = await _ensure_lead_local(session, acc, amo_token, note_lead_ext)
+                lead = await _ensure_lead_local(session, acc, amo_token, note_lead_ext, used_encrypted_token)
 
                 phone = str(params.get("phone") or "")
                 direction = "in" if actual_type == "call_in" else "out"
@@ -536,32 +556,47 @@ async def _process_inbound_event(event_id: int) -> None:
                 if not amo_user_id and lead:
                     amo_user_id = lead.responsible_user_id
 
-                existing_call = (
+                existing_call_id = (
                     await session.execute(
-                        select(QcCallEvaluation).where(
+                        select(QcCallEvaluation.id).where(
                             QcCallEvaluation.account_id == ev_account_id,
                             QcCallEvaluation.external_call_id == str(note_id),
                         )
                     )
                 ).scalar_one_or_none()
 
-                should_notify_raw = False
                 should_notify_pin = False
-                if existing_call:
-                    if (not existing_call.recording_url or not existing_call.recording_url.strip()) and link:
-                        existing_call.recording_url = link
-                        should_notify_pin = True
-                        if existing_call.status == "skipped_no_audio":
-                            existing_call.status = "raw"
-                            existing_call.skip_reason = None
-                            should_notify_raw = True
-                    if not existing_call.duration_seconds and duration:
-                        existing_call.duration_seconds = duration
-                    if not existing_call.lead_id and lead:
-                        existing_call.lead_id = lead.id
-                        existing_call.pipeline_id = lead.pipeline_id
-                    if not existing_call.amo_user_id and amo_user_id:
-                        existing_call.amo_user_id = amo_user_id
+                if existing_call_id is not None:
+                    if link:
+                        rec_res = await session.execute(
+                            text("""
+                                UPDATE qc_call_evaluations
+                                SET recording_url = :link
+                                WHERE id = :id
+                                  AND (recording_url IS NULL OR btrim(recording_url) = '')
+                            """),
+                            {"id": existing_call_id, "link": link},
+                        )
+                        if rec_res.rowcount:
+                            should_notify_pin = True
+                    meta_sets: List[str] = []
+                    meta_params: Dict[str, Any] = {"id": existing_call_id}
+                    if duration > 0:
+                        meta_sets.append("duration_seconds = COALESCE(NULLIF(duration_seconds, 0), :dur)")
+                        meta_params["dur"] = duration
+                    if lead:
+                        meta_sets.append("lead_id = COALESCE(lead_id, :lead_id)")
+                        meta_sets.append("pipeline_id = COALESCE(pipeline_id, :pipeline_id)")
+                        meta_params["lead_id"] = lead.id
+                        meta_params["pipeline_id"] = lead.pipeline_id
+                    if amo_user_id is not None:
+                        meta_sets.append("amo_user_id = COALESCE(amo_user_id, :amo_user_id)")
+                        meta_params["amo_user_id"] = amo_user_id
+                    if meta_sets:
+                        await session.execute(
+                            text(f"UPDATE qc_call_evaluations SET {', '.join(meta_sets)} WHERE id = :id"),
+                            meta_params,
+                        )
                 else:
                     stmt = pg_insert(QcCallEvaluation).values(
                         account_id=ev_account_id,
@@ -583,17 +618,14 @@ async def _process_inbound_event(event_id: int) -> None:
                     ).returning(QcCallEvaluation.id)
                     inserted_call_id = (await session.execute(stmt)).scalar_one_or_none()
                     if inserted_call_id is not None:
-                        should_notify_raw = True
                         should_notify_pin = True
 
-                notify_payload = json.dumps({
-                    "account_id": ev_account_id,
-                    "external_call_id": str(note_id),
-                    "lead_id": lead.id if lead else None,
-                })
-                if should_notify_raw:
-                    await session.execute(text("SELECT pg_notify('new_raw_call', :p)"), {"p": notify_payload})
                 if should_notify_pin:
+                    notify_payload = json.dumps({
+                        "account_id": ev_account_id,
+                        "external_call_id": str(note_id),
+                        "lead_id": lead.id if lead else None,
+                    })
                     await session.execute(text("SELECT pg_notify('call_pin_candidate', :p)"), {"p": notify_payload})
 
                 ev.status = "processed"
@@ -627,7 +659,7 @@ async def _process_inbound_event(event_id: int) -> None:
                     await err_session.commit()
 
 
-async def _claim_inbound_batch(limit: int = 10) -> List[int]:
+async def _claim_inbound_batch(limit: int = 1) -> List[int]:
     async with AsyncSessionLocal() as session:
         await session.execute(
             text("""
@@ -697,23 +729,39 @@ async def inbound_worker(stop_event: asyncio.Event, wakeup: Optional[asyncio.Eve
     logger.info("Inbound webhook worker started.")
     try:
         while not stop_event.is_set():
+            wakeup.clear()
+            batch: List[int] = []
+            processed_idx = 0
             try:
-                batch = await _claim_inbound_batch(limit=10)
+                batch = await _claim_inbound_batch(limit=1)
                 if batch:
                     for idx, eid in enumerate(batch):
                         if stop_event.is_set():
-                            await _release_inbound_batch(batch[idx:])
-                            return
+                            break
+                        processed_idx = idx
                         await _process_inbound_event(eid)
+                        processed_idx = idx + 1
+                    if processed_idx < len(batch):
+                        await _release_inbound_batch(batch[processed_idx:])
+                        return
                     continue
             except asyncio.CancelledError:
-                break
+                if processed_idx < len(batch):
+                    try:
+                        await asyncio.shield(_release_inbound_batch(batch[processed_idx:]))
+                    except Exception:
+                        pass
+                raise
             except Exception as e:
+                if processed_idx < len(batch):
+                    try:
+                        await _release_inbound_batch(batch[processed_idx:])
+                    except Exception:
+                        pass
                 logger.error(f"Inbound worker loop error: {e}", exc_info=True)
 
             if stop_event.is_set():
                 break
-            wakeup.clear()
             await _wait_wakeup_or_stop(wakeup, stop_event, timeout=5.0)
     finally:
         listener_task.cancel()
@@ -767,6 +815,17 @@ async def _process_outbox_item(outbox_id: int) -> None:
                 item.updated_at = now
                 await session.commit()
                 return
+            if acc.status != "connected" or acc.sync_status != "active" or acc.token_status == "expired":
+                item.status = "failed"
+                item.last_error = (
+                    f"account_inactive_or_token_expired "
+                    f"(status={acc.status}, sync_status={acc.sync_status}, token_status={acc.token_status})"
+                )
+                item.processing_started_at = None
+                item.updated_at = now
+                await session.commit()
+                return
+            used_encrypted_token = acc.encrypted_token
 
             if item_action == "add_lead_note":
                 if not _is_valid_ext_id(item_entity_id):
@@ -821,6 +880,11 @@ async def _process_outbox_item(outbox_id: int) -> None:
 
             if status_code in (200, 201):
                 ext_res_id = _extract_outbox_result_id(item_action, resp_data)
+                if not ext_res_id and item_action in ("add_lead_note", "create_lead_task"):
+                    logger.warning(
+                        f"Outbox #{item_id} ({item_action}) received HTTP {status_code} "
+                        f"without embedded result id: {str(resp_data)[:300]}"
+                    )
                 item.status = "sent"
                 item.external_result_id = ext_res_id
                 item.last_error = None
@@ -828,27 +892,6 @@ async def _process_outbox_item(outbox_id: int) -> None:
                 item.sent_at = now
                 item.updated_at = now
 
-                if item_source_module == "call_pins" and item_source_ref_id and ext_res_id:
-                    await session.execute(
-                        update(CallPin)
-                        .where(
-                            CallPin.id == item_source_ref_id,
-                            CallPin.account_id == item_account_id,
-                        )
-                        .values(external_note_id=ext_res_id, updated_at=now)
-                    )
-
-                await session.execute(
-                    text("SELECT pg_notify('crm_outbox_done', :p)"),
-                    {"p": json.dumps({
-                        "outbox_id": item_id,
-                        "account_id": item_account_id,
-                        "action_type": item_action,
-                        "external_result_id": ext_res_id,
-                        "source_module": item_source_module,
-                        "source_ref_id": item_source_ref_id,
-                    })},
-                )
                 await session.commit()
                 logger.info(
                     f"Outbox #{item_id} sent: acc={item_account_id} action={item_action} "
@@ -896,7 +939,7 @@ async def _process_outbox_item(outbox_id: int) -> None:
 
             # Non-retryable 4xx / unexpected status
             if status_code == 401:
-                await _mark_account_token_expired(item_account_id)
+                await _mark_account_token_expired(item_account_id, used_encrypted_token)
             item.status = "failed"
             item.processing_started_at = None
             item.last_error = f"HTTP {status_code}: {str(resp_data)[:500]}"
@@ -925,7 +968,7 @@ async def _process_outbox_item(outbox_id: int) -> None:
                     await err_session.commit()
 
 
-async def _claim_outbox_batch(limit: int = 10) -> List[int]:
+async def _claim_outbox_batch(limit: int = 1) -> List[int]:
     async with AsyncSessionLocal() as session:
         await session.execute(
             text("""
@@ -997,23 +1040,40 @@ async def outbox_worker(stop_event: asyncio.Event, wakeup: Optional[asyncio.Even
     logger.info("Outbox worker started.")
     try:
         while not stop_event.is_set():
+            wakeup.clear()
+            batch: List[int] = []
+            next_unprocessed_idx = 0
             try:
-                batch = await _claim_outbox_batch(limit=10)
+                batch = await _claim_outbox_batch(limit=1)
                 if batch:
                     for idx, oid in enumerate(batch):
                         if stop_event.is_set():
-                            await _release_outbox_batch(batch[idx:])
-                            return
+                            break
+                        # Advance before executing so only claimed-but-unprocessed items are released
+                        # (avoids blindly re-queuing an in-flight POST after a forced cancel).
+                        next_unprocessed_idx = idx + 1
                         await _process_outbox_item(oid)
+                    if next_unprocessed_idx < len(batch):
+                        await _release_outbox_batch(batch[next_unprocessed_idx:])
+                        return
                     continue
             except asyncio.CancelledError:
-                break
+                if next_unprocessed_idx < len(batch):
+                    try:
+                        await asyncio.shield(_release_outbox_batch(batch[next_unprocessed_idx:]))
+                    except Exception:
+                        pass
+                raise
             except Exception as e:
+                if next_unprocessed_idx < len(batch):
+                    try:
+                        await _release_outbox_batch(batch[next_unprocessed_idx:])
+                    except Exception:
+                        pass
                 logger.error(f"Outbox worker loop error: {e}", exc_info=True)
 
             if stop_event.is_set():
                 break
-            wakeup.clear()
             await _wait_wakeup_or_stop(wakeup, stop_event, timeout=3.0)
     finally:
         listener_task.cancel()
@@ -1021,13 +1081,40 @@ async def outbox_worker(stop_event: asyncio.Event, wakeup: Optional[asyncio.Even
         logger.info("Outbox worker stopped.")
 
 
+async def _ensure_fast_bridge_schema() -> None:
+    ddl_statements = (
+        "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMPTZ NULL",
+        "ALTER TABLE crm_webhook_events ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMPTZ NULL",
+        "ALTER TABLE crm_outbox ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMPTZ NULL",
+        """
+        CREATE TABLE IF NOT EXISTS crm_rate_limits (
+            domain VARCHAR(255) PRIMARY KEY,
+            next_allowed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        """,
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_crm_webhook_events_account_dedup
+        ON crm_webhook_events (account_id, dedup_key)
+        WHERE dedup_key IS NOT NULL AND status IN ('pending', 'processing', 'retry')
+        """,
+    )
+    async with AsyncSessionLocal() as session:
+        for stmt in ddl_statements:
+            await session.execute(text(stmt))
+        await session.commit()
+    logger.info("Fast bridge schema self-heal completed.")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    await _ensure_fast_bridge_schema()
     stop_event = asyncio.Event()
     in_wakeup = asyncio.Event()
     out_wakeup = asyncio.Event()
     in_task = asyncio.create_task(inbound_worker(stop_event, in_wakeup), name="crm_fast_inbound")
     out_task = asyncio.create_task(outbox_worker(stop_event, out_wakeup), name="crm_fast_outbox")
+    app.state.inbound_task = in_task
+    app.state.outbox_task = out_task
     yield
     stop_event.set()
     in_wakeup.set()
@@ -1048,12 +1135,41 @@ app = FastAPI(title="AmoCRM Fast Bridge", version="1.0.0", lifespan=lifespan)
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "service": "crm_fast"}
+    in_task = getattr(app.state, "inbound_task", None)
+    out_task = getattr(app.state, "outbox_task", None)
+    inbound_ok = in_task is not None and not in_task.done()
+    outbox_ok = out_task is not None and not out_task.done()
+    db_ok = False
+    try:
+        async with AsyncSessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception as e:
+        logger.warning(f"Healthcheck DB ping failed: {e}")
+
+    if not (inbound_ok and outbox_ok and db_ok):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unhealthy",
+                "service": "crm_fast",
+                "db": db_ok,
+                "inbound_worker": inbound_ok,
+                "outbox_worker": outbox_ok,
+            },
+        )
+    return {
+        "status": "ok",
+        "service": "crm_fast",
+        "db": True,
+        "inbound_worker": True,
+        "outbox_worker": True,
+    }
 
 
 @app.post("/webhooks/amocrm/{account_id}/{secret}")
 async def receive_amocrm_webhook(account_id: int, secret: str, request: Request):
-    # 1. Verify per-account webhook secret (fast DB lookup only, zero AmoCRM calls)
+    # 1. Verify per-account webhook secret in a short DB session (released before reading body)
     async with AsyncSessionLocal() as session:
         acc = (
             await session.execute(
@@ -1065,56 +1181,65 @@ async def receive_amocrm_webhook(account_id: int, secret: str, request: Request)
                 ).where(Account.id == account_id)
             )
         ).first()
-        if not acc:
-            raise HTTPException(status_code=403, detail="Invalid webhook credentials")
 
-        cfg = acc[1] if isinstance(acc[1], dict) else {}
-        expected_secret = str(cfg.get("webhook_secret") or "")
-        if not expected_secret or not hmac.compare_digest(expected_secret, secret):
-            raise HTTPException(status_code=403, detail="Invalid webhook credentials")
+    if not acc:
+        raise HTTPException(status_code=403, detail="Invalid webhook credentials")
 
-        if acc[2] != "connected" or acc[3] != "active":
-            logger.info(
-                f"Ignoring webhook for inactive account #{account_id} (status={acc[2]}, sync_status={acc[3]})"
-            )
-            return {"ok": True, "queued": 0, "ignored": "account_inactive"}
+    cfg = acc[1] if isinstance(acc[1], dict) else {}
+    expected_secret = str(cfg.get("webhook_secret") or "")
+    if not expected_secret or not hmac.compare_digest(
+        expected_secret.encode("utf-8"), secret.encode("utf-8")
+    ):
+        raise HTTPException(status_code=403, detail="Invalid webhook credentials")
 
-        # 2. Enforce webhook payload size limit (2 MB) before and after reading body
-        content_length_hdr = request.headers.get("content-length")
-        if content_length_hdr:
-            try:
-                if int(content_length_hdr) > MAX_WEBHOOK_BODY_BYTES:
-                    raise HTTPException(status_code=413, detail="Webhook payload too large")
-            except ValueError:
-                pass
+    if acc[2] != "connected" or acc[3] != "active":
+        logger.info(
+            f"Ignoring webhook for inactive account #{account_id} (status={acc[2]}, sync_status={acc[3]})"
+        )
+        return {"ok": True, "queued": 0, "ignored": "account_inactive"}
 
-        raw_bytes = await request.body()
-        if len(raw_bytes) > MAX_WEBHOOK_BODY_BYTES:
+    # 2. Enforce webhook payload size limit (2 MB) via Content-Length and streaming read
+    content_length_hdr = request.headers.get("content-length")
+    if content_length_hdr:
+        try:
+            if int(content_length_hdr) > MAX_WEBHOOK_BODY_BYTES:
+                raise HTTPException(status_code=413, detail="Webhook payload too large")
+        except ValueError:
+            pass
+
+    chunks: List[bytes] = []
+    total_bytes = 0
+    async for chunk in request.stream():
+        total_bytes += len(chunk)
+        if total_bytes > MAX_WEBHOOK_BODY_BYTES:
             raise HTTPException(status_code=413, detail="Webhook payload too large")
+        chunks.append(chunk)
+    raw_bytes = b"".join(chunks)
 
-        # 3. Parse form-urlencoded (AmoCRM bracket notation) or JSON
-        content_type = (request.headers.get("content-type") or "").lower()
-        body_dict: Dict[str, Any] = {}
-        if "application/json" in content_type:
-            try:
-                parsed = json.loads(raw_bytes.decode("utf-8"))
-                body_dict = parsed if isinstance(parsed, dict) else {"raw": parsed}
-            except Exception as e:
-                logger.warning(f"Malformed JSON webhook body for account #{account_id}: {e}")
-                body_dict = {}
-        else:
-            try:
-                qs = raw_bytes.decode("utf-8", errors="replace")
-                pairs = parse_qsl(qs, keep_blank_values=True)
-                body_dict = parse_bracket_form(pairs)
-            except Exception as e:
-                logger.warning(f"Malformed form webhook body for account #{account_id}: {e}")
-                body_dict = {}
+    # 3. Parse form-urlencoded (AmoCRM bracket notation) or JSON
+    content_type = (request.headers.get("content-type") or "").lower()
+    body_dict: Dict[str, Any] = {}
+    if "application/json" in content_type:
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            body_dict = parsed if isinstance(parsed, dict) else {"raw": parsed}
+        except Exception as e:
+            logger.warning(f"Malformed JSON webhook body for account #{account_id}: {e}")
+            body_dict = {}
+    else:
+        try:
+            qs = raw_bytes.decode("utf-8", errors="replace")
+            pairs = parse_qsl(qs, keep_blank_values=True)
+            body_dict = parse_bracket_form(pairs)
+        except Exception as e:
+            logger.warning(f"Malformed form webhook body for account #{account_id}: {e}")
+            body_dict = {}
 
-        # 4. Persist deduplicated events & fire NOTIFY
-        events = extract_webhook_events(body_dict)
-        now = datetime.now(timezone.utc)
-        queued = 0
+    # 4. Open a second short DB session strictly to persist deduplicated events & fire NOTIFY
+    events = extract_webhook_events(body_dict)
+    now = datetime.now(timezone.utc)
+    queued = 0
+    async with AsyncSessionLocal() as session:
         for ev in events:
             stmt = (
                 pg_insert(CrmWebhookEvent)

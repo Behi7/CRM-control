@@ -2,9 +2,12 @@ import asyncio
 import http.cookiejar
 import logging
 import math
+import os
 import socket
 import time
 import re
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import httpx
 from typing import Optional, Dict, Any, Tuple
 from sqlalchemy import text
@@ -17,13 +20,31 @@ logger = logging.getLogger("CrmClient")
 # connections originating from foreign/cloud data centers (e.g. Oracle Cloud Frankfurt).
 # cfb.trunk.amocrm.ru (88.212.250.100, 23.111.41.254) is AmoCRM's official global Anycast
 # proxy that serves *.amocrm.ru with valid wildcard SSL and instant response (~0.1s).
+_DNS_PATCH_ENABLED = os.getenv("AMOCRM_DNS_PATCH_ENABLED", "true").lower() not in ("0", "false", "no")
 _BLOCKED_AMOCRM_IPS = {"95.213.161.42", "95.213.201.60"}
 _AMOCRM_FALLBACK_IP = "88.212.250.100"
+_ALLOWED_BASE_DOMAINS = {"amocrm.ru", "amocrm.com", "kommo.com"}
 
-_orig_getaddrinfo = socket.getaddrinfo
 
-def _amocrm_safe_getaddrinfo(host, port, *args, **kwargs):
-    res = _orig_getaddrinfo(host, port, *args, **kwargs)
+def _is_amocrm_host(host: Any) -> bool:
+    if not host:
+        return False
+    if isinstance(host, bytes):
+        try:
+            host_str = host.decode("ascii")
+        except Exception:
+            return False
+    elif isinstance(host, str):
+        host_str = host
+    else:
+        return False
+    host_norm = host_str.rstrip(".").lower()
+    return any(host_norm == dom or host_norm.endswith(f".{dom}") for dom in _ALLOWED_BASE_DOMAINS)
+
+
+def _rewrite_amocrm_addrs(host: Any, res: list) -> list:
+    if not _DNS_PATCH_ENABLED or not _is_amocrm_host(host):
+        return res
     new_res = []
     for r in res:
         family, socktype, proto, canonname, sockaddr = r
@@ -34,32 +55,57 @@ def _amocrm_safe_getaddrinfo(host, port, *args, **kwargs):
             new_res.append(r)
     return new_res
 
-if socket.getaddrinfo is not _amocrm_safe_getaddrinfo:
+
+_orig_getaddrinfo = socket.getaddrinfo
+
+
+def _amocrm_safe_getaddrinfo(host, port, *args, **kwargs):
+    res = _orig_getaddrinfo(host, port, *args, **kwargs)
+    return _rewrite_amocrm_addrs(host, res)
+
+
+if _DNS_PATCH_ENABLED and socket.getaddrinfo is not _amocrm_safe_getaddrinfo:
     socket.getaddrinfo = _amocrm_safe_getaddrinfo
 
-try:
-    from anyio._backends._asyncio import AsyncIOBackend
-    _orig_anyio_gai = AsyncIOBackend.getaddrinfo
+if _DNS_PATCH_ENABLED:
+    try:
+        from anyio._backends._asyncio import AsyncIOBackend
+        _orig_anyio_gai = AsyncIOBackend.getaddrinfo
 
-    @classmethod
-    async def _safe_anyio_gai(cls, host, port, *args, **kwargs):
-        res = await _orig_anyio_gai(host, port, *args, **kwargs)
-        new_res = []
-        for r in res:
-            af, st, pr, cn, sa = r
-            if isinstance(sa, tuple) and len(sa) >= 2 and sa[0] in _BLOCKED_AMOCRM_IPS:
-                new_sa = (_AMOCRM_FALLBACK_IP, sa[1]) + sa[2:]
-                new_res.append((af, st, pr, cn, new_sa))
-            else:
-                new_res.append(r)
-        return new_res
+        @classmethod
+        async def _safe_anyio_gai(cls, host, port, *args, **kwargs):
+            res = await _orig_anyio_gai(host, port, *args, **kwargs)
+            return _rewrite_amocrm_addrs(host, res)
 
-    AsyncIOBackend.getaddrinfo = _safe_anyio_gai
-except Exception as _dns_patch_err:
-    logging.getLogger("CrmClient").warning(f"Could not apply AnyIO DNS patch for AmoCRM routing: {_dns_patch_err}")
+        AsyncIOBackend.getaddrinfo = _safe_anyio_gai
+    except Exception as _dns_patch_err:
+        logging.getLogger("CrmClient").warning(f"Could not apply AnyIO DNS patch for AmoCRM routing: {_dns_patch_err}")
 
 _SAFE_SUBDOMAIN_RE = re.compile(r'^[a-zA-Z0-9]([a-zA-Z0-9\-]{0,61}[a-zA-Z0-9])?$')
-_ALLOWED_BASE_DOMAINS = {"amocrm.ru", "amocrm.com", "kommo.com"}
+
+
+def _parse_retry_after(header_value: Optional[str]) -> Optional[float]:
+    if header_value is None:
+        return None
+    raw = str(header_value).strip()
+    if not raw:
+        return None
+    try:
+        parsed_wait = float(raw)
+        if math.isfinite(parsed_wait) and parsed_wait >= 0:
+            return parsed_wait
+    except (ValueError, TypeError):
+        pass
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = (dt - datetime.now(timezone.utc)).total_seconds()
+        if math.isfinite(delta):
+            return max(0.0, delta)
+    except (ValueError, TypeError, OverflowError):
+        pass
+    return None
 
 
 class _NoOpCookieJar(http.cookiejar.CookieJar):
@@ -73,6 +119,10 @@ class _NoOpCookieJar(http.cookiejar.CookieJar):
 
 
 class CrmClient:
+    _MAX_RATE_WAIT_SECONDS = 120.0
+    _MAX_RETRY_AFTER_SECONDS = 60.0
+    _DB_FALLBACK_WARN_INTERVAL_SECONDS = 60.0
+
     def __init__(self, rps: int = 5):
         self.rps = rps
         self._rate_lock = asyncio.Lock()
@@ -80,6 +130,13 @@ class CrmClient:
         self._min_interval = 1.0 / max(1, rps)
         self._client: Optional[httpx.AsyncClient] = None
         self._client_lock = asyncio.Lock()
+        self._last_db_limiter_warn_mono: float = 0.0
+
+    def _warn_db_limiter_throttled(self, message: str) -> None:
+        now_mono = time.monotonic()
+        if (now_mono - self._last_db_limiter_warn_mono) >= self._DB_FALLBACK_WARN_INTERVAL_SECONDS:
+            self._last_db_limiter_warn_mono = now_mono
+            logger.warning(message)
 
     async def _reserve_db_rate_slot(self, key: str) -> Optional[float]:
         """Atomically reserves the next allowed request slot in PostgreSQL across containers."""
@@ -104,17 +161,70 @@ class CrmClient:
                 await session.commit()
             if wait_val is None:
                 return 0.0
-            return min(max(0.0, float(wait_val)), 10.0)
+            return max(0.0, float(wait_val))
         except Exception as e:
-            logger.debug(f"DB rate limiter unavailable for {key}, falling back to memory: {e}")
+            self._warn_db_limiter_throttled(
+                f"DB rate limiter unavailable for {key}, falling back to memory: {e}"
+            )
             return None
+
+    async def _backoff_db_rate_slot(self, key: str, delay_seconds: float) -> None:
+        """Pushes next_allowed_at forward for all workers on HTTP 429."""
+        norm_key = (key or "").lower()
+        delay = max(0.0, min(float(delay_seconds), self._MAX_RETRY_AFTER_SECONDS))
+        if delay <= 0:
+            return
+
+        # Update local memory limiter as defense-in-depth
+        async with self._rate_lock:
+            now_mono = time.monotonic()
+            self._next_allowed_time[norm_key] = max(
+                self._next_allowed_time.get(norm_key, 0.0),
+                now_mono + delay,
+            )
+
+        try:
+            from app.core.database import AsyncSessionLocal
+            async with AsyncSessionLocal() as session:
+                await session.execute(
+                    text("""
+                        INSERT INTO crm_rate_limits (domain, next_allowed_at)
+                        VALUES (:domain, NOW() + make_interval(secs => :delay))
+                        ON CONFLICT (domain) DO UPDATE
+                        SET next_allowed_at = GREATEST(
+                            crm_rate_limits.next_allowed_at,
+                            NOW() + make_interval(secs => :delay)
+                        )
+                    """),
+                    {"domain": norm_key, "delay": delay},
+                )
+                await session.commit()
+        except Exception as e:
+            self._warn_db_limiter_throttled(
+                f"DB rate limiter backoff update failed for {norm_key}: {e}"
+            )
+
+    async def _sleep_full_delay(self, key: str, delay: float) -> None:
+        if delay <= 0:
+            return
+        if delay > self._MAX_RATE_WAIT_SECONDS:
+            logger.warning(
+                f"Rate limiter slot delay {delay:.2f}s for {key} exceeded safety cap "
+                f"({self._MAX_RATE_WAIT_SECONDS:.0f}s); capping wait."
+            )
+            delay = self._MAX_RATE_WAIT_SECONDS
+        deadline = time.monotonic() + delay
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            await asyncio.sleep(min(remaining, 30.0))
 
     async def _rate_limit(self, key: str):
         norm_key = (key or "").lower()
         db_delay = await self._reserve_db_rate_slot(norm_key)
         if db_delay is not None:
-            if db_delay > 0:
-                await asyncio.sleep(db_delay)
+            await self._sleep_full_delay(norm_key, db_delay)
             return
 
         async with self._rate_lock:
@@ -125,8 +235,7 @@ class CrmClient:
             wait_until = max(self._next_allowed_time.get(norm_key, 0.0), now)
             self._next_allowed_time[norm_key] = wait_until + self._min_interval
             delay = wait_until - now
-        if delay > 0:
-            await asyncio.sleep(min(delay, 10.0))
+        await self._sleep_full_delay(norm_key, delay)
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
@@ -184,28 +293,17 @@ class CrmClient:
                 )
 
                 if resp.status_code == 429:
+                    default_wait = 2.0 * (attempt + 1)
+                    parsed_wait = _parse_retry_after(resp.headers.get("Retry-After"))
+                    wait_sec = parsed_wait if parsed_wait is not None else default_wait
+                    backoff_sec = min(max(wait_sec, 1.5 * (attempt + 1)), self._MAX_RETRY_AFTER_SECONDS)
+                    await self._backoff_db_rate_slot(rate_key, backoff_sec)
                     if attempt < max_retries - 1:
-                        default_wait = 2.0 * (attempt + 1)
-                        retry_after_hdr = resp.headers.get("Retry-After")
-                        wait_sec = default_wait
-                        if retry_after_hdr is not None:
-                            try:
-                                parsed_wait = float(retry_after_hdr)
-                                if math.isfinite(parsed_wait) and parsed_wait >= 0:
-                                    wait_sec = parsed_wait
-                            except (ValueError, TypeError):
-                                wait_sec = default_wait
-                        await asyncio.sleep(min(max(wait_sec, 1.5 * (attempt + 1)), 15.0))
+                        await asyncio.sleep(backoff_sec)
                         continue
-                    else:
-                        return 429, {"error": "Rate limit exceeded", "ambiguous_write": False}
+                    return 429, {"error": "Rate limit exceeded", "ambiguous_write": False}
 
-                if resp.status_code == 503:
-                    if attempt < max_retries - 1:
-                        await asyncio.sleep(1.5 * (attempt + 1))
-                        continue
-
-                if resp.status_code in (502, 504) and not is_post:
+                if resp.status_code in (502, 503, 504) and not is_post:
                     if attempt < max_retries - 1:
                         await asyncio.sleep(1.5 * (attempt + 1))
                         continue

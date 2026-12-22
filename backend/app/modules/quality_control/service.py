@@ -661,9 +661,19 @@ async def process_call_evaluation(
 
 async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = None, batch_size: int = 500) -> int:
     """
-    Квалифицирует сырые звонки из crm_sync (status='raw') с устранением N+1 запросов.
+    Квалифицирует сырые звонки из crm_sync (status='raw') и звонки skipped_no_audio,
+    у которых позже появилась непустая ссылка на аудиозапись, с устранением N+1 запросов.
     """
-    stmt = select(QcCallEvaluation).where(QcCallEvaluation.status == "raw")
+    stmt = select(QcCallEvaluation).where(
+        or_(
+            QcCallEvaluation.status == "raw",
+            and_(
+                QcCallEvaluation.status == "skipped_no_audio",
+                QcCallEvaluation.recording_url.is_not(None),
+                func.btrim(QcCallEvaluation.recording_url) != "",
+            ),
+        )
+    )
     if account_id is not None:
         stmt = stmt.where(QcCallEvaluation.account_id == account_id)
     stmt = stmt.order_by(QcCallEvaluation.id.asc()).limit(batch_size)

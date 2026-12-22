@@ -1,5 +1,5 @@
 import logging
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -8,6 +8,15 @@ from app.core.crm_client import crm_client
 from app.core.database import AsyncSessionLocal
 
 logger = logging.getLogger("PipelineSync")
+
+
+def _safe_int(val: Any, default: Optional[int] = None) -> Optional[int]:
+    if val is None or val == "" or isinstance(val, bool):
+        return default
+    try:
+        return int(val)
+    except (ValueError, TypeError):
+        return default
 
 
 async def _mark_token_expired_isolated(account_id: int) -> None:
@@ -46,16 +55,24 @@ async def sync_pipelines_and_stages(
             await session.rollback()
             return False
 
-        embedded = (data.get("_embedded") or {}) if isinstance(data, dict) else {}
-        pipes = embedded.get("pipelines") or []
+        raw_embedded = data.get("_embedded") if isinstance(data, dict) else None
+        embedded = raw_embedded if isinstance(raw_embedded, dict) else {}
+        raw_pipes = embedded.get("pipelines")
+        pipes = raw_pipes if isinstance(raw_pipes, list) else []
         if not pipes and isinstance(data, list):
             pipes = data
 
         synced_pipe_ext_ids = []
 
         for p in pipes:
-            p_ext = str(p["id"])
-            p_name = p.get("name", f"Воронка {p_ext}")
+            if not isinstance(p, dict):
+                continue
+            p_id_int = _safe_int(p.get("id"))
+            if p_id_int is None:
+                logger.warning(f"Skipping pipeline with invalid id {p.get('id')!r} for account {account_id}")
+                continue
+            p_ext = str(p_id_int)
+            p_name = p.get("name") or f"Воронка {p_ext}"
             synced_pipe_ext_ids.append(p_ext)
 
             stmt = insert(Pipeline).values(
@@ -72,13 +89,26 @@ async def sync_pipelines_and_stages(
             pipeline_id = res.scalar_one()
 
             # Stages
-            p_embedded = (p.get("_embedded") or {}) if isinstance(p, dict) else {}
-            statuses = p_embedded.get("statuses") or []
+            raw_p_embedded = p.get("_embedded")
+            p_embedded = raw_p_embedded if isinstance(raw_p_embedded, dict) else {}
+            raw_statuses = p_embedded.get("statuses")
+            statuses = raw_statuses if isinstance(raw_statuses, list) else []
             synced_stage_ext_ids = []
             for s in statuses:
-                s_ext = str(s["id"])
-                s_name = s.get("name", f"Этап {s_ext}")
-                s_sort = s.get("sort") or s.get("sort_order") or 0
+                if not isinstance(s, dict):
+                    continue
+                s_id_int = _safe_int(s.get("id"))
+                if s_id_int is None:
+                    logger.warning(
+                        f"Skipping stage with invalid id {s.get('id')!r} "
+                        f"in pipeline {p_ext} for account {account_id}"
+                    )
+                    continue
+                s_ext = str(s_id_int)
+                s_name = s.get("name") or f"Этап {s_ext}"
+                s_sort = _safe_int(s.get("sort"), None)
+                if s_sort is None:
+                    s_sort = _safe_int(s.get("sort_order"), 0)
                 synced_stage_ext_ids.append(s_ext)
 
                 stage_stmt = insert(Stage).values(
@@ -113,16 +143,17 @@ async def sync_pipelines_and_stages(
             )
             await session.execute(archive_pipes_stmt)
 
-        # Sync Amo Users (Managers)
-        users_ok = await sync_amo_users(session, account_id, subdomain, base_domain, token)
-        if not users_ok:
-            await session.rollback()
-            return False
+        # Commit pipelines and stages independently so a failure in users/custom fields cannot roll them back
+        await session.commit()
+        logger.info(f"Successfully synced {len(synced_pipe_ext_ids)} pipelines for account {account_id}")
 
-        # Sync Custom Fields Definitions
+        # Sync Amo Users (Managers) in its own transaction
+        users_ok = await sync_amo_users(session, account_id, subdomain, base_domain, token)
+
+        # Sync Custom Fields Definitions in its own transaction
         fields_ok = await sync_custom_fields(session, account_id, subdomain, base_domain, token)
-        if not fields_ok:
-            await session.rollback()
+
+        if not (users_ok and fields_ok):
             return False
 
         await session.execute(
@@ -130,9 +161,7 @@ async def sync_pipelines_and_stages(
             .where(Account.id == account_id, Account.token_status != "active")
             .values(token_status="active")
         )
-
         await session.commit()
-        logger.info(f"Successfully synced {len(pipes)} pipelines for account {account_id}")
         return True
 
     except Exception as e:
@@ -177,13 +206,15 @@ async def sync_amo_users(
                 logger.error(f"Failed to fetch amo users for account {account_id}: status={status}")
                 return False
 
-            embedded = (data.get("_embedded") or {}) if isinstance(data, dict) else {}
-            users = embedded.get("users") or []
+            raw_embedded = data.get("_embedded") if isinstance(data, dict) else None
+            embedded = raw_embedded if isinstance(raw_embedded, dict) else {}
+            raw_users = embedded.get("users")
+            users = raw_users if isinstance(raw_users, list) else []
             if not users:
                 break
 
             # Loop detection
-            current_first_id = users[0].get("id") if users else None
+            current_first_id = users[0].get("id") if (users and isinstance(users[0], dict)) else None
             if current_first_id and current_first_id == last_first_id:
                 logger.warning(f"sync_amo_users: pagination loop detected on page {page} for account {account_id}. Breaking.")
                 complete = False
@@ -201,7 +232,13 @@ async def sync_amo_users(
 
         active_user_ext_ids = []
         for u in all_users:
-            u_ext = str(u["id"])
+            if not isinstance(u, dict):
+                continue
+            u_id_int = _safe_int(u.get("id"))
+            if u_id_int is None:
+                logger.warning(f"Skipping amo user with invalid id {u.get('id')!r} for account {account_id}")
+                continue
+            u_ext = str(u_id_int)
             u_name = u.get("name") or f"Менеджер {u_ext}"
             u_email = u.get("email")
             rights = u.get("rights")
@@ -232,11 +269,16 @@ async def sync_amo_users(
         elif not complete:
             logger.warning(f"sync_amo_users incomplete for account {account_id}; skipping archival of missing users.")
 
-        logger.info(f"Synced {len(all_users)} amo users for account {account_id}")
+        await session.commit()
+        logger.info(f"Synced {len(active_user_ext_ids)} amo users for account {account_id}")
         return True
 
     except Exception as e:
         logger.error(f"Error in sync_amo_users for account {account_id}: {e}", exc_info=True)
+        try:
+            await session.rollback()
+        except Exception:
+            pass
         return False
 
 
@@ -276,13 +318,15 @@ async def sync_custom_fields(
                 logger.error(f"Failed to fetch custom fields for account {account_id}: status={status}")
                 return False
 
-            embedded = (data.get("_embedded") or {}) if isinstance(data, dict) else {}
-            fields = embedded.get("custom_fields") or []
+            raw_embedded = data.get("_embedded") if isinstance(data, dict) else None
+            embedded = raw_embedded if isinstance(raw_embedded, dict) else {}
+            raw_fields = embedded.get("custom_fields")
+            fields = raw_fields if isinstance(raw_fields, list) else []
             if not fields:
                 break
 
             # Loop detection
-            current_first_id = fields[0].get("id") if fields else None
+            current_first_id = fields[0].get("id") if (fields and isinstance(fields[0], dict)) else None
             if current_first_id and current_first_id == last_first_id:
                 logger.warning(f"sync_custom_fields: pagination loop detected on page {page} for account {account_id}. Breaking.")
                 complete = False
@@ -300,20 +344,22 @@ async def sync_custom_fields(
 
         active_field_ext_ids = []
         for f in all_fields:
-            f_ext = str(f["id"])
+            if not isinstance(f, dict):
+                continue
+            f_id_int = _safe_int(f.get("id"))
+            if f_id_int is None:
+                logger.warning(f"Skipping custom field with invalid id {f.get('id')!r} for account {account_id}")
+                continue
+            f_ext = str(f_id_int)
             f_name = f.get("name") or f"Поле {f_ext}"
             f_code = f.get("code")
             f_type = f.get("type", "text")
-            raw_sort = f.get("sort")
-            try:
-                f_sort = int(raw_sort) if raw_sort is not None else 0
-            except (ValueError, TypeError):
-                f_sort = 0
+            f_sort = _safe_int(f.get("sort"), 0)
             raw_enums = None
             if isinstance(f.get("enums"), list):
                 raw_enums = [
-                    {"id": e.get("id"), "value": e.get("value"), "sort": e.get("sort", 0)}
-                    for e in f["enums"]
+                    {"id": e.get("id"), "value": e.get("value"), "sort": _safe_int(e.get("sort"), 0)}
+                    for e in f["enums"] if isinstance(e, dict)
                 ]
             active_field_ext_ids.append(f_ext)
 
@@ -350,9 +396,14 @@ async def sync_custom_fields(
         elif not complete:
             logger.warning(f"sync_custom_fields incomplete for account {account_id}; skipping archival of missing fields.")
 
-        logger.info(f"Synced {len(all_fields)} custom fields for account {account_id}")
+        await session.commit()
+        logger.info(f"Synced {len(active_field_ext_ids)} custom fields for account {account_id}")
         return True
 
     except Exception as e:
         logger.error(f"Error in sync_custom_fields for account {account_id}: {e}", exc_info=True)
+        try:
+            await session.rollback()
+        except Exception:
+            pass
         return False

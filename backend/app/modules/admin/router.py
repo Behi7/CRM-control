@@ -1,10 +1,11 @@
 import asyncio
+import json
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, delete
+from sqlalchemy import select, update, delete, text
 from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 from app.core.database import get_db
@@ -357,12 +358,23 @@ async def retry_backfill(account_id: int, db: AsyncSession = Depends(get_db)):
     acc.backfill_status = "pending"
     acc.backfill_error = None
     acc.backfill_error_at = None
+    acc.backfill_cursor = None
 
-    # Сбрасываем курсор аномалий
-    cur_anomaly = dict(acc.anomaly_settings or {})
-    cur_anomaly["last_anomaly_audited_at"] = None
-    acc.anomaly_settings = cur_anomaly
-    flag_modified(acc, "anomaly_settings")
+    # Атомарно сбрасываем курсоры синка и аномалий в anomaly_settings, не затирая чужие ключи
+    await db.execute(
+        text("""
+            UPDATE accounts
+            SET anomaly_settings = (
+                COALESCE(anomaly_settings, '{}'::jsonb)
+                - 'calls_backfill_done'
+                - 'calls_backfill_page'
+                - 'calls_backfill_last_first_id'
+                - 'last_tasks_synced_at'
+            ) || '{"last_anomaly_audited_at": null}'::jsonb
+            WHERE id = :account_id
+        """),
+        {"account_id": account_id},
+    )
 
     # Сбрасываем курсор контроля качества
     qc_stmt = select(QcSettings).where(QcSettings.account_id == account_id)
@@ -403,11 +415,15 @@ async def start_sync(account_id: int, db: AsyncSession = Depends(get_db)):
     if qc:
         qc.last_call_synced_at = now_utc
 
-    # Фиксируем курсор аномалий на текущее время, чтобы закрытые во время "Стоп" сделки не отправлялись на анализ
-    cur_anomaly = dict(acc.anomaly_settings or {})
-    cur_anomaly["last_anomaly_audited_at"] = now_utc.isoformat()
-    acc.anomaly_settings = cur_anomaly
-    flag_modified(acc, "anomaly_settings")
+    # Фиксируем курсор аномалий атомарным JSONB merge, чтобы закрытые во время "Стоп" сделки не отправлялись на анализ
+    await db.execute(
+        text("""
+            UPDATE accounts
+            SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb)
+            WHERE id = :account_id
+        """),
+        {"patch": json.dumps({"last_anomaly_audited_at": now_utc.isoformat()}), "account_id": account_id},
+    )
 
     await db.commit()
     return {"ok": True}
@@ -530,26 +546,34 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     acc.chat_settings = cur_chat
     flag_modified(acc, "chat_settings")
 
-    # Anomaly Deals settings
-    cur_anomaly = dict(acc.anomaly_settings or {})
+    # Anomaly Deals settings (atomic JSONB merge to avoid clobbering concurrent crm_sync/anomaly_deals keys)
+    cur_anomaly = acc.anomaly_settings or {}
+    anomaly_patch: Dict[str, Any] = {}
     if dto.anomalyEnabled is not None:
         if dto.anomalyEnabled and not cur_anomaly.get("is_enabled", False):
             # Чистый старт: фиксируем точку отсчета на текущее время, чтобы отсечь закрытые во время паузы сделки
-            cur_anomaly["last_anomaly_audited_at"] = now_utc.isoformat()
-            cur_anomaly["started_at"] = now_utc.isoformat()
-        cur_anomaly["is_enabled"] = dto.anomalyEnabled
+            anomaly_patch["last_anomaly_audited_at"] = now_utc.isoformat()
+            anomaly_patch["started_at"] = now_utc.isoformat()
+        anomaly_patch["is_enabled"] = dto.anomalyEnabled
     if dto.anomalyVisibility is not None:
-        cur_anomaly["visibility_level"] = max(1, min(3, dto.anomalyVisibility))
+        anomaly_patch["visibility_level"] = max(1, min(3, dto.anomalyVisibility))
     if dto.anomalyAiModel is not None:
-        cur_anomaly["ai_model"] = dto.anomalyAiModel.strip() or None
+        anomaly_patch["ai_model"] = dto.anomalyAiModel.strip() or None
     if dto.anomalyLossReasonFieldId is not None:
-        cur_anomaly["loss_reason_field_id"] = dto.anomalyLossReasonFieldId.strip() if dto.anomalyLossReasonFieldId else None
+        anomaly_patch["loss_reason_field_id"] = dto.anomalyLossReasonFieldId.strip() if dto.anomalyLossReasonFieldId else None
     if dto.anomalyIgnoredReasons is not None:
-        cur_anomaly["ignored_reasons"] = dto.anomalyIgnoredReasons
+        anomaly_patch["ignored_reasons"] = dto.anomalyIgnoredReasons
     if dto.anomalySystemPrompt is not None:
-        cur_anomaly["system_prompt"] = dto.anomalySystemPrompt.strip() if dto.anomalySystemPrompt else None
-    acc.anomaly_settings = cur_anomaly
-    flag_modified(acc, "anomaly_settings")
+        anomaly_patch["system_prompt"] = dto.anomalySystemPrompt.strip() if dto.anomalySystemPrompt else None
+    if anomaly_patch:
+        await db.execute(
+            text("""
+                UPDATE accounts
+                SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb)
+                WHERE id = :account_id
+            """),
+            {"patch": json.dumps(anomaly_patch), "account_id": account_id},
+        )
 
     # QC Settings
     qc_stmt = select(QcSettings).where(QcSettings.account_id == account_id)
@@ -647,6 +671,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     )
 
     await db.commit()
+    await db.refresh(acc)
     await db.refresh(qc)
 
     anomaly_cfg = acc.anomaly_settings or {}

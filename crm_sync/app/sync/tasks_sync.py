@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, text, func, case
+from sqlalchemy import select, update, text, func, case, or_
 from sqlalchemy.dialects.postgresql import insert
 
 from app.models import (
@@ -59,14 +59,17 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
             "limit": 250,
         }
 
+        from_ts: Optional[int] = None
+        last_synced_ts: Optional[int] = None
         if last_synced_str:
             try:
                 last_dt = datetime.fromisoformat(last_synced_str)
                 if last_dt.tzinfo is None:
                     last_dt = last_dt.replace(tzinfo=timezone.utc)
+                last_synced_ts = int(last_dt.timestamp())
                 # 5 минут оверлап для надежности
-                from_ts = int((last_dt - timedelta(minutes=5)).timestamp())
-                filter_params["filter[updated_at][from]"] = max(0, from_ts)
+                from_ts = max(0, int((last_dt - timedelta(minutes=5)).timestamp()))
+                filter_params["filter[updated_at][from]"] = from_ts
             except Exception as e:
                 logger.warning(f"Account #{account_id}: Invalid last_tasks_synced_at '{last_synced_str}': {e}")
 
@@ -77,6 +80,7 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
         had_error = False
         hit_limit = False
         last_first_id = None
+        max_seen_updated_ts: Optional[int] = None
         leads_cache: Dict[str, Optional[int]] = {}
         users_cache: Dict[str, Optional[int]] = {}
 
@@ -105,12 +109,15 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                 had_error = True
                 break
 
-            tasks_list = (data.get("_embedded") or {}).get("tasks", []) if isinstance(data, dict) else []
+            raw_embedded = data.get("_embedded") if isinstance(data, dict) else None
+            embedded = raw_embedded if isinstance(raw_embedded, dict) else {}
+            raw_tasks = embedded.get("tasks")
+            tasks_list = raw_tasks if isinstance(raw_tasks, list) else []
             if not tasks_list:
                 break
 
             # Loop detection
-            current_first_id = tasks_list[0].get("id") if tasks_list else None
+            current_first_id = tasks_list[0].get("id") if (tasks_list and isinstance(tasks_list[0], dict)) else None
             if current_first_id is not None and current_first_id == last_first_id:
                 logger.warning(
                     f"Account #{account_id}: detected tasks pagination loop on page {page} "
@@ -121,9 +128,13 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
             last_first_id = current_first_id
 
             # Batch prefetch missing lead_id and responsible_user_id mappings for this page
+            lead_tasks_list = [
+                t for t in tasks_list
+                if isinstance(t, dict) and t.get("entity_type") == "leads"
+            ]
             missing_lead_exts = list({
                 str(t.get("entity_id"))
-                for t in tasks_list
+                for t in lead_tasks_list
                 if t.get("id") is not None and t.get("entity_id") and str(t.get("entity_id")) not in leads_cache
             })
             if missing_lead_exts:
@@ -140,7 +151,7 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
 
             missing_user_exts = list({
                 str(t.get("responsible_user_id"))
-                for t in tasks_list
+                for t in lead_tasks_list
                 if t.get("id") is not None and t.get("responsible_user_id") and str(t.get("responsible_user_id")) not in users_cache
             })
             if missing_user_exts:
@@ -158,6 +169,19 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
             # Deduplicate within page to avoid PostgreSQL CardinalityViolation in ON CONFLICT DO UPDATE
             batch_by_id: Dict[str, Dict[str, Any]] = {}
             for t in tasks_list:
+                if not isinstance(t, dict):
+                    continue
+                raw_updated_at = t.get("updated_at")
+                try:
+                    if raw_updated_at is not None and raw_updated_at != "":
+                        upd_ts_num = int(float(raw_updated_at))
+                        if upd_ts_num > 0 and (max_seen_updated_ts is None or upd_ts_num > max_seen_updated_ts):
+                            max_seen_updated_ts = upd_ts_num
+                except (ValueError, TypeError, OverflowError):
+                    pass
+
+                if t.get("entity_type") != "leads":
+                    continue
                 raw_task_id = t.get("id")
                 entity_id = t.get("entity_id")
                 if raw_task_id is None or not entity_id:
@@ -170,6 +194,7 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                 responsible_user_id = users_cache.get(resp_user_ext) if resp_user_ext else None
 
                 task_created_at = _safe_utc_dt(t.get("created_at"), fallback=now_utc)
+                task_updated_at = _safe_utc_dt(t.get("updated_at"), fallback=now_utc)
                 complete_till = _safe_utc_dt(t.get("complete_till"), fallback=None)
                 is_completed = bool(t.get("is_completed"))
                 task_closed_at = _safe_utc_dt(t.get("updated_at"), fallback=None) if is_completed else None
@@ -187,7 +212,7 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                     "complete_till": complete_till,
                     "task_closed_at": task_closed_at,
                     "created_at": now_utc,
-                    "updated_at": now_utc,
+                    "updated_at": task_updated_at,
                 }
 
             if batch_by_id:
@@ -209,6 +234,10 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                         ),
                         "updated_at": insert_stmt.excluded.updated_at,
                     },
+                    where=or_(
+                        LeadTask.updated_at.is_(None),
+                        LeadTask.updated_at <= insert_stmt.excluded.updated_at,
+                    ),
                 )
                 await session.execute(upsert_stmt)
                 await session.commit()
@@ -222,6 +251,26 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
             logger.warning(f"Account #{account_id}: tasks sync hit MAX_TASKS_PAGES limit ({MAX_TASKS_PAGES}).")
 
         if had_error or hit_limit:
+            if hit_limit and not had_error and max_seen_updated_ts is not None:
+                advance_ts = max(0, max_seen_updated_ts - 1)
+                baseline_ts = last_synced_ts if last_synced_ts is not None else from_ts
+                if baseline_ts is None or advance_ts > baseline_ts:
+                    advance_dt = datetime.fromtimestamp(advance_ts, tz=timezone.utc)
+                    await session.execute(
+                        text(
+                            "UPDATE accounts "
+                            "SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb) "
+                            "WHERE id = :account_id"
+                        ),
+                        {"patch": json.dumps({"last_tasks_synced_at": advance_dt.isoformat()}), "account_id": account_id},
+                    )
+                    await session.commit()
+                    logger.warning(
+                        f"Account #{account_id}: Tasks sync hit limit (synced={total_synced}, page={page}); "
+                        f"advanced last_tasks_synced_at to {advance_dt.isoformat()} to avoid deadlock."
+                    )
+                    return False
+
             logger.warning(
                 f"Account #{account_id}: Incomplete tasks sync (synced={total_synced}, "
                 f"had_error={had_error}, hit_limit={hit_limit}, page={page}). "

@@ -55,6 +55,7 @@ services:
       context: ./crm_sync
       dockerfile: Dockerfile
     restart: always
+    stop_grace_period: 30s
     mem_limit: 1536m
     depends_on:
       postgres:
@@ -78,8 +79,9 @@ services:
     build:
       context: ./crm_sync
       dockerfile: Dockerfile
-    command: ["uvicorn", "app.fast_bridge:app", "--host", "0.0.0.0", "--port", "8001"]
+    command: ["uvicorn", "app.fast_bridge:app", "--host", "0.0.0.0", "--port", "8001", "--timeout-graceful-shutdown", "10"]
     restart: always
+    stop_grace_period: 30s
     mem_limit: 512m
     depends_on:
       postgres:

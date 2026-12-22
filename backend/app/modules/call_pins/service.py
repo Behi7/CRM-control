@@ -630,10 +630,15 @@ async def serialize_pin(session: AsyncSession, pin: CallPin) -> Dict[str, Any]:
         ).scalar_one_or_none()
 
     outbox_status = None
+    outbox_result_id = None
     if pin.outbox_id:
-        outbox_status = (
-            await session.execute(select(CrmOutbox.status).where(CrmOutbox.id == pin.outbox_id))
-        ).scalar_one_or_none()
+        ob_row = (
+            await session.execute(
+                select(CrmOutbox.status, CrmOutbox.external_result_id).where(CrmOutbox.id == pin.outbox_id)
+            )
+        ).first()
+        if ob_row:
+            outbox_status, outbox_result_id = ob_row
 
     call_dir = None
     call_dur = None
@@ -674,7 +679,7 @@ async def serialize_pin(session: AsyncSession, pin: CallPin) -> Dict[str, Any]:
         "leadName": lead_name,
         "outboxId": pin.outbox_id,
         "outboxStatus": outbox_status,
-        "externalNoteId": pin.external_note_id,
+        "externalNoteId": pin.external_note_id or outbox_result_id,
         "status": pin.status,
         "skipReason": pin.skip_reason,
         "sourceMode": pin.source_mode,

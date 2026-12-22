@@ -36,6 +36,9 @@ DELTA_RETRY_ON_ERROR_SECONDS = 120
 CLEANUP_INTERVAL_SECONDS = 86400
 CRM_SYNC_WORKER_ADVISORY_LOCK_ID = 742010  # Distinct from backend (742001-742004)
 ADVISORY_LOCK_RETRY_SECONDS = 15
+ADVISORY_LOCK_HEARTBEAT_SECONDS = 20
+GRACEFUL_SHUTDOWN_DRAIN_SECONDS = 15.0
+LANE_DRAIN_SECONDS = 12.0
 
 
 class AccountLockRegistry:
@@ -73,6 +76,32 @@ async def _cancel_tasks(tasks: set[asyncio.Task]) -> None:
     tasks.clear()
 
 
+async def _drain_or_cancel_tasks(
+    tasks: set[asyncio.Task],
+    timeout: float = LANE_DRAIN_SECONDS,
+) -> None:
+    pending = {t for t in tasks if not t.done()}
+    if not pending:
+        tasks.clear()
+        return
+    _, still_pending = await asyncio.wait(pending, timeout=timeout)
+    if still_pending:
+        for t in still_pending:
+            t.cancel()
+        await asyncio.gather(*still_pending, return_exceptions=True)
+    tasks.clear()
+
+
+async def _is_token_expired(account_id: int) -> bool:
+    async with AsyncSessionLocal() as session:
+        token_status = (
+            await session.execute(
+                select(Account.token_status).where(Account.id == account_id)
+            )
+        ).scalar_one_or_none()
+    return token_status == "expired"
+
+
 async def get_active_accounts(backfill_statuses: Optional[tuple[str, ...]] = None) -> list[dict]:
     """Возвращает скалярные DTO активных аккаунтов во избежание проблем с detached ORM объектами."""
     async with AsyncSessionLocal() as session:
@@ -87,10 +116,11 @@ async def get_active_accounts(backfill_statuses: Optional[tuple[str, ...]] = Non
         ).where(
             Account.status == "connected",
             Account.sync_status == "active",
+            Account.token_status != "expired",
         )
         if backfill_statuses is not None:
             stmt = stmt.where(Account.backfill_status.in_(backfill_statuses))
-        stmt = stmt.order_by(Account.id.asc())
+        stmt = stmt.order_by(Account.last_synced_at.asc().nullsfirst(), Account.id.asc())
         res = await session.execute(stmt)
         return [
             {
@@ -140,6 +170,7 @@ async def _run_delta_account(
                     or acc_fresh.status != "connected"
                     or acc_fresh.sync_status != "active"
                     or acc_fresh.backfill_status != "done"
+                    or acc_fresh.token_status == "expired"
                 ):
                     all_ok = True
                     return
@@ -151,8 +182,22 @@ async def _run_delta_account(
             async with AsyncSessionLocal() as delta_session:
                 delta_ok = await run_delta_sync(delta_session, acc_id)
 
+            if not delta_ok and await _is_token_expired(acc_id):
+                logger.warning(
+                    f"Delta lane: account #{acc_id} ({subdomain}) token expired during delta sync; "
+                    "skipping calls and tasks sync."
+                )
+                return
+
             async with AsyncSessionLocal() as calls_session:
                 calls_ok = await run_calls_sync(calls_session, acc_id)
+
+            if not calls_ok and await _is_token_expired(acc_id):
+                logger.warning(
+                    f"Delta lane: account #{acc_id} ({subdomain}) token expired during calls sync; "
+                    "skipping tasks sync."
+                )
+                return
 
             async with AsyncSessionLocal() as tasks_session:
                 tasks_ok = await run_tasks_sync(tasks_session, acc_id)
@@ -205,8 +250,17 @@ async def delta_loop(
                         last_attempt.pop(stale_id, None)
                     now_mono = time.monotonic()
                     now_utc = datetime.now(timezone.utc)
+                    min_utc = datetime.min.replace(tzinfo=timezone.utc)
 
-                    for acc_info in accounts:
+                    def _delta_sort_key(a: dict) -> tuple:
+                        ls = a["last_synced_at"]
+                        if ls is not None and ls.tzinfo is None:
+                            ls = ls.replace(tzinfo=timezone.utc)
+                        return (last_attempt.get(a["id"], float("-inf")), ls or min_utc, a["id"])
+
+                    accounts_sorted = sorted(accounts, key=_delta_sort_key)
+
+                    for acc_info in accounts_sorted:
                         if stop_event.is_set() or len(inflight) >= SYNC_DELTA_CONCURRENCY:
                             break
                         acc_id = acc_info["id"]
@@ -250,7 +304,7 @@ async def delta_loop(
 
             await _sleep_or_stop(stop_event, DELTA_POLL_SECONDS)
     finally:
-        await _cancel_tasks(inflight)
+        await _drain_or_cancel_tasks(inflight, timeout=LANE_DRAIN_SECONDS)
         logger.info("Delta lane stopped.")
 
 
@@ -266,7 +320,12 @@ async def _run_backfill_account(
                 acc_fresh = (
                     await session.execute(select(Account).where(Account.id == acc_id))
                 ).scalar_one_or_none()
-                if not acc_fresh or acc_fresh.status != "connected" or acc_fresh.sync_status != "active":
+                if (
+                    not acc_fresh
+                    or acc_fresh.status != "connected"
+                    or acc_fresh.sync_status != "active"
+                    or acc_fresh.token_status == "expired"
+                ):
                     return
                 if not _should_retry_backfill(acc_fresh.backfill_status, acc_fresh.backfill_error_at):
                     return
@@ -302,7 +361,15 @@ async def backfill_loop(
                     accounts = await get_active_accounts(
                         backfill_statuses=("pending", "in_progress", "error")
                     )
-                    for acc_info in accounts:
+                    min_utc = datetime.min.replace(tzinfo=timezone.utc)
+
+                    def _backfill_sort_key(a: dict) -> tuple:
+                        err_at = a["backfill_error_at"]
+                        if err_at is not None and err_at.tzinfo is None:
+                            err_at = err_at.replace(tzinfo=timezone.utc)
+                        return (err_at or min_utc, a["id"])
+
+                    for acc_info in sorted(accounts, key=_backfill_sort_key):
                         if stop_event.is_set() or len(inflight) >= SYNC_BACKFILL_CONCURRENCY:
                             break
                         acc_id = acc_info["id"]
@@ -331,7 +398,7 @@ async def backfill_loop(
 
             await _sleep_or_stop(stop_event, BACKFILL_POLL_SECONDS)
     finally:
-        await _cancel_tasks(inflight)
+        await _drain_or_cancel_tasks(inflight, timeout=LANE_DRAIN_SECONDS)
         logger.info("Backfill lane stopped.")
 
 
@@ -367,7 +434,13 @@ async def run_pipelines_pass(
                     acc_fresh = (
                         await session.execute(select(Account).where(Account.id == acc_id))
                     ).scalar_one_or_none()
-                    if not acc_fresh or not acc_fresh.encrypted_token or acc_fresh.status != "connected":
+                    if (
+                        not acc_fresh
+                        or not acc_fresh.encrypted_token
+                        or acc_fresh.status != "connected"
+                        or acc_fresh.sync_status != "active"
+                        or acc_fresh.token_status == "expired"
+                    ):
                         last_pipeline_synced[acc_id] = time.monotonic()
                         continue
 
@@ -406,26 +479,12 @@ async def maintenance_loop(
     registry: AccountLockRegistry,
 ) -> None:
     last_pipeline_synced: dict[int, float] = {}
-    last_cleanup_mono: Optional[float] = None
 
-    logger.info("Maintenance lane started (pipelines every 60m, event cleanup every 24h).")
+    logger.info("Maintenance lane started (pipelines every 60m).")
     try:
         while not stop_event.is_set():
             try:
                 await run_pipelines_pass(stop_event, registry, last_pipeline_synced)
-
-                now_mono = time.monotonic()
-                if not stop_event.is_set() and (
-                    last_cleanup_mono is None or (now_mono - last_cleanup_mono) >= CLEANUP_INTERVAL_SECONDS
-                ):
-                    try:
-                        async with AsyncSessionLocal() as session:
-                            await cleanup_old_events(session, retention_days=30)
-                        last_cleanup_mono = time.monotonic()
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as e:
-                        logger.error(f"Error during scheduled cleanup of old events: {e}")
             except asyncio.CancelledError:
                 raise
             except Exception as e:
@@ -434,6 +493,78 @@ async def maintenance_loop(
             await _sleep_or_stop(stop_event, MAINTENANCE_POLL_SECONDS)
     finally:
         logger.info("Maintenance lane stopped.")
+
+
+async def cleanup_loop(stop_event: asyncio.Event) -> None:
+    last_cleanup_mono: Optional[float] = None
+    logger.info("Cleanup lane started (event cleanup every 24h).")
+    try:
+        while not stop_event.is_set():
+            now_mono = time.monotonic()
+            if last_cleanup_mono is None or (now_mono - last_cleanup_mono) >= CLEANUP_INTERVAL_SECONDS:
+                try:
+                    async with AsyncSessionLocal() as session:
+                        await cleanup_old_events(session, retention_days=30)
+                    last_cleanup_mono = time.monotonic()
+                except asyncio.CancelledError:
+                    raise
+                except Exception as e:
+                    logger.error(f"Error during scheduled cleanup of old events: {e}")
+
+            await _sleep_or_stop(stop_event, MAINTENANCE_POLL_SECONDS)
+    finally:
+        logger.info("Cleanup lane stopped.")
+
+
+async def _advisory_lock_heartbeat(
+    ac_conn,
+    stop_event: asyncio.Event,
+    lock_lost_event: asyncio.Event,
+) -> None:
+    classid = (CRM_SYNC_WORKER_ADVISORY_LOCK_ID >> 32) & 0xFFFFFFFF
+    objid = CRM_SYNC_WORKER_ADVISORY_LOCK_ID & 0xFFFFFFFF
+    try:
+        while not stop_event.is_set():
+            await _sleep_or_stop(stop_event, ADVISORY_LOCK_HEARTBEAT_SECONDS)
+            if stop_event.is_set():
+                break
+            try:
+                await ac_conn.execute(text("SELECT 1"))
+                held = (
+                    await ac_conn.execute(
+                        text(
+                            "SELECT 1 FROM pg_locks "
+                            "WHERE locktype = 'advisory' "
+                            "AND classid = :classid "
+                            "AND objid = :objid "
+                            "AND objsubid = 1 "
+                            "AND granted = true "
+                            "AND pid = pg_backend_pid() "
+                            "LIMIT 1"
+                        ),
+                        {"classid": classid, "objid": objid},
+                    )
+                ).scalar()
+                if not held:
+                    logger.critical(
+                        f"Lost PostgreSQL advisory lock {CRM_SYNC_WORKER_ADVISORY_LOCK_ID}! "
+                        "Initiating shutdown to prevent split-brain."
+                    )
+                    lock_lost_event.set()
+                    stop_event.set()
+                    return
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.critical(
+                    f"Advisory lock heartbeat failed for lock {CRM_SYNC_WORKER_ADVISORY_LOCK_ID}: {e}. "
+                    "Initiating shutdown to prevent split-brain."
+                )
+                lock_lost_event.set()
+                stop_event.set()
+                return
+    except asyncio.CancelledError:
+        raise
 
 
 async def run_worker() -> None:
@@ -454,6 +585,8 @@ async def run_worker() -> None:
     lock_conn = None
     ac_conn = None
     lock_acquired = False
+    lock_lost_event = asyncio.Event()
+    heartbeat_task: Optional[asyncio.Task] = None
     try:
         while not stop_event.is_set() and not lock_acquired:
             try:
@@ -500,20 +633,41 @@ async def run_worker() -> None:
         )
 
         registry = AccountLockRegistry()
+        heartbeat_task = asyncio.create_task(
+            _advisory_lock_heartbeat(ac_conn, stop_event, lock_lost_event),
+            name="advisory_lock_heartbeat",
+        )
         bg_tasks = [
             asyncio.create_task(backfill_loop(stop_event, registry), name="backfill_lane"),
             asyncio.create_task(delta_loop(stop_event, registry), name="delta_lane"),
             asyncio.create_task(maintenance_loop(stop_event, registry), name="maintenance_lane"),
+            asyncio.create_task(cleanup_loop(stop_event), name="cleanup_lane"),
         ]
 
         try:
             await stop_event.wait()
         finally:
-            for task in bg_tasks:
-                task.cancel()
-            await asyncio.gather(*bg_tasks, return_exceptions=True)
+            pending_bg = {t for t in bg_tasks if not t.done()}
+            if pending_bg:
+                _, still_pending = await asyncio.wait(
+                    pending_bg, timeout=GRACEFUL_SHUTDOWN_DRAIN_SECONDS
+                )
+                if still_pending:
+                    logger.warning(
+                        f"Graceful drain timeout ({GRACEFUL_SHUTDOWN_DRAIN_SECONDS}s) reached; "
+                        f"cancelling {len(still_pending)} remaining lane task(s)..."
+                    )
+                    for task in still_pending:
+                        task.cancel()
+                    await asyncio.gather(*still_pending, return_exceptions=True)
+            if heartbeat_task is not None and not heartbeat_task.done():
+                heartbeat_task.cancel()
+                await asyncio.gather(heartbeat_task, return_exceptions=True)
     finally:
-        if lock_acquired and ac_conn is not None:
+        if heartbeat_task is not None and not heartbeat_task.done():
+            heartbeat_task.cancel()
+            await asyncio.gather(heartbeat_task, return_exceptions=True)
+        if lock_acquired and not lock_lost_event.is_set() and ac_conn is not None:
             try:
                 await asyncio.shield(
                     ac_conn.execute(

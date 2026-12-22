@@ -206,13 +206,15 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                     await session.commit()
                     return False
 
-                embedded = (data.get("_embedded") or {}) if isinstance(data, dict) else {}
-                items = embedded.get("leads") or []
+                raw_embedded = data.get("_embedded") if isinstance(data, dict) else None
+                embedded = raw_embedded if isinstance(raw_embedded, dict) else {}
+                raw_items = embedded.get("leads")
+                items = raw_items if isinstance(raw_items, list) else []
                 if not items:
                     break
 
                 # Loop detection
-                current_first_id = items[0].get("id") if items else None
+                current_first_id = items[0].get("id") if (items and isinstance(items[0], dict)) else None
                 if current_first_id and current_first_id == last_leads_first_id:
                     logger.warning(f"Backfill: detected pagination loop on page {page} for account {account_id}. Breaking.")
                     leads_truncated = True
@@ -266,9 +268,13 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
             select(func.min(Lead.crm_created_at)).where(Lead.account_id == account_id)
         )
         min_created = min_lead_time_res.scalar()
+        if min_created is not None and min_created.tzinfo is None:
+            min_created = min_created.replace(tzinfo=timezone.utc)
         now_utc = datetime.now(timezone.utc)
 
         start_time = min_created - timedelta(days=1) if min_created else now_utc - timedelta(days=365)
+        if start_time.tzinfo is None:
+            start_time = start_time.replace(tzinfo=timezone.utc)
         window_from = int(start_time.timestamp())
         if cursor.get("stage") == "events" and cursor.get("window_from"):
             window_from = max(window_from, int(cursor["window_from"]))
@@ -295,7 +301,7 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                     method="GET",
                     path="/api/v4/events",
                     params={
-                        "filter[type]": "lead_status_changed,lead_deleted,lead_restored",
+                        "filter[type][]": ["lead_status_changed", "lead_deleted", "lead_restored"],
                         "filter[created_at][from]": window_from,
                         "filter[created_at][to]": window_to,
                         "page": page,
@@ -330,13 +336,15 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                     await session.commit()
                     return False
 
-                embedded = (data.get("_embedded") or {}) if isinstance(data, dict) else {}
-                items = embedded.get("events") or []
+                raw_embedded = data.get("_embedded") if isinstance(data, dict) else None
+                embedded = raw_embedded if isinstance(raw_embedded, dict) else {}
+                raw_items = embedded.get("events")
+                items = raw_items if isinstance(raw_items, list) else []
                 if not items:
                     break
 
                 # Loop detection
-                current_first_id = items[0].get("id") if items else None
+                current_first_id = items[0].get("id") if (items and isinstance(items[0], dict)) else None
                 if current_first_id and current_first_id == last_events_first_id:
                     logger.warning(f"Backfill events: detected pagination loop on page {page} for account {account_id}. Breaking.")
                     events_truncated = True
@@ -345,6 +353,8 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                 last_events_first_id = current_first_id
 
                 for ev in items:
+                    if not isinstance(ev, dict):
+                        continue
                     entity_id = ev.get("entity_id")
                     if entity_id is not None:
                         event_groups[entity_id].append(ev)
@@ -374,8 +384,11 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
                     )
                     await session.commit()
 
-                links = data.get("_links", {})
-                if len(items) < 100 or not links.get("next", {}).get("href"):
+                raw_links = data.get("_links") if isinstance(data, dict) else None
+                links = raw_links if isinstance(raw_links, dict) else {}
+                raw_next = links.get("next")
+                next_href = raw_next.get("href") if isinstance(raw_next, dict) else None
+                if len(items) < 100 or not next_href:
                     break
                 page += 1
 
@@ -468,17 +481,24 @@ async def run_backfill(session: AsyncSession, account_id: int) -> bool:
             logger.warning(f"Account {account_id}: {backfill_err_msg}")
 
         # 5. Mark backfill complete (leads+events succeeded; incomplete calls/tasks remain eligible for delta retry)
+        # Re-read token_status so we never overwrite 'expired' set by calls_sync/tasks_sync.
+        current_token_status = (
+            await session.execute(select(Account.token_status).where(Account.id == account_id))
+        ).scalar_one_or_none()
+        done_values = {
+            "backfill_status": "done",
+            "backfill_error": backfill_err_msg,
+            "backfill_error_at": backfill_err_at,
+            "backfill_cursor": None,
+            "last_synced_at": now_utc,
+        }
+        if not partial_errors and current_token_status != "expired":
+            done_values["token_status"] = "active"
+
         await session.execute(
             update(Account)
             .where(Account.id == account_id)
-            .values(
-                backfill_status="done",
-                backfill_error=backfill_err_msg,
-                backfill_error_at=backfill_err_at,
-                backfill_cursor=None,
-                last_synced_at=now_utc,
-                token_status="active",
-            )
+            .values(**done_values)
         )
         await session.commit()
         logger.info(
