@@ -13,6 +13,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import ToggleSwitch from '../../../components/ai_settings/ToggleSwitch';
 import { telegramBotsApi, TgTopicDto } from '../api/telegramBots.api';
 
 interface TopicsSectionProps {
@@ -160,10 +161,10 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
       )}
 
       {/* Connect command card */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-3">
+      <div className="ui-card p-5 space-y-3">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
               {lang === 'uz' ? 'Guruh yoki mavzuni ulash' : 'Подключение группы или топика'}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
@@ -177,7 +178,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
               type="button"
               onClick={() => pollMut.mutate()}
               disabled={pollMut.isPending}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-600 hover:bg-sky-700 text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw size={13} className={pollMut.isPending ? 'animate-spin' : ''} />
               <span>{lang === 'uz' ? 'Yangilash' : 'Обновить'}</span>
@@ -186,7 +187,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
               type="button"
               onClick={() => regenMut.mutate()}
               disabled={regenMut.isPending}
-              className="px-3 py-1.5 rounded-xl text-xs font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
+              className="h-8 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700/80 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 cursor-pointer"
               title={lang === 'uz' ? 'Kodni yangilash' : 'Сгенерировать новый код'}
             >
               <RotateCcw size={13} />
@@ -195,14 +196,14 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl px-3.5 py-2.5">
-          <code className="text-sm font-mono font-semibold text-sky-700 dark:text-sky-300 flex-1 break-all">
+        <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200/80 dark:border-slate-700/80 rounded-lg px-3.5 py-2.5">
+          <code className="text-sm font-mono font-semibold text-indigo-700 dark:text-indigo-300 flex-1 break-all">
             {fullCmd || '...'}
           </code>
           <button
             type="button"
             onClick={handleCopy}
-            className="px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5 hover:bg-slate-100 cursor-pointer shrink-0"
+            className="h-8 px-3 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 text-xs font-medium flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
           >
             {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
             <span>{copied ? (lang === 'uz' ? 'Nusxalandi' : 'Скопировано') : (lang === 'uz' ? 'Nusxalash' : 'Копировать')}</span>
@@ -210,7 +211,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
         </div>
 
         {pollMsg && (
-          <div className="text-xs text-sky-700 dark:text-sky-300 bg-sky-50 dark:bg-sky-950/40 px-3 py-2 rounded-xl">
+          <div className="text-xs text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/40 border border-indigo-200/70 dark:border-indigo-900/50 px-3 py-2 rounded-lg">
             {pollMsg}
           </div>
         )}
@@ -290,9 +291,9 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
       )}
 
       {/* Active topics */}
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 space-y-4">
-        <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white">
-          <MessageSquare size={16} className="text-sky-600" />
+      <div className="ui-card p-5 space-y-4">
+        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+          <MessageSquare size={16} className="text-indigo-600 dark:text-indigo-400" />
           <span>{lang === 'uz' ? `Ulangan mavzular (${activeTopics.length})` : `Активные топики (${activeTopics.length})`}</span>
         </div>
 
@@ -305,7 +306,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
             {activeTopics.map((t) => (
               <div
                 key={t.id}
-                className="flex flex-wrap items-center justify-between gap-3 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-3 border border-slate-200/80 dark:border-slate-800 rounded-lg px-4 py-3"
               >
                 <div className="text-xs space-y-0.5 flex-1 min-w-[200px]">
                   {editingId === t.id ? (
@@ -317,19 +318,19 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') e.preventDefault();
                         }}
-                        className="px-2.5 py-1 text-xs rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+                        className="ui-control px-2.5 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
                       />
                       <button
                         type="button"
                         onClick={() => updateTopicMut.mutate({ id: t.id, data: { topicName: editingName } })}
-                        className="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-xs font-semibold cursor-pointer"
+                        className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium cursor-pointer"
                       >
                         OK
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="px-2 py-1 text-slate-500 cursor-pointer"
+                        className="h-8 px-2.5 text-slate-500 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
                       >
                         {lang === 'uz' ? 'Bekor' : 'Отмена'}
                       </button>
@@ -341,7 +342,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                         setEditingId(t.id);
                         setEditingName(t.topicName);
                       }}
-                      className="font-bold text-slate-900 dark:text-white hover:text-sky-600 cursor-pointer text-left"
+                      className="font-semibold text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 cursor-pointer text-left"
                       title={lang === 'uz' ? 'Nomini o‘zgartirish' : 'Нажмите, чтобы переименовать'}
                     >
                       {t.topicName}
@@ -353,19 +354,19 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
-                    <input
-                      type="checkbox"
+                  <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                    <ToggleSwitch
+                      size="sm"
                       checked={t.isActive}
-                      onChange={(e) => updateTopicMut.mutate({ id: t.id, data: { isActive: e.target.checked } })}
-                      className="rounded border-slate-300 text-sky-600"
+                      label={t.topicName}
+                      onChange={(checked) => updateTopicMut.mutate({ id: t.id, data: { isActive: checked } })}
                     />
-                    <span>{t.isActive ? (lang === 'uz' ? 'Faol' : 'Вкл') : (lang === 'uz' ? 'O‘ch' : 'Выкл')}</span>
-                  </label>
+                    <span className="w-8">{t.isActive ? (lang === 'uz' ? 'Faol' : 'Вкл') : (lang === 'uz' ? 'O‘ch' : 'Выкл')}</span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => deleteTopicMut.mutate(t.id)}
-                    className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
                   >
                     <Trash2 size={14} />
                   </button>
@@ -377,7 +378,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
 
         {/* Manual add topic */}
         <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
-          <div className="text-[11px] font-semibold text-slate-500">
+          <div className="text-[11px] font-medium text-slate-500">
             {lang === 'uz' ? 'Qo‘lda mavzu qo‘shish' : 'Добавить топик вручную'}
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
@@ -389,7 +390,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                 if (e.key === 'Enter') e.preventDefault();
               }}
               placeholder="chat_id (-100...)"
-              className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+              className="ui-control px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
             />
             <input
               type="text"
@@ -399,7 +400,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                 if (e.key === 'Enter') e.preventDefault();
               }}
               placeholder={lang === 'uz' ? 'thread_id (ixtiyoriy)' : 'thread_id (необяз.)'}
-              className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+              className="ui-control px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
             />
             <input
               type="text"
@@ -409,13 +410,13 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                 if (e.key === 'Enter') e.preventDefault();
               }}
               placeholder={lang === 'uz' ? 'Mavzu nomi' : 'Название топика'}
-              className="px-3 py-1.5 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800"
+              className="ui-control px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
             />
             <button
               type="button"
               onClick={() => addTopicMut.mutate()}
               disabled={!mChatId.trim() || addTopicMut.isPending}
-              className="px-3 py-1.5 rounded-xl bg-slate-900 dark:bg-sky-600 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+              className="h-9 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <Plus size={13} />
               <span>{lang === 'uz' ? 'Qo‘shish' : 'Добавить'}</span>

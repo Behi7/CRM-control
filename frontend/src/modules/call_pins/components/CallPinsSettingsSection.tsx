@@ -8,6 +8,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import ToggleSwitch from '../../../components/ai_settings/ToggleSwitch';
 import type {
   CallPinOutputLanguage,
   CallPinPreset,
@@ -160,8 +161,8 @@ export default function CallPinsSettingsSection({
 
   if (isLoading) {
     return (
-      <div className="p-8 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 flex items-center justify-center gap-2 text-slate-500">
-        <Loader2 size={18} className="animate-spin text-purple-600" />
+      <div className="ui-card p-8 flex items-center justify-center gap-2 text-slate-500">
+        <Loader2 size={18} className="animate-spin text-indigo-600" />
         <span className="text-xs">{isUz ? 'Yuklanmoqda...' : 'Загрузка параметров...'}</span>
       </div>
     );
@@ -183,11 +184,11 @@ export default function CallPinsSettingsSection({
   return (
     <div className="space-y-5">
       {/* Core parameters card */}
-      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-4">
+      <div className="ui-card p-5 space-y-4">
         {/* Auto-post toggle switch */}
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
               {isUz ? 'AmoCRMga avtoyozish' : 'Автоматическая запись в AmoCRM'}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -196,29 +197,19 @@ export default function CallPinsSettingsSection({
                 : 'Сразу добавлять готовый итог звонка примечанием в карточку сделки через Fast Bridge'}
             </div>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={autoPostToCrm}
-            onClick={() => onAutoPostToCrmChange(!autoPostToCrm)}
-            className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${
-              autoPostToCrm ? 'bg-purple-600' : 'bg-slate-300 dark:bg-slate-700'
-            }`}
-          >
-            <span
-              className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-sm transition duration-200 ${
-                autoPostToCrm ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
+          <ToggleSwitch
+            checked={autoPostToCrm}
+            onChange={onAutoPostToCrmChange}
+            label={isUz ? 'AmoCRMga avtoyozish' : 'Автоматическая запись в AmoCRM'}
+          />
         </div>
 
-        <div className="border-t border-slate-200/80 dark:border-slate-700/70 pt-4 space-y-2">
-          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300">
-            <Globe size={14} className="text-purple-600 dark:text-purple-400" />
+        <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 space-y-2">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <Globe size={14} className="text-indigo-600 dark:text-indigo-400" />
             <span>{isUz ? 'Xulosa tili' : 'Язык готового итога'}</span>
           </div>
-          <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-200/70 dark:bg-slate-900/60 rounded-xl">
+          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
             {(
               [
                 { id: 'auto', label: 'Auto (RU / UZ)' },
@@ -230,9 +221,9 @@ export default function CallPinsSettingsSection({
                 key={opt.id}
                 type="button"
                 onClick={() => handleOutputLanguageSelect(opt.id)}
-                className={`py-1.5 px-2.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`h-8 px-2.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
                   outputLanguage === opt.id
-                    ? 'bg-white dark:bg-slate-800 text-purple-700 dark:text-purple-300 shadow-xs border border-slate-200/80 dark:border-slate-700'
+                    ? 'bg-indigo-600 text-white shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
                 }`}
               >
@@ -249,7 +240,7 @@ export default function CallPinsSettingsSection({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isUz ? 'Minimal davomiylik (soniya)' : 'Мин. длительность звонка (сек)'}
             </label>
             <input
@@ -258,11 +249,11 @@ export default function CallPinsSettingsSection({
               max={600}
               value={minDurationSec}
               onChange={(e) => onMinDurationSecChange(Number(e.target.value))}
-              className="w-full p-2.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-purple-500 focus:outline-none tabular-nums"
+              className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none tabular-nums"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isUz ? 'AI model (ixtiyoriy)' : 'Модель Gemini (необязательно)'}
             </label>
             <input
@@ -270,25 +261,25 @@ export default function CallPinsSettingsSection({
               value={aiModel}
               onChange={(e) => onAiModelChange(e.target.value)}
               placeholder={`${isUz ? 'Standart' : 'По умолчанию'}: ${effectiveAiModel || 'gemini-2.5-flash'}`}
-              className="w-full p-2.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-purple-500 focus:outline-none"
+              className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
             />
           </div>
         </div>
       </div>
 
       {/* Niche presets */}
-      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
-        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100">
-          <Sparkles size={14} className="text-purple-600 dark:text-purple-400" />
+      <div className="ui-card p-5 space-y-3">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100">
+          <Sparkles size={14} className="text-indigo-600 dark:text-indigo-400" />
           <span>{isUz ? 'Soha shablonlari (1 bosishda)' : 'Нишевые пресеты (в 1 клик)'}</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2">
           {presets.map((preset) => (
             <button
               key={preset.key}
               type="button"
               onClick={() => handleApplyPreset(preset)}
-              className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:border-purple-400 dark:hover:border-purple-500 text-left transition-colors cursor-pointer space-y-1"
+              className="p-2.5 rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-slate-50/50 dark:bg-slate-800/40 hover:border-indigo-400 dark:hover:border-indigo-500 text-left transition-colors cursor-pointer space-y-1"
             >
               <div className="text-xs font-semibold text-slate-900 dark:text-white">
                 {isUz ? preset.nameUz : preset.nameRu}
@@ -296,7 +287,7 @@ export default function CallPinsSettingsSection({
               <div className="text-[10px] text-slate-500 dark:text-slate-400 line-clamp-2 leading-snug">
                 {isUz ? preset.descriptionUz : preset.descriptionRu}
               </div>
-              <div className="text-[10px] font-medium text-purple-600 dark:text-purple-400 tabular-nums">
+              <div className="text-[10px] font-medium text-indigo-600 dark:text-indigo-400 tabular-nums">
                 {preset.fields.length} {isUz ? 'maydon' : 'полей'}
               </div>
             </button>
@@ -305,15 +296,15 @@ export default function CallPinsSettingsSection({
       </div>
 
       {/* Template fields & extra prompt */}
-      <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-3">
+      <div className="ui-card p-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
-          <h4 className="text-xs font-bold text-slate-800 dark:text-slate-100">
+          <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
             {isUz ? 'Xulosa maydonlari' : 'Поля шаблона итога'}
           </h4>
           <button
             type="button"
             onClick={handleAddField}
-            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white dark:bg-slate-800 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-50 dark:hover:bg-purple-950/40 inline-flex items-center gap-1 cursor-pointer"
+            className="h-7 px-2.5 rounded-lg text-[11px] font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1 cursor-pointer"
           >
             <Plus size={12} />
             <span>{isUz ? "Maydon qo'shish" : 'Добавить поле'}</span>
@@ -324,28 +315,28 @@ export default function CallPinsSettingsSection({
           {templateFields.map((field) => (
             <div
               key={field._uid}
-              className="grid grid-cols-1 md:grid-cols-12 gap-2 p-2 rounded-lg bg-white dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700/80 items-center"
+              className="grid grid-cols-1 md:grid-cols-12 gap-2 p-2 rounded-lg bg-slate-50/70 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/70 items-center"
             >
               <input
                 type="text"
                 value={field.key}
                 onChange={(e) => handleUpdateField(field._uid, { key: e.target.value })}
                 placeholder="key"
-                className="md:col-span-2 px-2 py-1.5 rounded-md text-xs font-mono border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                className="ui-control md:col-span-2 px-2.5 font-mono text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
               />
               <input
                 type="text"
                 value={field.label}
                 onChange={(e) => handleUpdateField(field._uid, { label: e.target.value })}
                 placeholder={isUz ? 'Nomi' : 'Название'}
-                className="md:col-span-3 px-2 py-1.5 rounded-md text-xs border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                className="ui-control md:col-span-3 px-2.5 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
               />
               <input
                 type="text"
                 value={field.instruction || ''}
                 onChange={(e) => handleUpdateField(field._uid, { instruction: e.target.value })}
                 placeholder={isUz ? "AI uchun qisqa yo'riqnoma..." : 'Подсказка для AI (что извлечь)...'}
-                className="md:col-span-6 px-2 py-1.5 rounded-md text-xs border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-purple-500"
+                className="ui-control md:col-span-6 px-2.5 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
               />
               <div className="md:col-span-1 flex justify-end">
                 <button
@@ -361,7 +352,7 @@ export default function CallPinsSettingsSection({
         </div>
 
         <div className="pt-1">
-          <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
             {isUz ? "Qo'shimcha ko'rsatmalar (RU/UZ/EN)" : 'Дополнительные правила для AI (RU/UZ/EN)'}
           </label>
           <textarea
@@ -373,7 +364,7 @@ export default function CallPinsSettingsSection({
                 ? "Masalan: narxlarni doim AQSh dollarida ko'rsatish, menejer ismini yozish..."
                 : 'Например: всегда указывать валюту, фиксировать срок рассрочки и номер филиала...'
             }
-            className="w-full p-2.5 rounded-lg text-xs border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-purple-500 focus:outline-none resize-y"
+            className="w-full p-2.5 rounded-lg text-xs border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none resize-y"
           />
         </div>
       </div>

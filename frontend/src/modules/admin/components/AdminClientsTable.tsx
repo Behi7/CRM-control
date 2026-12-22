@@ -332,8 +332,8 @@ export default function AdminClientsTable({
                           onClick={() => onOpenAi({ id: a.id, subdomain: a.subdomain })}
                           title={
                             a.aiEnabled
-                              ? (isUz ? 'AI faol (sozlash)' : 'ИИ активен (настройки)')
-                              : (isUz ? 'AI ulash' : 'Подключить ИИ')
+                              ? (isUz ? 'Modullar sozlamalari (AI faol)' : 'Настройки модулей (ИИ активен)')
+                              : (isUz ? 'Modullar sozlamalari' : 'Настройки модулей')
                           }
                           className="w-8 h-8 rounded-lg flex items-center justify-center bg-slate-50 hover:bg-indigo-50 dark:bg-slate-800 dark:hover:bg-indigo-950/60 text-indigo-600 dark:text-indigo-400 border border-slate-200/80 dark:border-slate-700/80 transition-colors cursor-pointer relative"
                         >
