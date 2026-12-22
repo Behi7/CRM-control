@@ -33,6 +33,7 @@ import CallPinsSettingsSection, {
   type CallPinEditableField,
 } from '../modules/call_pins/components/CallPinsSettingsSection';
 import { callPinsApi, type CallPinOutputLanguage } from '../modules/call_pins/api/callPins.api';
+import ModalPortal from '../shared/components/ModalPortal';
 
 interface AiSettingsModalProps {
   accountId: number;
@@ -553,7 +554,8 @@ export default function AiSettingsModal({
   const pipelines = pipelinesQuery.data?.items || [];
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-hidden">
+    <ModalPortal>
+    <div className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-hidden">
       <div className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-5xl xl:max-w-6xl h-[92vh] max-h-[880px] flex flex-col border border-slate-200 dark:border-slate-800 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
         {/* Header */}
         <div className="px-6 py-4 bg-gradient-to-r from-purple-700 to-indigo-700 text-white flex justify-between items-center shrink-0">
@@ -1572,5 +1574,6 @@ export default function AiSettingsModal({
         )}
       </div>
     </div>
+    </ModalPortal>
   );
 }

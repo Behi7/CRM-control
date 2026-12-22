@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, AlertTriangle, Check, Copy, Loader2, RefreshCw, Webhook, X } from 'lucide-react';
 import { adminApi } from '@/api/client';
 import { useLanguage } from '@/i18n/LanguageContext';
+import ModalPortal from '@/shared/components/ModalPortal';
 
 interface AccountWebhookModalProps {
   account: { id: number; subdomain: string };
@@ -82,12 +83,13 @@ export default function AccountWebhookModal({ account, onClose }: AccountWebhook
   };
 
   return (
+    <ModalPortal>
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150"
+      className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto animate-in fade-in duration-150"
       onClick={onClose}
     >
       <div
-        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden my-auto animate-in zoom-in-95 duration-150"
+        className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-2xl max-w-xl w-full overflow-hidden my-auto animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-slate-50/70 dark:bg-slate-800/40">
@@ -235,5 +237,6 @@ export default function AccountWebhookModal({ account, onClose }: AccountWebhook
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 }

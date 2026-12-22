@@ -13,6 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import ModalPortal from '../../../shared/components/ModalPortal';
 import { telegramBotsApi } from '../api/telegramBots.api';
 
 interface GlobalTelegramBotModalProps {
@@ -114,8 +115,9 @@ export default function GlobalTelegramBotModal({ onClose }: GlobalTelegramBotMod
   const allowed = allowedQuery.data || [];
 
   return (
+    <ModalPortal>
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-hidden"
+      className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-5 overflow-hidden"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -349,5 +351,6 @@ export default function GlobalTelegramBotModal({ onClose }: GlobalTelegramBotMod
         </div>
       </div>
     </div>
+    </ModalPortal>
   );
 }

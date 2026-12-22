@@ -886,7 +886,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
           />
         </div>
 
-        <div className="relative z-10 min-h-full">
+        <div className="relative min-h-full">
           {children}
         </div>
       </div>
