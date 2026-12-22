@@ -62,3 +62,6 @@ call/
 frontend/public/logo.png
 frontend/src/assets/
 frontend/src/vite-env.d.ts
+
+# CodeGraph local index
+.codegraph/
