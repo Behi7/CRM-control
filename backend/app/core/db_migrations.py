@@ -10,6 +10,7 @@ SCALE_MIGRATION_STATEMENTS: tuple[str, ...] = (
     "ALTER TABLE crm_outbox ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMPTZ NULL",
     "CREATE TABLE IF NOT EXISTS crm_rate_limits (domain VARCHAR(255) PRIMARY KEY, next_allowed_at TIMESTAMPTZ NOT NULL DEFAULT NOW())",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_crm_webhook_events_account_dedup ON crm_webhook_events (account_id, dedup_key) WHERE dedup_key IS NOT NULL AND status IN ('pending', 'processing', 'retry')",
+    "CREATE INDEX IF NOT EXISTS idx_crm_webhook_events_acc_dedup_processed ON crm_webhook_events (account_id, dedup_key, processed_at DESC) WHERE dedup_key IS NOT NULL AND status = 'processed'",
     "CREATE INDEX IF NOT EXISTS idx_leads_acc_status_closed ON leads (account_id, status, crm_closed_at)",
     "CREATE INDEX IF NOT EXISTS idx_leads_acc_eff_closed ON leads (account_id, COALESCE(crm_closed_at, crm_created_at))",
     "CREATE INDEX IF NOT EXISTS idx_deal_anomaly_audits_acc_lead ON deal_anomaly_audits (account_id, lead_id)",

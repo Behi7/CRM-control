@@ -163,17 +163,21 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
   };
 
   const outboxBadge = (pin: CallPinItem) => {
-    const st = pin.outboxStatus;
-    if (!st && !pin.externalNoteId) return null;
+    const st = pin.outboxStatus || (pin.externalNoteId ? 'sent' : null);
+    if (!st) return null;
     const cls =
       st === 'sent'
         ? 'bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border-sky-200/80 dark:border-sky-800/70'
+        : st === 'ambiguous'
+        ? 'bg-orange-50 dark:bg-orange-950/50 text-orange-700 dark:text-orange-300 border-orange-200/80 dark:border-orange-800/70'
         : st === 'failed'
         ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/70'
         : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/70';
     const label =
       st === 'sent'
         ? `${isUz ? 'CRM: Yuborildi' : 'CRM: Записано'}${pin.externalNoteId ? ` #${pin.externalNoteId}` : ''}`
+        : st === 'ambiguous'
+        ? isUz ? 'CRM: Tekshirish kerak' : 'CRM: Требует проверки'
         : st === 'failed'
         ? isUz ? 'CRM: Xato' : 'CRM: Ошибка'
         : st === 'retry'
@@ -384,7 +388,7 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
                       >
                         <Send size={12} />
                         <span>
-                          {pin.outboxStatus === 'sent'
+                          {pin.outboxStatus === 'sent' || pin.outboxStatus === 'ambiguous'
                             ? isUz ? 'Qayta yuborish' : 'Переотправить'
                             : isUz ? 'CRMga yuborish' : 'Отправить в CRM'}
                         </span>

@@ -90,8 +90,10 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@postgres:5432/amocrm_analytics
       TOKEN_ENCRYPTION_KEY: ${TOKEN_ENCRYPTION_KEY}
       AMO_CRM_RATE_LIMIT_RPS: "3"
-      DB_POOL_SIZE: "4"
-      DB_MAX_OVERFLOW: "6"
+      DB_POOL_SIZE: "6"
+      DB_MAX_OVERFLOW: "10"
+      FAST_INBOUND_CONCURRENCY: "3"
+      FAST_OUTBOX_CONCURRENCY: "2"
     volumes:
       - ./crm_sync:/app
     healthcheck:

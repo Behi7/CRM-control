@@ -419,7 +419,7 @@ class CrmOutbox(Base):
     lead_id = Column(Integer, ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
     idempotency_key = Column(Text, unique=True, nullable=False)
     payload = Column(JSONB, nullable=False)
-    status = Column(Text, nullable=False, default="pending")
+    status = Column(Text, nullable=False, default="pending")  # pending | processing | sent | retry | failed | ambiguous
     attempts = Column(Integer, nullable=False, default=0)
     max_attempts = Column(Integer, nullable=False, default=5)
     next_retry_at = Column(DateTime(timezone=True), nullable=True)

@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.models import (
     Lead, Pipeline, Stage, AmoUser, Tag, LeadTag,
     LeadStageHistory, LeadStageSkip, ProcessedCrmEvent,
-    CrmWebhookEvent, CrmOutbox,
+    CrmWebhookEvent, CrmOutbox, CallPin,
 )
 from app.core.crm_client import crm_client
 
@@ -1080,13 +1080,24 @@ async def cleanup_old_events(
     if webhook_deleted > 0:
         logger.info(f"Cleaned up {webhook_deleted} old crm_webhook_events rows (retention={retention_days}d)")
 
-    # Prune completed outbox rows (sent/failed) using sargable predicates
+    # Prune completed outbox rows (sent/failed) using sargable predicates.
+    # Note: 'ambiguous' rows are intentionally retained for manual review.
+    pending_pin_link = (
+        select(CallPin.id)
+        .where(
+            CallPin.outbox_id == CrmOutbox.id,
+            CallPin.external_note_id.is_(None),
+            CrmOutbox.external_result_id.is_not(None),
+        )
+        .exists()
+    )
     outbox_deleted = 0
     while True:
         ob_subq = (
             select(CrmOutbox.id)
             .where(
                 CrmOutbox.status.in_(("sent", "failed")),
+                ~pending_pin_link,
                 or_(
                     CrmOutbox.updated_at < cutoff,
                     and_(CrmOutbox.updated_at.is_(None), CrmOutbox.created_at < cutoff),

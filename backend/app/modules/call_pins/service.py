@@ -585,20 +585,28 @@ async def _enqueue_pin_outbox(
         idem_key = f"{idem_key}:{manual_suffix}"
 
     existing = (
-        await session.execute(select(CrmOutbox).where(CrmOutbox.idempotency_key == idem_key))
+        await session.execute(
+            select(CrmOutbox)
+            .where(CrmOutbox.idempotency_key == idem_key)
+            .with_for_update()
+        )
     ).scalar_one_or_none()
     if existing:
+        should_notify = False
         if existing.status == "failed" and manual_suffix is None:
             existing.status = "pending"
             existing.attempts = 0
             existing.next_retry_at = None
             existing.last_error = None
+            existing.processing_started_at = None
             existing.updated_at = datetime.now(timezone.utc)
+            should_notify = True
         pin.outbox_id = existing.id
-        await session.execute(
-            text("SELECT pg_notify('crm_outbox_new', :p)"),
-            {"p": json.dumps({"outbox_id": existing.id, "account_id": pin.account_id})},
-        )
+        if should_notify:
+            await session.execute(
+                text("SELECT pg_notify('crm_outbox_new', :p)"),
+                {"p": json.dumps({"outbox_id": existing.id, "account_id": pin.account_id})},
+            )
         return existing
 
     now = datetime.now(timezone.utc)
@@ -647,6 +655,10 @@ async def serialize_pin(session: AsyncSession, pin: CallPin) -> Dict[str, Any]:
         ).first()
         if ob_row:
             outbox_status, outbox_result_id = ob_row
+        elif pin.external_note_id:
+            outbox_status = "sent"
+    elif pin.external_note_id:
+        outbox_status = "sent"
 
     call_dir = None
     call_dur = None
@@ -896,7 +908,9 @@ async def push_pin_to_crm(
 ) -> Tuple[CallPin, CrmOutbox]:
     pin = (
         await session.execute(
-            select(CallPin).where(CallPin.id == pin_id, CallPin.account_id == account_id)
+            select(CallPin)
+            .where(CallPin.id == pin_id, CallPin.account_id == account_id)
+            .with_for_update()
         )
     ).scalar_one_or_none()
     if not pin:
@@ -915,13 +929,18 @@ async def push_pin_to_crm(
     manual_suffix = None
     if pin.outbox_id:
         prev_outbox = (
-            await session.execute(select(CrmOutbox).where(CrmOutbox.id == pin.outbox_id))
+            await session.execute(
+                select(CrmOutbox)
+                .where(CrmOutbox.id == pin.outbox_id)
+                .with_for_update()
+            )
         ).scalar_one_or_none()
         if prev_outbox and prev_outbox.status in ("failed", "retry"):
             prev_outbox.status = "pending"
             prev_outbox.attempts = 0
             prev_outbox.next_retry_at = None
             prev_outbox.last_error = None
+            prev_outbox.processing_started_at = None
             prev_outbox.payload = {"text": pin.formatted_note}
             prev_outbox.updated_at = datetime.now(timezone.utc)
             await session.execute(
@@ -930,7 +949,9 @@ async def push_pin_to_crm(
             )
             await session.commit()
             return pin, prev_outbox
-        if prev_outbox and prev_outbox.status == "sent":
+        if prev_outbox and prev_outbox.status in ("pending", "processing"):
+            return pin, prev_outbox
+        if prev_outbox and prev_outbox.status in ("sent", "ambiguous"):
             manual_suffix = f"manual:{int(time.time())}"
 
     outbox = await _enqueue_pin_outbox(session, pin, lead, manual_suffix=manual_suffix)
@@ -1044,6 +1065,25 @@ async def _process_one_candidate(call_id: int, sem: asyncio.Semaphore) -> None:
             )
 
 
+async def _reconcile_pin_external_notes() -> int:
+    async with AsyncSessionLocal() as session:
+        res = await session.execute(
+            text("""
+                UPDATE call_pins cp
+                SET external_note_id = o.external_result_id,
+                    updated_at = NOW()
+                FROM crm_outbox o
+                WHERE cp.outbox_id = o.id
+                  AND o.status = 'sent'
+                  AND o.external_result_id IS NOT NULL
+                  AND btrim(o.external_result_id) <> ''
+                  AND cp.external_note_id IS DISTINCT FROM o.external_result_id
+            """)
+        )
+        await session.commit()
+        return int(res.rowcount or 0)
+
+
 async def call_pins_background_worker() -> None:
     """Independent background worker generating AI Call Pins from raw call recordings."""
     wakeup = asyncio.Event()
@@ -1052,6 +1092,15 @@ async def call_pins_background_worker() -> None:
     logger.info("CallPins Background Worker started in Backend.")
     try:
         while True:
+            try:
+                reconciled = await _reconcile_pin_external_notes()
+                if reconciled > 0:
+                    logger.info(f"CallPins reconciled external_note_id for {reconciled} pin(s).")
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.warning(f"CallPins external_note_id reconcile error: {e}")
+
             try:
                 cand_ids = await _find_candidate_call_ids(limit=6)
                 if cand_ids:
