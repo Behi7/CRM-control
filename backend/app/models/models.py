@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
     Column, Integer, String, Boolean, DateTime, Numeric, Text, ForeignKey,
-    Index, UniqueConstraint, func
+    Index, UniqueConstraint, func, text
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
@@ -202,12 +202,12 @@ class LeadStageSkip(Base):
     id = Column(Integer, primary_key=True, autoincrement=True)
     account_id = Column(Integer, ForeignKey("accounts.id"), nullable=False)
     lead_id = Column(Integer, ForeignKey("leads.id"), nullable=False)
-    pipeline_id = Column(Integer, nullable=False)
+    pipeline_id = Column(Integer, ForeignKey("pipelines.id", ondelete="CASCADE"), nullable=False)
     source_event_id = Column(Text, nullable=False)
     transition_at = Column(DateTime(timezone=True), nullable=False)
-    from_stage_id = Column(Integer, nullable=False)
-    to_stage_id = Column(Integer, nullable=False)
-    skipped_stage_id = Column(Integer, nullable=False)
+    from_stage_id = Column(Integer, ForeignKey("stages.id", ondelete="CASCADE"), nullable=False)
+    to_stage_id = Column(Integer, ForeignKey("stages.id", ondelete="CASCADE"), nullable=False)
+    skipped_stage_id = Column(Integer, ForeignKey("stages.id", ondelete="CASCADE"), nullable=False)
     direction = Column(Text, nullable=False, default="forward")
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
@@ -604,7 +604,21 @@ class CrmWebhookEvent(Base):
     __table_args__ = (
         Index("idx_crm_webhook_events_status_retry", "status", "next_retry_at", "id"),
         Index("idx_crm_webhook_events_account_created", "account_id", "created_at"),
+        Index(
+            "uq_crm_webhook_events_account_dedup",
+            "account_id",
+            "dedup_key",
+            unique=True,
+            postgresql_where=text("dedup_key IS NOT NULL AND status IN ('pending', 'processing', 'retry')"),
+        ),
     )
+
+
+class CrmRateLimit(Base):
+    __tablename__ = "crm_rate_limits"
+
+    domain = Column(String(255), primary_key=True)
+    next_allowed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class CrmOutbox(Base):

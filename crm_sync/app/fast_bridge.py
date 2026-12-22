@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl
 import asyncpg
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import select, text, update
+from sqlalchemy import case, delete, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.config import settings
@@ -24,6 +24,7 @@ from app.models import (
     CrmOutbox,
     CrmWebhookEvent,
     Lead,
+    LeadTask,
     QcCallEvaluation,
 )
 from app.sync.event_sync import build_sync_context, upsert_lead
@@ -194,18 +195,35 @@ def extract_webhook_events(body: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "payload": item,
             })
 
-    # 4. task[add], task[update]
+    # 4. task[add], task[update], task[delete]
     for subkey in ("add", "update"):
         for item in _as_items(tasks.get(subkey)):
             task_id = str(item.get("id") or "") or None
             lead_id = str(item.get("element_id") or "") or None
+            ts_part = str(item.get("last_modified") or item.get("updated_at") or "").strip()
+            dedup_key = (
+                f"task:{subkey}:{task_id}:{ts_part}"
+                if (task_id and ts_part)
+                else (f"task:{subkey}:{task_id}" if task_id else None)
+            )
             events.append({
                 "event_type": "task",
                 "external_entity_id": task_id,
                 "external_lead_id": lead_id,
-                "dedup_key": f"task:{subkey}:{task_id}" if task_id else None,
-                "payload": item,
+                "dedup_key": dedup_key,
+                "payload": {**item, "action": subkey},
             })
+
+    for item in _as_items(tasks.get("delete")):
+        task_id = str(item.get("id") or "") or None
+        lead_id = str(item.get("element_id") or "") or None
+        events.append({
+            "event_type": "task_delete",
+            "external_entity_id": task_id,
+            "external_lead_id": lead_id,
+            "dedup_key": f"task:delete:{task_id}" if task_id else None,
+            "payload": item,
+        })
 
     if not events and body:
         events.append({
@@ -379,8 +397,17 @@ async def _process_inbound_event(event_id: int) -> None:
         payload = ev.payload if isinstance(ev.payload, dict) else {}
 
         try:
-            if ev_type == "task":
+            if ev_type == "task_delete":
+                task_id = ev_external_entity_id or (str(payload.get("id")) if payload.get("id") else None)
+                if task_id:
+                    await session.execute(
+                        delete(LeadTask).where(
+                            LeadTask.account_id == ev_account_id,
+                            LeadTask.external_task_id == str(task_id),
+                        )
+                    )
                 ev.status = "processed"
+                ev.last_error = None
                 ev.processed_at = now
                 ev.processing_started_at = None
                 await session.commit()
@@ -413,6 +440,144 @@ async def _process_inbound_event(event_id: int) -> None:
                 await session.commit()
                 return
             used_encrypted_token = acc.encrypted_token
+
+            if ev_type == "task":
+                task_id = ev_external_entity_id or (str(payload.get("id")) if payload.get("id") else None)
+                if not _is_valid_ext_id(task_id):
+                    ev.status = "processed"
+                    ev.last_error = "missing_or_invalid_task_id"
+                    ev.processed_at = now
+                    ev.processing_started_at = None
+                    await session.commit()
+                    return
+
+                status_code, task_data = await crm_client.request(
+                    subdomain=acc.subdomain,
+                    base_domain=acc.base_domain,
+                    token=amo_token,
+                    method="GET",
+                    path=f"/api/v4/tasks/{task_id}",
+                )
+                if status_code in (429, 500, 502, 503, 504):
+                    raise RuntimeError(f"Transient AmoCRM HTTP {status_code} fetching task {task_id}")
+                if status_code == 401:
+                    await _mark_account_token_expired(ev_account_id, used_encrypted_token)
+                    ev.status = "failed"
+                    ev.last_error = f"AmoCRM HTTP 401 fetching task {task_id}"
+                    ev.processed_at = now
+                    ev.processing_started_at = None
+                    await session.commit()
+                    return
+                if status_code in (404, 204):
+                    await session.execute(
+                        delete(LeadTask).where(
+                            LeadTask.account_id == ev_account_id,
+                            LeadTask.external_task_id == str(task_id),
+                        )
+                    )
+                    ev.status = "processed"
+                    ev.last_error = None
+                    ev.processed_at = now
+                    ev.processing_started_at = None
+                    await session.commit()
+                    return
+                if status_code != 200 or not isinstance(task_data, dict):
+                    ev.status = "failed"
+                    ev.last_error = f"AmoCRM HTTP {status_code} fetching task {task_id}: {str(task_data)[:300]}"
+                    ev.processed_at = now
+                    ev.processing_started_at = None
+                    await session.commit()
+                    return
+
+                if task_data.get("entity_type") != "leads":
+                    ev.status = "processed"
+                    ev.last_error = f"ignored_non_lead_task:{task_data.get('entity_type')}"
+                    ev.processed_at = now
+                    ev.processing_started_at = None
+                    await session.commit()
+                    return
+
+                entity_id = task_data.get("entity_id")
+                if not entity_id:
+                    ev.status = "processed"
+                    ev.last_error = "missing_task_entity_id"
+                    ev.processed_at = now
+                    ev.processing_started_at = None
+                    await session.commit()
+                    return
+
+                lead_ext_id = str(entity_id)
+                local_lead_id = (
+                    await session.execute(
+                        select(Lead.id).where(
+                            Lead.account_id == ev_account_id,
+                            Lead.external_id == lead_ext_id,
+                        )
+                    )
+                ).scalar_one_or_none()
+
+                resp_user_ext = str(task_data.get("responsible_user_id") or "")
+                responsible_user_id = None
+                if resp_user_ext:
+                    responsible_user_id = (
+                        await session.execute(
+                            select(AmoUser.id).where(
+                                AmoUser.account_id == ev_account_id,
+                                AmoUser.external_id == resp_user_ext,
+                            )
+                        )
+                    ).scalar_one_or_none()
+
+                task_created_at = _safe_utc_dt(task_data.get("created_at"), fallback=now)
+                task_updated_at = _safe_utc_dt(task_data.get("updated_at"), fallback=now)
+                complete_till = _safe_utc_dt(task_data.get("complete_till"), fallback=None)
+                is_completed = bool(task_data.get("is_completed"))
+                task_closed_at = _safe_utc_dt(task_data.get("updated_at"), fallback=None) if is_completed else None
+
+                insert_stmt = pg_insert(LeadTask).values(
+                    account_id=ev_account_id,
+                    external_task_id=str(task_id),
+                    lead_id=local_lead_id,
+                    lead_external_id=lead_ext_id,
+                    responsible_user_id=responsible_user_id,
+                    task_type_id=task_data.get("task_type_id"),
+                    text=task_data.get("text"),
+                    is_completed=is_completed,
+                    task_created_at=task_created_at,
+                    complete_till=complete_till,
+                    task_closed_at=task_closed_at,
+                    created_at=now,
+                    updated_at=task_updated_at,
+                )
+                upsert_stmt = insert_stmt.on_conflict_do_update(
+                    index_elements=["account_id", "external_task_id"],
+                    set_={
+                        "lead_id": insert_stmt.excluded.lead_id,
+                        "lead_external_id": insert_stmt.excluded.lead_external_id,
+                        "responsible_user_id": insert_stmt.excluded.responsible_user_id,
+                        "task_type_id": insert_stmt.excluded.task_type_id,
+                        "text": insert_stmt.excluded.text,
+                        "is_completed": insert_stmt.excluded.is_completed,
+                        "complete_till": insert_stmt.excluded.complete_till,
+                        "task_closed_at": case(
+                            (insert_stmt.excluded.is_completed.is_(False), None),
+                            else_=func.coalesce(LeadTask.task_closed_at, insert_stmt.excluded.task_closed_at),
+                        ),
+                        "updated_at": insert_stmt.excluded.updated_at,
+                    },
+                    where=or_(
+                        LeadTask.updated_at.is_(None),
+                        LeadTask.updated_at <= insert_stmt.excluded.updated_at,
+                    ),
+                )
+                await session.execute(upsert_stmt)
+
+                ev.status = "processed"
+                ev.last_error = None
+                ev.processed_at = now
+                ev.processing_started_at = None
+                await session.commit()
+                return
 
             if ev_type in ("add_lead", "update_lead", "status_lead"):
                 lead_ext_id = ev_external_lead_id or ev_external_entity_id

@@ -60,11 +60,18 @@ def anyio_backend():
 @pytest.fixture
 async def clean_database():
     """Clean all tables in the test database."""
-    async with test_async_engine.begin() as conn:
-        await conn.execute(text("TRUNCATE TABLE accounts, notifications, custom_field_definitions CASCADE;"))
+    async def _truncate():
+        async with test_async_engine.begin() as conn:
+            await conn.execute(text("TRUNCATE TABLE accounts, notifications, custom_field_definitions CASCADE;"))
+            has_rate_limits = (
+                await conn.execute(text("SELECT to_regclass('public.crm_rate_limits')"))
+            ).scalar()
+            if has_rate_limits:
+                await conn.execute(text("TRUNCATE TABLE crm_rate_limits;"))
+
+    await _truncate()
     yield
-    async with test_async_engine.begin() as conn:
-        await conn.execute(text("TRUNCATE TABLE accounts, notifications, custom_field_definitions CASCADE;"))
+    await _truncate()
 
 @pytest.fixture
 async def db_session(clean_database):

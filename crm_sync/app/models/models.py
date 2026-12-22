@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Optional, List, Any
 from sqlalchemy import (
     Column, Integer, String, Boolean, DateTime, ForeignKey,
-    Numeric, Text, UniqueConstraint, Index
+    Numeric, Text, UniqueConstraint, Index, func, text
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import declarative_base, relationship
@@ -97,7 +97,7 @@ class Lead(Base):
     price = Column(Numeric(18, 2), nullable=True)
     crm_created_at = Column(DateTime(timezone=True), nullable=False)
     crm_closed_at = Column(DateTime(timezone=True), nullable=True)
-    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
     last_seen_at = Column(DateTime(timezone=True), nullable=True)
     responsible_user_id = Column(Integer, ForeignKey('amo_users.id'), nullable=True)
     loss_reason_id = Column(String, nullable=True)
@@ -119,9 +119,10 @@ class Lead(Base):
 
     __table_args__ = (
         UniqueConstraint('account_id', 'external_id', name='leads_account_id_external_id_key'),
-        Index('idx_leads_account_status', 'account_id', 'status'),
-        Index('idx_leads_pipeline', 'pipeline_id'),
-        Index('idx_leads_created_at', 'crm_created_at'),
+        Index('leads_account_id_status_idx', 'account_id', 'status'),
+        Index('leads_account_id_pipeline_id_status_idx', 'account_id', 'pipeline_id', 'status'),
+        Index('leads_account_id_responsible_user_id_idx', 'account_id', 'responsible_user_id'),
+        Index('leads_account_id_crm_created_at_idx', 'account_id', 'crm_created_at'),
     )
 
 
@@ -139,8 +140,9 @@ class LeadStageHistory(Base):
     lead = relationship('Lead', back_populates='stage_history')
 
     __table_args__ = (
-        Index('idx_stage_history_stage', 'stage_id'),
-        Index('idx_stage_history_lead', 'lead_id'),
+        Index('lead_stage_history_lead_id_idx', 'lead_id'),
+        Index('lead_stage_history_stage_id_duration_seconds_idx', 'stage_id', 'duration_seconds'),
+        Index('lead_stage_history_stage_id_entered_at_idx', 'stage_id', 'entered_at'),
     )
 
 
@@ -163,7 +165,7 @@ class LeadStageSkip(Base):
 
     __table_args__ = (
         UniqueConstraint('lead_id', 'source_event_id', 'skipped_stage_id', name='lead_stage_skips_lead_id_source_event_id_skipped_stage_id_key'),
-        Index('idx_stage_skips_skipped', 'skipped_stage_id'),
+        Index('lead_stage_skips_account_id_pipeline_id_idx', 'account_id', 'pipeline_id'),
     )
 
 
@@ -190,8 +192,7 @@ class LeadTag(Base):
     tag_id = Column(Integer, ForeignKey('tags.id', ondelete='CASCADE'), primary_key=True)
 
     __table_args__ = (
-        Index('idx_lead_tags_tag', 'tag_id'),
-        Index('idx_lead_tags_lead', 'lead_id'),
+        Index('lead_tags_tag_id_idx', 'tag_id'),
     )
 
 
@@ -224,7 +225,7 @@ class CustomFieldDefinition(Base):
     sort_order = Column(Integer, default=0, nullable=False)
     enums = Column(JSONB, nullable=True)
     is_archived = Column(Boolean, default=False, nullable=False)
-    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+    updated_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     __table_args__ = (
         UniqueConstraint('account_id', 'external_id', name='custom_field_definitions_account_id_external_id_key'),
@@ -257,6 +258,10 @@ class Notification(Base):
     message = Column(Text, nullable=False)
     is_read = Column(Boolean, default=False, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
+
+    __table_args__ = (
+        Index('notifications_account_id_is_read_idx', 'account_id', 'is_read'),
+    )
 
 class QcSettings(Base):
     __tablename__ = "qc_settings"
@@ -385,7 +390,21 @@ class CrmWebhookEvent(Base):
     __table_args__ = (
         Index("idx_crm_webhook_events_status_retry", "status", "next_retry_at", "id"),
         Index("idx_crm_webhook_events_account_created", "account_id", "created_at"),
+        Index(
+            "uq_crm_webhook_events_account_dedup",
+            "account_id",
+            "dedup_key",
+            unique=True,
+            postgresql_where=text("dedup_key IS NOT NULL AND status IN ('pending', 'processing', 'retry')"),
+        ),
     )
+
+
+class CrmRateLimit(Base):
+    __tablename__ = "crm_rate_limits"
+
+    domain = Column(String(255), primary_key=True)
+    next_allowed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
 class CrmOutbox(Base):

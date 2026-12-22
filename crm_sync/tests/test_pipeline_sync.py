@@ -177,12 +177,21 @@ async def test_sync_pipelines_api_error(db_session, sample_account):
 
 # --- Test sync_amo_users ---
 async def test_sync_amo_users_pagination_and_loop_detection(db_session, sample_account):
+    existing_missing_user = AmoUser(
+        account_id=sample_account.id,
+        external_id="999999",
+        name="Keep Unarchived On Loop",
+        is_archived=False,
+    )
+    db_session.add(existing_missing_user)
+    await db_session.commit()
+
     page_1 = {
         "_embedded": {
             "users": [{"id": i, "name": f"User {i}", "rights": {"is_active": True}} for i in range(1, 251)]
         }
     }
-    # Page 2 returns same first user to simulate loop
+    # Page 2 returns same first user to simulate loop (complete=False)
     page_2 = {
         "_embedded": {
             "users": [{"id": 1, "name": "User 1", "rights": {"is_active": True}}]
@@ -201,10 +210,15 @@ async def test_sync_amo_users_pagination_and_loop_detection(db_session, sample_a
         )
         assert ok is True
 
+        assert mock_req.call_count == 2
         users = (await db_session.execute(
             select(AmoUser).where(AmoUser.account_id == sample_account.id)
         )).scalars().all()
-        assert len(users) == 250
+        assert len(users) == 251
+
+        # Missing user must NOT be archived because pagination was incomplete (loop detected)
+        await db_session.refresh(existing_missing_user)
+        assert existing_missing_user.is_archived is False
 
 async def test_sync_amo_users_401(db_session, sample_account):
     with patch("app.sync.pipeline_sync.crm_client.request", new_callable=AsyncMock) as mock_req:
@@ -282,24 +296,44 @@ async def test_sync_custom_fields_401(db_session, sample_account):
         await db_session.refresh(sample_account)
         assert sample_account.token_status == "expired"
 
-async def test_sync_pipelines_users_or_fields_failure(db_session, sample_account):
+async def test_sync_pipelines_users_or_fields_failure_keeps_pipelines_committed(db_session, sample_account):
     acc_id = sample_account.id
     sub = sample_account.subdomain
     base = sample_account.base_domain
     api_pipelines = {
         "_embedded": {
-            "pipelines": [{"id": 1, "name": "Pipe"}]
+            "pipelines": [
+                {
+                    "id": 1,
+                    "name": "Pipe",
+                    "_embedded": {
+                        "statuses": [{"id": 10, "name": "Stage 1", "sort": 10}]
+                    },
+                }
+            ]
         }
     }
-    # Users return False
+    # Users return False — pipelines & stages must remain committed independently
     with patch("app.sync.pipeline_sync.crm_client.request", return_value=(200, api_pipelines)), \
-         patch("app.sync.pipeline_sync.sync_amo_users", return_value=False):
+         patch("app.sync.pipeline_sync.sync_amo_users", return_value=False), \
+         patch("app.sync.pipeline_sync.sync_custom_fields", return_value=True):
         ok = await sync_pipelines_and_stages(
             db_session, acc_id, sub, base, "token"
         )
         assert ok is False
 
-    # Fields return False
+    pipes = (await db_session.execute(
+        select(Pipeline).where(Pipeline.account_id == acc_id)
+    )).scalars().all()
+    assert len(pipes) == 1
+    assert pipes[0].external_id == "1"
+    stages = (await db_session.execute(
+        select(Stage).where(Stage.pipeline_id == pipes[0].id)
+    )).scalars().all()
+    assert len(stages) == 1
+    assert stages[0].external_id == "10"
+
+    # Fields return False — pipelines & stages must still remain committed
     with patch("app.sync.pipeline_sync.crm_client.request", return_value=(200, api_pipelines)), \
          patch("app.sync.pipeline_sync.sync_amo_users", return_value=True), \
          patch("app.sync.pipeline_sync.sync_custom_fields", return_value=False):
@@ -307,6 +341,11 @@ async def test_sync_pipelines_users_or_fields_failure(db_session, sample_account
             db_session, acc_id, sub, base, "token"
         )
         assert ok is False
+
+    pipes_after = (await db_session.execute(
+        select(Pipeline).where(Pipeline.account_id == acc_id)
+    )).scalars().all()
+    assert len(pipes_after) == 1
 
 async def test_sync_pipelines_exceptions(db_session, sample_account):
     acc_id = sample_account.id
@@ -332,7 +371,22 @@ async def test_sync_pipelines_exceptions(db_session, sample_account):
         assert ok is False
 
 async def test_sync_custom_fields_pagination_loop_and_non_200(db_session, sample_account):
-    fields_page = {"_embedded": {"custom_fields": [{"id": 99, "name": "CF"}]}}
+    cf_existing = CustomFieldDefinition(
+        account_id=sample_account.id,
+        external_id="999999",
+        name="Keep Unarchived On Loop",
+        field_type="text",
+        is_archived=False,
+    )
+    db_session.add(cf_existing)
+    await db_session.commit()
+
+    # Full 250-item page so pagination requests page 2 and triggers loop detection
+    fields_page = {
+        "_embedded": {
+            "custom_fields": [{"id": 100 + i, "name": f"CF {i}"} for i in range(250)]
+        }
+    }
 
     # 1. Loop detection
     with patch("app.sync.pipeline_sync.crm_client.request", new_callable=AsyncMock) as mock_req:
@@ -342,6 +396,11 @@ async def test_sync_custom_fields_pagination_loop_and_non_200(db_session, sample
             sample_account.base_domain, "token"
         )
         assert ok is True
+        assert mock_req.call_count == 2
+
+    # Existing field must stay unarchived because pagination was incomplete
+    await db_session.refresh(cf_existing)
+    assert cf_existing.is_archived is False
 
     # 2. Non-200
     with patch("app.sync.pipeline_sync.crm_client.request", new_callable=AsyncMock) as mock_req:

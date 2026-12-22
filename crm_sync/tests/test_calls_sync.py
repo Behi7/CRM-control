@@ -268,7 +268,7 @@ async def test_run_calls_sync_deduplication(db_session, sample_account):
         )).scalars().all()
         assert len(all_calls) == 1
 
-async def test_run_calls_sync_skip_non_call_and_old_call_and_bad_call_status(db_session, sample_account):
+async def test_run_calls_sync_raw_transport_and_bad_call_status(db_session, sample_account):
     now = datetime.now(timezone.utc)
     qc = QcSettings(account_id=sample_account.id, is_enabled=True, last_call_synced_at=now - timedelta(minutes=5))
     sample_account.anomaly_settings = {"calls_backfill_done": True}
@@ -278,16 +278,16 @@ async def test_run_calls_sync_skip_non_call_and_old_call_and_bad_call_status(db_
     notes_data = {
         "_embedded": {
             "notes": [
-                # 1. non call
+                # 1. non call (ignored by calls_sync)
                 {"id": 5001, "note_type": "common", "created_at": int(now.timestamp())},
-                # 2. old call prior to window (saved as skipped_historical)
+                # 2. old call prior to window (dumb courier saves as raw without qualifying)
                 {
                     "id": 5002,
                     "note_type": "call_in",
                     "created_at": int((now - timedelta(days=5)).timestamp()),
                     "params": {"duration": 60, "link": "https://rec.mp3", "call_status": 4},
                 },
-                # 3. invalid call status string (e.g. "not-an-int")
+                # 3. invalid call status string (e.g. "abc")
                 {
                     "id": 5003,
                     "note_type": "call_in",
@@ -303,15 +303,24 @@ async def test_run_calls_sync_skip_non_call_and_old_call_and_bad_call_status(db_
         ok = await run_calls_sync(db_session, sample_account.id)
         assert ok is True
 
+        c5001 = (await db_session.execute(
+            select(QcCallEvaluation).where(QcCallEvaluation.external_call_id == "5001")
+        )).scalar_one_or_none()
+        assert c5001 is None
+
         c5002 = (await db_session.execute(
             select(QcCallEvaluation).where(QcCallEvaluation.external_call_id == "5002")
         )).scalar_one()
-        assert c5002.status == "skipped_historical"
+        assert c5002.status == "raw"
+        assert c5002.skip_reason is None
 
         c5003 = (await db_session.execute(
             select(QcCallEvaluation).where(QcCallEvaluation.external_call_id == "5003")
         )).scalar_one()
-        assert c5003.status == "pending"
+        assert c5003.status == "raw"
+        assert c5003.skip_reason is None
+        assert c5003.call_status is None
+
 
 async def test_run_calls_sync_notes_api_non_200(db_session, sample_account):
     now = datetime.now(timezone.utc)
@@ -323,7 +332,164 @@ async def test_run_calls_sync_notes_api_non_200(db_session, sample_account):
     with patch("app.sync.calls_sync.crm_client.request", new_callable=AsyncMock) as mock_req:
         mock_req.return_value = (500, {"error": "API error"})
         ok = await run_calls_sync(db_session, sample_account.id)
+        assert ok is False
+
+
+async def test_run_calls_sync_backfills_recording_url_without_changing_domain_status(db_session, sample_account):
+    now = datetime.now(timezone.utc)
+    qc = QcSettings(account_id=sample_account.id, is_enabled=True, last_call_synced_at=now - timedelta(minutes=5))
+    sample_account.anomaly_settings = {"calls_backfill_done": True}
+    c_skipped = QcCallEvaluation(
+        account_id=sample_account.id,
+        external_call_id="bf_skipped",
+        call_direction="in",
+        call_date=now,
+        duration_seconds=45,
+        recording_url=None,
+        status="skipped_no_audio",
+        skip_reason="no_recording",
+    )
+    c_processing = QcCallEvaluation(
+        account_id=sample_account.id,
+        external_call_id="bf_processing",
+        call_direction="out",
+        call_date=now,
+        duration_seconds=60,
+        recording_url="   ",
+        status="processing",
+        skip_reason=None,
+    )
+    c_completed = QcCallEvaluation(
+        account_id=sample_account.id,
+        external_call_id="bf_completed",
+        call_direction="in",
+        call_date=now,
+        duration_seconds=90,
+        recording_url=None,
+        status="completed",
+        skip_reason=None,
+    )
+    db_session.add_all([qc, c_skipped, c_processing, c_completed])
+    await db_session.commit()
+
+    notes_data = {
+        "_embedded": {
+            "notes": [
+                {
+                    "id": "bf_skipped",
+                    "note_type": "call_in",
+                    "created_at": int(now.timestamp()),
+                    "params": {"duration": 45, "link": "https://cdn.example.com/1.mp3", "call_status": 4},
+                },
+                {
+                    "id": "bf_processing",
+                    "note_type": "call_out",
+                    "created_at": int(now.timestamp()),
+                    "params": {"duration": 60, "link": "https://cdn.example.com/2.mp3", "call_status": 4},
+                },
+                {
+                    "id": "bf_completed",
+                    "note_type": "call_in",
+                    "created_at": int(now.timestamp()),
+                    "params": {"duration": 90, "link": "https://cdn.example.com/3.mp3", "call_status": 4},
+                },
+            ]
+        }
+    }
+
+    with patch("app.sync.calls_sync.crm_client.request", new_callable=AsyncMock) as mock_req:
+        mock_req.return_value = (200, notes_data)
+        ok = await run_calls_sync(db_session, sample_account.id)
         assert ok is True
+
+    await db_session.refresh(c_skipped)
+    await db_session.refresh(c_processing)
+    await db_session.refresh(c_completed)
+
+    assert c_skipped.recording_url == "https://cdn.example.com/1.mp3"
+    assert c_skipped.status == "skipped_no_audio"
+    assert c_skipped.skip_reason == "no_recording"
+
+    assert c_processing.recording_url == "https://cdn.example.com/2.mp3"
+    assert c_processing.status == "processing"
+    assert c_processing.skip_reason is None
+
+    assert c_completed.recording_url == "https://cdn.example.com/3.mp3"
+    assert c_completed.status == "completed"
+    assert c_completed.skip_reason is None
+
+
+async def test_run_calls_sync_uses_note_type_array_param(db_session, sample_account):
+    now = datetime.now(timezone.utc)
+    qc = QcSettings(account_id=sample_account.id, is_enabled=True, last_call_synced_at=now - timedelta(minutes=10))
+    sample_account.anomaly_settings = {"calls_backfill_done": True}
+    db_session.add(qc)
+    await db_session.commit()
+
+    with patch("app.sync.calls_sync.crm_client.request", new_callable=AsyncMock) as mock_req:
+        mock_req.return_value = (204, None)
+        ok = await run_calls_sync(db_session, sample_account.id)
+        assert ok is True
+        params = mock_req.call_args.kwargs.get("params") or {}
+        assert params.get("filter[note_type][]") == ["call_in", "call_out"]
+        assert "filter[note_type]" not in params
+
+
+async def test_run_calls_sync_qc_settings_on_conflict_safe(db_session, sample_account):
+    # Pre-create QcSettings so ON CONFLICT DO NOTHING path is exercised cleanly
+    qc = QcSettings(account_id=sample_account.id, is_enabled=True)
+    sample_account.anomaly_settings = {"calls_backfill_done": True}
+    db_session.add(qc)
+    await db_session.commit()
+
+    with patch("app.sync.calls_sync.crm_client.request", new_callable=AsyncMock) as mock_req:
+        mock_req.return_value = (204, None)
+        ok = await run_calls_sync(db_session, sample_account.id)
+        assert ok is True
+
+    rows = (await db_session.execute(
+        select(QcSettings).where(QcSettings.account_id == sample_account.id)
+    )).scalars().all()
+    assert len(rows) == 1
+
+
+async def test_run_calls_sync_incremental_max_pages_advances_cursor(db_session, sample_account):
+    now = datetime.now(timezone.utc)
+    old_cursor = now - timedelta(hours=2)
+    qc = QcSettings(account_id=sample_account.id, is_enabled=True, last_call_synced_at=old_cursor)
+    sample_account.anomaly_settings = {"calls_backfill_done": True}
+    db_session.add(qc)
+    await db_session.commit()
+
+    note_ts = int((now - timedelta(minutes=30)).timestamp())
+    page_call_count = {"n": 0}
+
+    async def mock_request(*args, **kwargs):
+        page_call_count["n"] += 1
+        base = page_call_count["n"] * 1000
+        # Return full 250-item pages with advancing unique IDs until MAX_CALL_PAGES (50) is exceeded
+        return 200, {
+            "_embedded": {
+                "notes": [
+                    {
+                        "id": base + i,
+                        "note_type": "call_in",
+                        "created_at": note_ts,
+                        "updated_at": note_ts + page_call_count["n"],
+                        "params": {"duration": 30, "link": "https://rec.mp3", "call_status": 4},
+                    }
+                    for i in range(250)
+                ]
+            }
+        }
+
+    with patch("app.sync.calls_sync.crm_client.request", side_effect=mock_request):
+        ok = await run_calls_sync(db_session, sample_account.id)
+        assert ok is False
+
+    await db_session.refresh(qc)
+    assert qc.last_call_synced_at is not None
+    assert qc.last_call_synced_at > old_cursor
 
 async def test_run_calls_sync_general_exception(db_session, sample_account):
     qc = QcSettings(account_id=sample_account.id, is_enabled=True, last_call_synced_at=datetime.now(timezone.utc))

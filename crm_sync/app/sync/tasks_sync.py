@@ -4,7 +4,7 @@ import os
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, update, text, func, case, or_
+from sqlalchemy import select, update, delete, text, func, case, or_
 from sqlalchemy.dialects.postgresql import insert
 
 from app.models import (
@@ -16,6 +16,20 @@ from app.core.crm_client import crm_client
 logger = logging.getLogger("TasksSync")
 
 MAX_TASKS_PAGES = max(1, int(os.getenv("MAX_TASKS_PAGES", "500")))
+TASKS_RECONCILE_INTERVAL_HOURS = max(1, int(os.getenv("TASKS_RECONCILE_INTERVAL_HOURS", "6")))
+TASKS_RECONCILE_BATCH_SIZE = 100
+TASKS_RECONCILE_MAX_BATCHES = 20
+
+
+async def _merge_anomaly_settings(session: AsyncSession, account_id: int, patch: Dict[str, Any]) -> None:
+    await session.execute(
+        text(
+            "UPDATE accounts "
+            "SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb) "
+            "WHERE id = :account_id"
+        ),
+        {"patch": json.dumps(patch), "account_id": account_id},
+    )
 
 
 def _safe_utc_dt(ts: Any, fallback: Optional[datetime] = None) -> Optional[datetime]:
@@ -256,14 +270,7 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
                 baseline_ts = last_synced_ts if last_synced_ts is not None else from_ts
                 if baseline_ts is None or advance_ts > baseline_ts:
                     advance_dt = datetime.fromtimestamp(advance_ts, tz=timezone.utc)
-                    await session.execute(
-                        text(
-                            "UPDATE accounts "
-                            "SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb) "
-                            "WHERE id = :account_id"
-                        ),
-                        {"patch": json.dumps({"last_tasks_synced_at": advance_dt.isoformat()}), "account_id": account_id},
-                    )
+                    await _merge_anomaly_settings(session, account_id, {"last_tasks_synced_at": advance_dt.isoformat()})
                     await session.commit()
                     logger.warning(
                         f"Account #{account_id}: Tasks sync hit limit (synced={total_synced}, page={page}); "
@@ -279,21 +286,220 @@ async def run_tasks_sync(session: AsyncSession, account_id: int) -> bool:
             return False
 
         # Store cursor ONLY in anomaly_settings via atomic JSONB merge (never overwrite concurrent keys)
-        await session.execute(
-            text(
-                "UPDATE accounts "
-                "SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb) "
-                "WHERE id = :account_id"
-            ),
-            {"patch": json.dumps({"last_tasks_synced_at": now_utc.isoformat()}), "account_id": account_id},
-        )
+        await _merge_anomaly_settings(session, account_id, {"last_tasks_synced_at": now_utc.isoformat()})
         await session.commit()
 
         logger.info(f"Account #{account_id}: Tasks sync completed. Synced {total_synced} tasks.")
+
+        reconciled_ok = await reconcile_open_tasks(session, account_id)
+        if not reconciled_ok:
+            refreshed_token_status = (
+                await session.execute(select(Account.token_status).where(Account.id == account_id))
+            ).scalar_one_or_none()
+            if refreshed_token_status == "expired":
+                return False
+            logger.warning(
+                f"Account #{account_id}: Open tasks reconciliation did not complete cleanly; "
+                f"keeping completed tasks sync cursor."
+            )
         return True
 
     except Exception as e:
         logger.error(f"Error syncing tasks for account #{account_id}: {e}", exc_info=True)
+        try:
+            await session.rollback()
+        except Exception:
+            pass
+        return False
+
+
+async def reconcile_open_tasks(session: AsyncSession, account_id: int, client: Any = None) -> bool:
+    """
+    Throttled dumb-courier reconciliation of locally open tasks against AmoCRM.
+    Deletes tasks confirmed absent by GET /api/v4/tasks?filter[id][]=... (no is_completed filter).
+    Never deletes anything on 401, 429, 5xx, malformed responses, or truncated (>=250) pages.
+    """
+    active_client = client or crm_client
+    try:
+        acc = (
+            await session.execute(select(Account).where(Account.id == account_id))
+        ).scalar_one_or_none()
+        if not acc or not acc.encrypted_token or acc.status != "connected" or acc.sync_status == "stopped":
+            return False
+        if acc.token_status == "expired":
+            return False
+
+        now_utc = datetime.now(timezone.utc)
+        anomaly_cfg = dict(acc.anomaly_settings or {})
+        last_rec_str = anomaly_cfg.get("last_tasks_reconciled_at")
+        last_rec_id_raw = anomaly_cfg.get("last_tasks_reconciled_id")
+        try:
+            last_rec_id = max(0, int(last_rec_id_raw or 0))
+        except (ValueError, TypeError):
+            last_rec_id = 0
+
+        if last_rec_str and last_rec_id == 0:
+            try:
+                last_rec_dt = datetime.fromisoformat(last_rec_str)
+                if last_rec_dt.tzinfo is None:
+                    last_rec_dt = last_rec_dt.replace(tzinfo=timezone.utc)
+                if (now_utc - last_rec_dt) < timedelta(hours=TASKS_RECONCILE_INTERVAL_HOURS):
+                    return True
+            except Exception as e:
+                logger.warning(f"Account #{account_id}: Invalid last_tasks_reconciled_at '{last_rec_str}': {e}")
+
+        used_encrypted_token = acc.encrypted_token
+        try:
+            amo_token = decrypt_token(used_encrypted_token)
+        except Exception as e:
+            logger.error(f"Account #{account_id}: failed to decrypt token for task reconciliation: {e}")
+            return False
+        if not amo_token:
+            return False
+
+        max_rows = TASKS_RECONCILE_BATCH_SIZE * TASKS_RECONCILE_MAX_BATCHES
+        rows = (
+            await session.execute(
+                select(LeadTask.id, LeadTask.external_task_id)
+                .where(
+                    LeadTask.account_id == account_id,
+                    LeadTask.is_completed.is_(False),
+                    LeadTask.external_task_id.is_not(None),
+                    LeadTask.id > last_rec_id,
+                )
+                .order_by(LeadTask.id.asc())
+                .limit(max_rows + 1)
+            )
+        ).all()
+
+        if not rows:
+            await _merge_anomaly_settings(
+                session,
+                account_id,
+                {"last_tasks_reconciled_at": now_utc.isoformat(), "last_tasks_reconciled_id": 0},
+            )
+            await session.commit()
+            return True
+
+        has_more = len(rows) > max_rows
+        rows = rows[:max_rows]
+        total_deleted = 0
+        total_checked = 0
+        last_processed_id = last_rec_id
+
+        for offset in range(0, len(rows), TASKS_RECONCILE_BATCH_SIZE):
+            chunk = rows[offset : offset + TASKS_RECONCILE_BATCH_SIZE]
+            batch_int_ids: List[int] = []
+            batch_str_ids: List[str] = []
+            for _row_id, raw_ext_id in chunk:
+                ext_id = str(raw_ext_id).strip()
+                if ext_id.isdigit():
+                    batch_int_ids.append(int(ext_id))
+                    batch_str_ids.append(ext_id)
+
+            if not batch_int_ids:
+                last_processed_id = chunk[-1][0]
+                await _merge_anomaly_settings(
+                    session, account_id, {"last_tasks_reconciled_id": last_processed_id}
+                )
+                await session.commit()
+                continue
+
+            status_code, data = await active_client.request(
+                subdomain=acc.subdomain,
+                base_domain=acc.base_domain,
+                token=amo_token,
+                method="GET",
+                path="/api/v4/tasks",
+                params={"filter[id][]": batch_int_ids, "limit": 250},
+            )
+
+            if status_code == 401:
+                logger.warning(f"Account #{account_id}: token expired (401) during open tasks reconciliation")
+                await session.execute(
+                    update(Account)
+                    .where(Account.id == account_id, Account.encrypted_token == used_encrypted_token)
+                    .values(token_status="expired")
+                )
+                await session.commit()
+                return False
+
+            if status_code == 204:
+                await session.execute(
+                    delete(LeadTask).where(
+                        LeadTask.account_id == account_id,
+                        LeadTask.external_task_id.in_(batch_str_ids),
+                    )
+                )
+                total_deleted += len(batch_str_ids)
+            elif status_code == 200:
+                if not isinstance(data, dict):
+                    logger.warning(
+                        f"Account #{account_id}: task reconciliation received non-dict 200 payload; aborting safely."
+                    )
+                    return False
+                embedded = data.get("_embedded")
+                tasks = embedded.get("tasks") if isinstance(embedded, dict) else None
+                if not isinstance(tasks, list):
+                    logger.warning(
+                        f"Account #{account_id}: task reconciliation received malformed 200 payload "
+                        f"without _embedded.tasks list; aborting safely."
+                    )
+                    return False
+                if len(tasks) >= 250:
+                    logger.warning(
+                        f"Account #{account_id}: task reconciliation received {len(tasks)} tasks (>=250 limit); "
+                        f"skipping deletions for this batch to avoid truncating live tasks."
+                    )
+                else:
+                    found_ids = {
+                        str(t["id"])
+                        for t in tasks
+                        if isinstance(t, dict) and t.get("id") is not None
+                    }
+                    missing_ids = [tid for tid in batch_str_ids if tid not in found_ids]
+                    if missing_ids:
+                        await session.execute(
+                            delete(LeadTask).where(
+                                LeadTask.account_id == account_id,
+                                LeadTask.external_task_id.in_(missing_ids),
+                            )
+                        )
+                        total_deleted += len(missing_ids)
+            else:
+                logger.warning(
+                    f"Account #{account_id}: task reconciliation aborted on HTTP {status_code}: {str(data)[:300]}"
+                )
+                return False
+
+            total_checked += len(batch_str_ids)
+            last_processed_id = chunk[-1][0]
+            await _merge_anomaly_settings(
+                session, account_id, {"last_tasks_reconciled_id": last_processed_id}
+            )
+            await session.commit()
+
+        if has_more:
+            logger.warning(
+                f"Account #{account_id}: open tasks reconciliation hit cap ({max_rows} rows, "
+                f"checked={total_checked}, deleted={total_deleted}); will resume from id>{last_processed_id} on next pass."
+            )
+            return True
+
+        await _merge_anomaly_settings(
+            session,
+            account_id,
+            {"last_tasks_reconciled_at": now_utc.isoformat(), "last_tasks_reconciled_id": 0},
+        )
+        await session.commit()
+        logger.info(
+            f"Account #{account_id}: open tasks reconciliation completed "
+            f"(checked={total_checked}, deleted={total_deleted})."
+        )
+        return True
+
+    except Exception as e:
+        logger.error(f"Error reconciling open tasks for account #{account_id}: {e}", exc_info=True)
         try:
             await session.rollback()
         except Exception:
