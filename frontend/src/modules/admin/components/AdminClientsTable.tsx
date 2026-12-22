@@ -94,11 +94,14 @@ export default function AdminClientsTable({
           <div className="relative min-w-[220px] max-w-xs">
             <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
             <input
-              type="text"
+              id="admin-clients-search"
+              name="admin-clients-search"
+              type="search"
+              autoComplete="off"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder={isUz ? 'Subdomen, email, ID...' : 'Поиск: субдомен, email, ID...'}
-              className="ui-control w-full pl-9 pr-8 font-normal placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
+              className="ui-control w-full pl-9 pr-8 font-normal placeholder:text-slate-400 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none [&::-webkit-search-cancel-button]:hidden [&::-webkit-search-decoration]:hidden"
             />
             {search && (
               <button

@@ -193,9 +193,16 @@ export default function GlobalTelegramBotModal({ onClose }: GlobalTelegramBotMod
               </label>
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-2">
+            <form
+              autoComplete="off"
+              onSubmit={(e) => e.preventDefault()}
+              className="flex flex-col sm:flex-row gap-2"
+            >
               <input
+                id="tg-global-bot-token"
+                name="tg-global-bot-token"
                 type="password"
+                autoComplete="new-password"
                 value={botToken}
                 onChange={(e) => setBotToken(e.target.value)}
                 placeholder={
@@ -225,7 +232,7 @@ export default function GlobalTelegramBotModal({ onClose }: GlobalTelegramBotMod
                 {saveGlobalMut.isPending ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
                 <span>{lang === 'uz' ? 'Saqlash' : 'Сохранить'}</span>
               </button>
-            </div>
+            </form>
 
             {cfg?.lastError && (
               <div className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/70 dark:border-amber-900/50 rounded-xl px-3 py-2 flex items-center gap-1.5">
@@ -273,21 +280,27 @@ export default function GlobalTelegramBotModal({ onClose }: GlobalTelegramBotMod
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
               <input
+                name="tg_allow_id"
                 type="text"
+                autoComplete="off"
                 value={auTgId}
                 onChange={(e) => setAuTgId(e.target.value)}
                 placeholder="Telegram ID"
                 className="px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               />
               <input
+                name="tg_allow_username"
                 type="text"
+                autoComplete="off"
                 value={auUsername}
                 onChange={(e) => setAuUsername(e.target.value)}
                 placeholder="@username"
                 className="px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               />
               <input
+                name="tg_allow_name"
                 type="text"
+                autoComplete="off"
                 value={auName}
                 onChange={(e) => setAuName(e.target.value)}
                 placeholder={lang === 'uz' ? 'Ism / Izoh' : 'Имя / комментарий'}
