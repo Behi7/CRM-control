@@ -901,7 +901,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
           className={`group fixed bottom-5 right-5 z-40 h-11 min-w-[44px] w-11 hover:w-auto px-0 hover:px-4 rounded-full shadow-lg inline-flex items-center justify-center text-xs font-semibold transition-all duration-200 cursor-pointer backdrop-blur-md opacity-75 hover:opacity-100 ${
             isChatLocked
               ? 'bg-white/65 dark:bg-slate-900/65 hover:bg-white dark:hover:bg-slate-900 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-700/80'
-              : 'bg-gradient-to-r from-purple-600/65 to-indigo-600/65 hover:from-purple-600 hover:to-indigo-600 text-white shadow-purple-900/20'
+              : 'bg-indigo-600/90 hover:bg-indigo-600 text-white shadow-lg shadow-slate-900/15 border border-indigo-500/40'
           }`}
         >
           {isChatLocked ? (
@@ -916,7 +916,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
             </>
           ) : (
             <>
-              <Sparkles size={17} className="shrink-0 text-yellow-300 fill-yellow-300" />
+              <Sparkles size={17} className="shrink-0 text-white" />
               <span className="max-w-0 overflow-hidden opacity-0 group-hover:max-w-[240px] group-hover:opacity-100 group-hover:ml-2 transition-all duration-200 whitespace-nowrap">
                 {t('analytics_ai_btn')}
               </span>
@@ -933,7 +933,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
       {/* AI Chat Upsell Modal (Level 2 Teaser) */}
       {upsellOpen && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in duration-150"
           onClick={() => setUpsellOpen(false)}
         >
           <div className="relative max-w-2xl w-full" onClick={(e) => e.stopPropagation()}>

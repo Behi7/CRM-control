@@ -112,7 +112,7 @@ export default function AiChatHistoryPanel() {
   };
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-slate-50/50 dark:bg-slate-950/60">
+    <div className="flex-1 min-h-0 flex flex-col bg-slate-50/40 dark:bg-slate-950/40">
       {/* Sub-header */}
       <div className="px-4 py-3 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 shrink-0">
         <button
@@ -127,7 +127,7 @@ export default function AiChatHistoryPanel() {
         <button
           type="button"
           onClick={startNewChat}
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-purple-600 hover:bg-purple-700 text-white transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white transition-colors cursor-pointer"
         >
           <Plus size={13} />
           <span>{t('ai_new_chat')}</span>
@@ -137,14 +137,14 @@ export default function AiChatHistoryPanel() {
       {/* Sessions list */}
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
         {isLoadingSessions ? (
-          <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-400">
-            <Loader2 size={16} className="animate-spin text-purple-600" />
+          <div className="py-12 flex items-center justify-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+            <Loader2 size={16} className="animate-spin text-indigo-600 dark:text-indigo-400" />
             <span>{t('loading')}</span>
           </div>
         ) : sessions.length === 0 ? (
-          <div className="py-14 text-center space-y-2 text-slate-400">
-            <MessageSquare size={26} className="mx-auto opacity-50" />
-            <p className="text-xs">{t('ai_history_empty')}</p>
+          <div className="py-14 text-center space-y-2">
+            <MessageSquare size={26} className="mx-auto text-slate-300 dark:text-slate-600" />
+            <p className="text-[13px] text-slate-500 dark:text-slate-400">{t('ai_history_empty')}</p>
           </div>
         ) : (
           (['today', 'yesterday', 'earlier'] as const).map((bucket) => {
@@ -152,7 +152,7 @@ export default function AiChatHistoryPanel() {
             if (list.length === 0) return null;
             return (
               <div key={bucket} className="space-y-1.5">
-                <div className="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                <div className="ui-section-label px-2">
                   {bucketLabels[bucket]}
                 </div>
                 <div className="space-y-1">
@@ -171,8 +171,8 @@ export default function AiChatHistoryPanel() {
                           isEditing ? '' : 'cursor-pointer'
                         } ${
                           isActive
-                            ? 'bg-purple-50 dark:bg-purple-950/40 border-purple-200 dark:border-purple-800/70'
-                            : 'bg-white dark:bg-slate-900 border-slate-200/70 dark:border-slate-800 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
+                            ? 'bg-indigo-50/70 dark:bg-indigo-950/40 border-indigo-200 dark:border-indigo-800/70 text-indigo-900 dark:text-indigo-200'
+                            : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:border-slate-300 dark:hover:border-slate-700'
                         }`}
                       >
                         {isEditing ? (
@@ -189,7 +189,7 @@ export default function AiChatHistoryPanel() {
                               onKeyDown={(e) => {
                                 if (e.key === 'Escape') cancelEdit();
                               }}
-                              className="flex-1 min-w-0 px-2 py-1 text-xs rounded-lg border border-purple-400 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none"
+                              className="flex-1 min-w-0 px-2 py-1 text-xs rounded-lg border border-indigo-500 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                             />
                             <button
                               type="submit"
@@ -212,7 +212,7 @@ export default function AiChatHistoryPanel() {
                               <div
                                 className={`text-xs font-medium truncate ${
                                   isActive
-                                    ? 'text-purple-900 dark:text-purple-200'
+                                    ? 'text-indigo-900 dark:text-indigo-200'
                                     : 'text-slate-800 dark:text-slate-200'
                                 }`}
                               >
@@ -223,7 +223,7 @@ export default function AiChatHistoryPanel() {
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                            <div className="flex items-center gap-0.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0">
                               <button
                                 type="button"
                                 onClick={(e) => startEdit(e, s)}
