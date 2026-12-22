@@ -109,11 +109,25 @@ async def fetch_managers_report_data(
             "managers": [],
         }
 
-    lead_conditions = [
+    created_conditions = [
         Lead.account_id == account_id,
         Lead.responsible_user_id.in_(target_mgr_ids),
+        Lead.status != "gone",
         Lead.crm_created_at >= d_from_utc,
         Lead.crm_created_at <= d_to_utc,
+    ]
+    open_snapshot_conditions = [
+        Lead.account_id == account_id,
+        Lead.responsible_user_id.in_(target_mgr_ids),
+        Lead.status == "open",
+    ]
+    closed_ts_expr = func.coalesce(Lead.crm_closed_at, Lead.updated_at)
+    closed_conditions = [
+        Lead.account_id == account_id,
+        Lead.responsible_user_id.in_(target_mgr_ids),
+        Lead.status.in_(("won", "lost")),
+        closed_ts_expr >= d_from_utc,
+        closed_ts_expr <= d_to_utc,
     ]
 
     stale_cutoff = datetime.now(timezone.utc) - timedelta(days=14)
@@ -124,16 +138,50 @@ async def fetch_managers_report_data(
         )
     )
 
-    # 1. Leads aggregation
-    leads_stmt = (
+    # 1a. Deals created on report_date (excluding deleted)
+    created_stmt = (
         select(
             Lead.responsible_user_id,
             func.count(Lead.id).label("total_leads"),
-            func.count(case((Lead.status == "open", 1))).label("open_leads"),
+            func.count(has_custom_fields).label("filled_leads"),
+        )
+        .where(*created_conditions)
+        .group_by(Lead.responsible_user_id)
+    )
+    created_map = {r.responsible_user_id: r for r in (await db.execute(created_stmt)).all()}
+
+    # 1b. Current snapshot of ALL open deals right now (no date filter)
+    open_snapshot_stmt = (
+        select(
+            Lead.responsible_user_id,
+            func.count(Lead.id).label("open_leads"),
+            func.coalesce(func.sum(Lead.price), 0).label("open_value"),
+            func.count(
+                case(
+                    (
+                        and_(
+                            Lead.closest_task_at.isnot(None),
+                            Lead.closest_task_at < func.now(),
+                        ),
+                        1,
+                    )
+                )
+            ).label("overdue_tasks_leads"),
+            func.count(case((Lead.closest_task_at.is_(None), 1))).label("no_task_leads"),
+            func.count(case((Lead.updated_at < stale_cutoff, 1))).label("stale_leads"),
+        )
+        .where(*open_snapshot_conditions)
+        .group_by(Lead.responsible_user_id)
+    )
+    open_snapshot_map = {r.responsible_user_id: r for r in (await db.execute(open_snapshot_stmt)).all()}
+
+    # 1c. Deals closed on report_date
+    closed_stmt = (
+        select(
+            Lead.responsible_user_id,
             func.count(case((Lead.status == "won", 1))).label("won_leads"),
             func.count(case((Lead.status == "lost", 1))).label("lost_leads"),
             func.coalesce(func.sum(case((Lead.status == "won", Lead.price), else_=0)), 0).label("revenue"),
-            func.coalesce(func.sum(case((Lead.status == "open", Lead.price), else_=0)), 0).label("open_value"),
             func.coalesce(func.sum(case((Lead.status == "lost", Lead.price), else_=0)), 0).label("lost_value"),
             func.coalesce(
                 func.avg(case((and_(Lead.status == "won", Lead.price > 0), Lead.price))),
@@ -154,26 +202,11 @@ async def fetch_managers_report_data(
                 ),
                 0,
             ).label("avg_cycle_days"),
-            func.count(
-                case(
-                    (
-                        and_(
-                            Lead.status == "open",
-                            Lead.closest_task_at.isnot(None),
-                            Lead.closest_task_at < func.now(),
-                        ),
-                        1,
-                    )
-                )
-            ).label("overdue_tasks_leads"),
-            func.count(case((and_(Lead.status == "open", Lead.closest_task_at.is_(None)), 1))).label("no_task_leads"),
-            func.count(case((and_(Lead.status == "open", Lead.updated_at < stale_cutoff), 1))).label("stale_leads"),
-            func.count(has_custom_fields).label("filled_leads"),
         )
-        .where(*lead_conditions)
+        .where(*closed_conditions)
         .group_by(Lead.responsible_user_id)
     )
-    leads_map = {r.responsible_user_id: r for r in (await db.execute(leads_stmt)).all()}
+    closed_map = {r.responsible_user_id: r for r in (await db.execute(closed_stmt)).all()}
 
     # 2. Loss reasons (keep up to 10 per manager for loss reasons card + overflow count)
     loss_reason_expr = func.coalesce(func.nullif(func.trim(Lead.loss_reason_name), ""), "Причина не указана")
@@ -184,7 +217,7 @@ async def fetch_managers_report_data(
             func.count(Lead.id).label("cnt"),
             func.coalesce(func.sum(Lead.price), 0).label("lost_val"),
         )
-        .where(*lead_conditions, Lead.status == "lost")
+        .where(*closed_conditions, Lead.status == "lost")
         .group_by(Lead.responsible_user_id, loss_reason_expr)
         .order_by(Lead.responsible_user_id, desc("cnt"), desc("lost_val"))
     )
@@ -237,7 +270,13 @@ async def fetch_managers_report_data(
         )
         .select_from(LeadStageSkip)
         .join(Lead, LeadStageSkip.lead_id == Lead.id)
-        .where(LeadStageSkip.account_id == account_id, *lead_conditions)
+        .where(
+            LeadStageSkip.account_id == account_id,
+            Lead.account_id == account_id,
+            Lead.responsible_user_id.in_(target_mgr_ids),
+            LeadStageSkip.transition_at >= d_from_utc,
+            LeadStageSkip.transition_at <= d_to_utc,
+        )
         .group_by(Lead.responsible_user_id)
     )
     skips_map = {r.responsible_user_id: int(r.skips_count or 0) for r in (await db.execute(skips_stmt)).all()}
@@ -487,6 +526,7 @@ async def fetch_managers_report_data(
     # 7. Anomaly deals
     anomaly_map: Dict[int, Any] = {}
     if anomaly_available:
+        anom_ts_expr = func.coalesce(Lead.crm_closed_at, DealAnomalyAudit.created_at)
         anom_stmt = (
             select(
                 Lead.responsible_user_id,
@@ -516,7 +556,13 @@ async def fetch_managers_report_data(
             )
             .select_from(DealAnomalyAudit)
             .join(Lead, DealAnomalyAudit.lead_id == Lead.id)
-            .where(DealAnomalyAudit.account_id == account_id, *lead_conditions)
+            .where(
+                DealAnomalyAudit.account_id == account_id,
+                Lead.account_id == account_id,
+                Lead.responsible_user_id.in_(target_mgr_ids),
+                anom_ts_expr >= d_from_utc,
+                anom_ts_expr <= d_to_utc,
+            )
             .group_by(Lead.responsible_user_id)
         )
         anomaly_map = {r.responsible_user_id: r for r in (await db.execute(anom_stmt)).all()}
@@ -525,23 +571,27 @@ async def fetch_managers_report_data(
     has_team_avg = len(all_amo_users) > 1 and bool(team_rules_avg)
     managers_out: List[Dict[str, Any]] = []
     for u in target_users:
-        lr = leads_map.get(u.id)
+        cr_l = created_map.get(u.id)
+        op_l = open_snapshot_map.get(u.id)
+        cl_l = closed_map.get(u.id)
         tr = tasks_map.get(u.id)
         cr = calls_map.get(u.id)
         ar = anomaly_map.get(u.id) if anomaly_available else None
 
-        tot_l = int(lr.total_leads or 0) if lr else 0
-        open_l = int(lr.open_leads or 0) if lr else 0
-        won_l = int(lr.won_leads or 0) if lr else 0
-        lost_l = int(lr.lost_leads or 0) if lr else 0
+        tot_l = int(cr_l.total_leads or 0) if cr_l else 0
+        filled_l = int(cr_l.filled_leads or 0) if cr_l else 0
+        open_l = int(op_l.open_leads or 0) if op_l else 0
+        open_v = float(op_l.open_value or 0) if op_l else 0.0
+        no_task = int(op_l.no_task_leads or 0) if op_l else 0
+        overdue_l = int(op_l.overdue_tasks_leads or 0) if op_l else 0
+        stale_l = int(op_l.stale_leads or 0) if op_l else 0
+        won_l = int(cl_l.won_leads or 0) if cl_l else 0
+        lost_l = int(cl_l.lost_leads or 0) if cl_l else 0
         closed_l = won_l + lost_l
-        rev = float(lr.revenue or 0) if lr else 0.0
-        open_v = float(lr.open_value or 0) if lr else 0.0
-        lost_v = float(lr.lost_value or 0) if lr else 0.0
-        no_task = int(lr.no_task_leads or 0) if lr else 0
-        overdue_l = int(lr.overdue_tasks_leads or 0) if lr else 0
-        stale_l = int(lr.stale_leads or 0) if lr else 0
-        filled_l = int(lr.filled_leads or 0) if lr else 0
+        rev = float(cl_l.revenue or 0) if cl_l else 0.0
+        lost_v = float(cl_l.lost_value or 0) if cl_l else 0.0
+        avg_check = round(float(cl_l.avg_check or 0), 2) if cl_l else 0.0
+        avg_cycle_days = round(float(cl_l.avg_cycle_days or 0), 1) if cl_l else 0.0
 
         tot_c = int(cr.total_calls or 0) if cr else 0
         analyzed_c = int(cr.analyzed_calls or 0) if (cr and qc_available) else 0
@@ -573,8 +623,8 @@ async def fetch_managers_report_data(
                 "revenue": rev,
                 "openValue": open_v,
                 "lostValue": lost_v,
-                "avgCheck": round(float(lr.avg_check or 0), 2) if lr else 0.0,
-                "avgCycleDays": round(float(lr.avg_cycle_days or 0), 1) if lr else 0.0,
+                "avgCheck": avg_check,
+                "avgCycleDays": avg_cycle_days,
                 "topLossReasons": losses_map.get(u.id, []),
                 "noTaskLeads": no_task,
                 "overdueTasksLeads": overdue_l,
