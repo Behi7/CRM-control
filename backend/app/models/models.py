@@ -36,6 +36,7 @@ class Account(Base):
     crm_nodes_settings = Column(JSONB, nullable=True, default=dict)
     telegram_bots_settings = Column(JSONB, nullable=True, default=dict)
     call_pins_settings = Column(JSONB, nullable=True, default=dict)
+    webhook_secret = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
     __table_args__ = (

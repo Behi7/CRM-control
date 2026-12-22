@@ -316,10 +316,18 @@ def _get_template_fields(cfg: Dict[str, Any]) -> List[Dict[str, str]]:
 
 def ensure_webhook_secret(account: Account, *, force_regenerate: bool = False) -> str:
     cfg = dict(account.call_pins_settings or {})
-    secret = str(cfg.get("webhook_secret") or "").strip()
+    secret = str(account.webhook_secret or "").strip()
+    legacy_secret = str(cfg.get("webhook_secret") or "").strip()
+    migrated = False
+    if not secret and legacy_secret:
+        secret = legacy_secret
+        account.webhook_secret = secret
+        migrated = True
     if not secret or force_regenerate:
         secret = secrets.token_urlsafe(24)
-        cfg["webhook_secret"] = secret
+        account.webhook_secret = secret
+    if (migrated or force_regenerate) and "webhook_secret" in cfg:
+        cfg.pop("webhook_secret", None)
         account.call_pins_settings = cfg
         flag_modified(account, "call_pins_settings")
     return secret

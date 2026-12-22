@@ -47,7 +47,7 @@ def _build_webhook_url(request: Request, account_id: int, secret: str) -> str:
 def _serialize_settings(request: Request, acc: Account, is_admin: bool) -> CallPinsSettingsDto:
     cfg = dict(acc.call_pins_settings or {})
     is_enabled, vis = parse_module_settings(cfg)
-    secret = str(cfg.get("webhook_secret") or "").strip()
+    secret = str(acc.webhook_secret or cfg.get("webhook_secret") or "").strip()
     webhook_url = _build_webhook_url(request, acc.id, secret) if (is_admin and secret) else None
     return CallPinsSettingsDto(
         accountId=acc.id,
@@ -78,7 +78,7 @@ async def get_call_pins_settings(
     check_account_access(user, account_id)
     acc, _, _ = await require_module_access_async(session, account_id, user, "call_pins")
     is_admin = user.get("role") == "admin"
-    if is_admin and not (acc.call_pins_settings or {}).get("webhook_secret"):
+    if is_admin and not (acc.webhook_secret or (acc.call_pins_settings or {}).get("webhook_secret")):
         ensure_webhook_secret(acc)
         await session.commit()
     return _serialize_settings(request, acc, is_admin)
@@ -148,7 +148,7 @@ def apply_call_pins_settings_update(
     acc.call_pins_settings = cfg
     flag_modified(acc, "call_pins_settings")
 
-    if regenerate_secret or (is_enabled and not cfg.get("webhook_secret")):
+    if regenerate_secret or (is_enabled and not (acc.webhook_secret or cfg.get("webhook_secret"))):
         ensure_webhook_secret(acc, force_regenerate=regenerate_secret)
 
     return dict(acc.call_pins_settings or {})

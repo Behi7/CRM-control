@@ -301,7 +301,6 @@ export default function AiSettingsModal({
   const [callPinsAiModel, setCallPinsAiModel] = useState('');
   const [callPinsTemplateFields, setCallPinsTemplateFields] = useState<CallPinEditableField[]>([]);
   const [callPinsSystemPrompt, setCallPinsSystemPrompt] = useState('');
-  const [callPinsWebhookUrl, setCallPinsWebhookUrl] = useState<string | null>(null);
   const callPinsHydratedForAccountRef = useRef<number | null>(null);
 
   // 3-Level Visibility settings for Client Account (1: Hidden, 2: Gray Teaser, 3: Active)
@@ -339,7 +338,6 @@ export default function AiSettingsModal({
   useEffect(() => {
     if (callPinsHydratedForAccountRef.current !== accountId) {
       callPinsHydratedForAccountRef.current = null;
-      setCallPinsWebhookUrl(null);
     }
   }, [accountId]);
 
@@ -347,9 +345,6 @@ export default function AiSettingsModal({
     const data = callPinsSettingsQuery.data;
     if (!data || data.accountId !== accountId) return;
     if (callPinsHydratedForAccountRef.current === accountId) {
-      if (!callPinsWebhookUrl && data.webhookUrl) {
-        setCallPinsWebhookUrl(data.webhookUrl);
-      }
       return;
     }
 
@@ -372,9 +367,8 @@ export default function AiSettingsModal({
       )
     );
     setCallPinsSystemPrompt(data.systemPrompt || '');
-    setCallPinsWebhookUrl(data.webhookUrl ?? null);
     callPinsHydratedForAccountRef.current = accountId;
-  }, [callPinsSettingsQuery.data, accountId, callPinsWebhookUrl, lang]);
+  }, [callPinsSettingsQuery.data, accountId, lang]);
 
   useEffect(() => {
     if (settingsQuery.data) {
@@ -1535,7 +1529,6 @@ export default function AiSettingsModal({
                     disabledNotice={t('ai_module_disabled_hint')}
                   />
                   <CallPinsSettingsSection
-                    accountId={accountId}
                     autoPostToCrm={callPinsAutoPostToCrm}
                     onAutoPostToCrmChange={setCallPinsAutoPostToCrm}
                     outputLanguage={callPinsOutputLanguage}
@@ -1550,8 +1543,6 @@ export default function AiSettingsModal({
                     onSystemPromptChange={setCallPinsSystemPrompt}
                     effectiveAiModel={callPinsSettingsQuery.data?.effectiveAiModel || model || 'gemini-2.5-flash'}
                     presets={callPinsSettingsQuery.data?.presets || []}
-                    webhookUrl={callPinsWebhookUrl}
-                    onWebhookUrlChange={setCallPinsWebhookUrl}
                     isLoading={callPinsSettingsQuery.isLoading}
                     isError={callPinsSettingsQuery.isError}
                   />

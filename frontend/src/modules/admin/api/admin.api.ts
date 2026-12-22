@@ -84,6 +84,12 @@ export interface PatchAiSettingsDto {
   callPinsSystemPrompt?: string;
 }
 
+export interface AccountWebhookResponse {
+  accountId: number;
+  webhookUrl: string;
+  hasWebhookSecret: boolean;
+}
+
 export const adminApi = {
   listAccounts: () => baseApi<any[]>('/admin/accounts'),
   createAccount: (data: any) => baseApi('/admin/accounts', { method: 'POST', body: JSON.stringify(data) }),
@@ -92,6 +98,9 @@ export const adminApi = {
   retryBackfill: (id: number) => baseApi(`/admin/accounts/${id}/retry-backfill`, { method: 'POST' }),
   stopSync: (id: number) => baseApi(`/admin/accounts/${id}/stop-sync`, { method: 'POST' }),
   startSync: (id: number) => baseApi(`/admin/accounts/${id}/start-sync`, { method: 'POST' }),
+  getWebhook: (id: number) => baseApi<AccountWebhookResponse>(`/admin/accounts/${id}/webhook`),
+  regenerateWebhook: (id: number) =>
+    baseApi<AccountWebhookResponse>(`/admin/accounts/${id}/webhook/regenerate`, { method: 'POST' }),
   listNotifications: (unreadOnly = false) => baseApi<any[]>(`/admin/notifications?unreadOnly=${unreadOnly}`),
   readNotification: (id: number) => baseApi(`/admin/notifications/${id}/read`, { method: 'POST' }),
   getAiSettings: (id: number) => baseApi<AiSettingsResponse>(`/admin/accounts/${id}/ai-settings`),

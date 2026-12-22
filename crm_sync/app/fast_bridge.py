@@ -1262,6 +1262,8 @@ async def _ensure_fast_bridge_schema() -> None:
         ON crm_webhook_events (account_id, dedup_key)
         WHERE dedup_key IS NOT NULL AND status IN ('pending', 'processing', 'retry')
         """,
+        "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS webhook_secret TEXT NULL",
+        "UPDATE accounts SET webhook_secret = call_pins_settings->>'webhook_secret' WHERE (webhook_secret IS NULL OR btrim(webhook_secret) = '') AND call_pins_settings ? 'webhook_secret' AND btrim(call_pins_settings->>'webhook_secret') <> ''",
     )
     async with AsyncSessionLocal() as session:
         for stmt in ddl_statements:
@@ -1340,6 +1342,7 @@ async def receive_amocrm_webhook(account_id: int, secret: str, request: Request)
             await session.execute(
                 select(
                     Account.id,
+                    Account.webhook_secret,
                     Account.call_pins_settings,
                     Account.status,
                     Account.sync_status,
@@ -1350,16 +1353,16 @@ async def receive_amocrm_webhook(account_id: int, secret: str, request: Request)
     if not acc:
         raise HTTPException(status_code=403, detail="Invalid webhook credentials")
 
-    cfg = acc[1] if isinstance(acc[1], dict) else {}
-    expected_secret = str(cfg.get("webhook_secret") or "")
+    cfg = acc[2] if isinstance(acc[2], dict) else {}
+    expected_secret = str(acc[1] or cfg.get("webhook_secret") or "").strip()
     if not expected_secret or not hmac.compare_digest(
         expected_secret.encode("utf-8"), secret.encode("utf-8")
     ):
         raise HTTPException(status_code=403, detail="Invalid webhook credentials")
 
-    if acc[2] != "connected" or acc[3] != "active":
+    if acc[3] != "connected" or acc[4] != "active":
         logger.info(
-            f"Ignoring webhook for inactive account #{account_id} (status={acc[2]}, sync_status={acc[3]})"
+            f"Ignoring webhook for inactive account #{account_id} (status={acc[3]}, sync_status={acc[4]})"
         )
         return {"ok": True, "queued": 0, "ignored": "account_inactive"}
 

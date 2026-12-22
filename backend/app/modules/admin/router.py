@@ -1,9 +1,10 @@
 import asyncio
 import json
+import secrets
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, delete, text
 from sqlalchemy.orm import selectinload
@@ -15,6 +16,7 @@ from app.core.security import (
 from app.core.module_access import parse_module_settings, parse_qc_settings
 from app.modules.ai_chat.agent import normalize_thinking_level
 from app.modules.call_pins.router import apply_call_pins_settings_update
+from app.modules.call_pins.service import ensure_webhook_secret
 from app.core.crm_client import CrmClient
 from app.models import Account, User, Notification, QcSettings, CustomFieldDefinition, QcCallEvaluation
 from app.modules.admin.schemas import (
@@ -26,6 +28,12 @@ router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(requir
 def _default_disabled_module_settings() -> dict:
     """Начальное состояние дополнительного модуля при создании аккаунта: выключен и скрыт."""
     return {"is_enabled": False, "visibility_level": 1}
+
+
+def _build_webhook_url(request: Request, account_id: int, secret: str) -> str:
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}/webhooks/amocrm/{account_id}/{secret}"
 
 
 def _reset_account_modules(account: Account) -> None:
@@ -105,6 +113,7 @@ def serialize_account(acc: Account) -> dict:
         "telegramBotsVisibility": tg_visibility,
         "callPinsEnabled": pins_enabled,
         "callPinsVisibility": pins_visibility,
+        "hasWebhookSecret": bool(str(acc.webhook_secret or pins_cfg.get("webhook_secret") or "").strip()),
     }
 
 @router.get("/accounts")
@@ -215,6 +224,7 @@ async def create_account(dto: CreateAccountDto, db: AsyncSession = Depends(get_d
         existing_acc.timezone = tz
         existing_acc.backfill_status = "pending"
         existing_acc.backfill_error = None
+        ensure_webhook_secret(existing_acc)
         _reset_account_modules(existing_acc)
         account = existing_acc
     else:
@@ -233,6 +243,7 @@ async def create_account(dto: CreateAccountDto, db: AsyncSession = Depends(get_d
             crm_nodes_settings=_default_disabled_module_settings(),
             telegram_bots_settings=_default_disabled_module_settings(),
             call_pins_settings=_default_disabled_module_settings(),
+            webhook_secret=secrets.token_urlsafe(24),
         )
         db.add(account)
         await db.flush()
@@ -427,6 +438,43 @@ async def start_sync(account_id: int, db: AsyncSession = Depends(get_db)):
 
     await db.commit()
     return {"ok": True}
+
+@router.get("/accounts/{account_id}/webhook")
+async def get_account_webhook(account_id: int, request: Request, db: AsyncSession = Depends(get_db)):
+    stmt = select(Account).where(Account.id == account_id)
+    acc = (await db.execute(stmt)).scalar_one_or_none()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    had_col = bool(str(acc.webhook_secret or "").strip())
+    had_legacy = "webhook_secret" in (acc.call_pins_settings or {})
+    secret = ensure_webhook_secret(acc)
+    if not had_col or had_legacy:
+        await db.commit()
+
+    return {
+        "accountId": acc.id,
+        "webhookUrl": _build_webhook_url(request, acc.id, secret),
+        "hasWebhookSecret": bool(secret),
+    }
+
+
+@router.post("/accounts/{account_id}/webhook/regenerate")
+async def regenerate_account_webhook(account_id: int, request: Request, db: AsyncSession = Depends(get_db)):
+    stmt = select(Account).where(Account.id == account_id)
+    acc = (await db.execute(stmt)).scalar_one_or_none()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    secret = ensure_webhook_secret(acc, force_regenerate=True)
+    await db.commit()
+
+    return {
+        "accountId": acc.id,
+        "webhookUrl": _build_webhook_url(request, acc.id, secret),
+        "hasWebhookSecret": bool(secret),
+    }
+
 
 @router.get("/accounts/{account_id}/ai-settings")
 async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):

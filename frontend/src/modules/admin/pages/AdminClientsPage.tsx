@@ -3,8 +3,9 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { adminApi } from '@/api/client';
 import { useLanguage } from '@/i18n/LanguageContext';
-import { Bell, Play, Square, Eye, EyeOff, Settings, Trash2, Bot, RefreshCw, X, Send } from 'lucide-react';
+import { Bell, Play, Square, Eye, EyeOff, Settings, Trash2, Bot, RefreshCw, X, Send, Webhook } from 'lucide-react';
 import AiSettingsModal from '@/components/AiSettingsModal';
+import AccountWebhookModal from '@/modules/admin/components/AccountWebhookModal';
 import GlobalTelegramBotModal from '@/modules/telegram_bots/components/GlobalTelegramBotModal';
 import { telegramBotsApi } from '@/modules/telegram_bots/api/telegramBots.api';
 
@@ -15,6 +16,7 @@ export default function AdminClientsPage() {
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [aiAccount, setAiAccount] = useState<{ id: number; subdomain: string } | null>(null);
+  const [webhookAccount, setWebhookAccount] = useState<{ id: number; subdomain: string } | null>(null);
   const [showTgBotModal, setShowTgBotModal] = useState(false);
 
   const accounts = useQuery({ queryKey: ['accounts'], queryFn: adminApi.listAccounts });
@@ -244,6 +246,19 @@ export default function AdminClientsPage() {
                       <Settings size={16} />
                     </button>
 
+                    {/* Кнопка Вебхук AmoCRM (Fast Bridge) */}
+                    <button
+                      type="button"
+                      onClick={() => setWebhookAccount({ id: a.id, subdomain: a.subdomain })}
+                      title="Вебхук AmoCRM (Fast Bridge)"
+                      className="w-8 h-8 rounded-lg flex items-center justify-center bg-cyan-50 hover:bg-cyan-100 dark:bg-cyan-950/60 dark:hover:bg-cyan-900/60 text-cyan-600 dark:text-cyan-300 border border-cyan-200/60 dark:border-cyan-800/60 transition-colors shadow-2xs cursor-pointer relative"
+                    >
+                      <Webhook size={16} />
+                      {a.hasWebhookSecret && (
+                        <span className="absolute -top-1 -right-1 w-2.5 h-2.5 bg-emerald-500 rounded-full border-2 border-white dark:border-slate-900" />
+                      )}
+                    </button>
+
                     {/* Кнопка ИИ -> Полуквадрат с иконкой Робот */}
                     <button
                       type="button"
@@ -302,6 +317,12 @@ export default function AdminClientsPage() {
             accountId={aiAccount.id}
             subdomain={aiAccount.subdomain}
             onClose={() => setAiAccount(null)}
+          />
+        )}
+        {webhookAccount && (
+          <AccountWebhookModal
+            account={webhookAccount}
+            onClose={() => setWebhookAccount(null)}
           />
         )}
         {showTgBotModal && (

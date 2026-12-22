@@ -1,23 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import {
   AlertCircle,
-  Check,
-  Copy,
   Globe,
   Loader2,
   Plus,
-  RefreshCw,
   Sparkles,
   Trash2,
-  Webhook,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
-import {
-  callPinsApi,
-  type CallPinOutputLanguage,
-  type CallPinPreset,
-  type CallPinTemplateField,
+import type {
+  CallPinOutputLanguage,
+  CallPinPreset,
+  CallPinTemplateField,
 } from '../api/callPins.api';
 
 export interface CallPinEditableField extends CallPinTemplateField {
@@ -68,7 +62,6 @@ export function remapCallPinFieldLabels(
 }
 
 interface CallPinsSettingsSectionProps {
-  accountId: number;
   autoPostToCrm: boolean;
   onAutoPostToCrmChange: (value: boolean) => void;
   outputLanguage: CallPinOutputLanguage;
@@ -83,14 +76,11 @@ interface CallPinsSettingsSectionProps {
   onSystemPromptChange: (value: string) => void;
   effectiveAiModel: string;
   presets: CallPinPreset[];
-  webhookUrl?: string | null;
-  onWebhookUrlChange: (url: string | null) => void;
   isLoading?: boolean;
   isError?: boolean;
 }
 
 export default function CallPinsSettingsSection({
-  accountId,
   autoPostToCrm,
   onAutoPostToCrmChange,
   outputLanguage,
@@ -105,16 +95,12 @@ export default function CallPinsSettingsSection({
   onSystemPromptChange,
   effectiveAiModel,
   presets,
-  webhookUrl,
-  onWebhookUrlChange,
   isLoading = false,
   isError = false,
 }: CallPinsSettingsSectionProps) {
   const { lang } = useLanguage();
   const isUz = lang === 'uz';
 
-  const [copiedWebhook, setCopiedWebhook] = useState(false);
-  const [secretErr, setSecretErr] = useState('');
   const prevLangRef = useRef(lang);
 
   useEffect(() => {
@@ -127,19 +113,6 @@ export default function CallPinsSettingsSection({
       onTemplateFieldsChange(remapped);
     }
   }, [lang, outputLanguage, templateFields, presets, onTemplateFieldsChange]);
-
-  const regenerateSecretMut = useMutation({
-    mutationFn: () => callPinsApi.updateSettings(accountId, { regenerateSecret: true }),
-    onSuccess: (updated) => {
-      setSecretErr('');
-      onWebhookUrlChange(updated.webhookUrl ?? null);
-    },
-    onError: (e: any) => {
-      setSecretErr(
-        e?.message || (isUz ? 'Kalitni yangilashda xatolik' : 'Ошибка смены секрета webhook')
-      );
-    },
-  });
 
   const handleOutputLanguageSelect = (nextLang: CallPinOutputLanguage) => {
     onOutputLanguageChange(nextLang);
@@ -183,26 +156,6 @@ export default function CallPinsSettingsSection({
 
   const handleRemoveField = (uid: string) => {
     onTemplateFieldsChange(templateFields.filter((item) => item._uid !== uid));
-  };
-
-  const handleCopyWebhook = async () => {
-    if (!webhookUrl) return;
-    try {
-      await navigator.clipboard.writeText(webhookUrl);
-      setCopiedWebhook(true);
-      setTimeout(() => setCopiedWebhook(false), 2000);
-    } catch {
-      // ignore clipboard errors
-    }
-  };
-
-  const handleRegenerateSecret = () => {
-    const msg = isUz
-      ? "Webhook maxfiy kaliti yangilanadi va eski URL ishlamay qoladi. AmoCRM sozlamalarida yangi URL'ni yangilashingiz kerak bo'ladi. Davom etasizmi?"
-      : 'Секретный ключ webhook будет заменён, и старый URL перестанет работать. Нужно будет обновить URL в AmoCRM. Продолжить?';
-    if (!window.confirm(msg)) return;
-    setSecretErr('');
-    regenerateSecretMut.mutate();
   };
 
   if (isLoading) {
@@ -425,57 +378,11 @@ export default function CallPinsSettingsSection({
         </div>
       </div>
 
-      {/* Webhook card */}
-      {webhookUrl && (
-        <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100">
-              <Webhook size={14} className="text-purple-600 dark:text-purple-400" />
-              <span>{isUz ? 'AmoCRM Webhook URL' : 'Webhook URL для AmoCRM'}</span>
-            </div>
-            <button
-              type="button"
-              disabled={regenerateSecretMut.isPending}
-              onClick={handleRegenerateSecret}
-              className="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-            >
-              {regenerateSecretMut.isPending ? <Loader2 size={11} className="animate-spin" /> : <RefreshCw size={11} />}
-              <span>{isUz ? 'Kalitni yangilash' : 'Сменить секрет'}</span>
-            </button>
-          </div>
-          {secretErr && (
-            <div className="px-3 py-2 rounded-lg text-[11px] bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 flex items-center gap-1.5">
-              <AlertCircle size={13} className="shrink-0" />
-              <span>{secretErr}</span>
-            </div>
-          )}
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              readOnly
-              value={webhookUrl}
-              className="flex-1 px-2.5 py-2 rounded-lg text-xs font-mono bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200"
-            />
-            <button
-              type="button"
-              onClick={handleCopyWebhook}
-              className="px-3 py-2 rounded-lg text-xs font-semibold bg-purple-600 hover:bg-purple-700 text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
-            >
-              {copiedWebhook ? <Check size={13} /> : <Copy size={13} />}
-              <span>{copiedWebhook ? (isUz ? 'Nusxalandi' : 'Скопировано') : isUz ? 'Nusxalash' : 'Копировать'}</span>
-            </button>
-          </div>
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-            {isUz
-              ? "AmoCRM (Sozlamalar → Integratsiyalar → Webhooks) bo'limida yoqing: "
-              : 'В AmoCRM (Настройки → Интеграции → Webhooks) включите события: '}
-            <code className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px]">note_lead</code>,{' '}
-            <code className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px]">add_lead</code>,{' '}
-            <code className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px]">update_lead</code>,{' '}
-            <code className="px-1.5 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-[10px]">status_lead</code>.
-          </p>
-        </div>
-      )}
+      <p className="text-[11px] text-slate-400 dark:text-slate-500 px-1">
+        {isUz
+          ? 'AmoCRM vebxuki (Fast Bridge) admin paneldagi akkaunt qatorida alohida sozlanadi.'
+          : 'Вебхук AmoCRM (Fast Bridge) настраивается отдельно в строке аккаунта в админке.'}
+      </p>
     </div>
   );
 }
