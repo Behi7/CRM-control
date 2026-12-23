@@ -1,4 +1,4 @@
-import { FileCheck, GitBranch, Headphones, Loader2, RotateCcw } from 'lucide-react';
+import { FileCheck, GitBranch, Headphones, Info, Loader2, RotateCcw } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
 import RulesSettingsTab from '@/modules/quality_control/components/RulesSettingsTab';
 import InputSourceToggle, { type InputSourceMode } from './InputSourceToggle';
@@ -129,21 +129,35 @@ export default function QcSettingsTab({
                 className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
               />
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
-                {isUz
-                  ? `Bo‘sh qoldirilsa, umumiy model (${baseModel || 'gemini-2.5-flash'}) ishlatiladi.`
-                  : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-2.5-flash'}).`}
+                {inputSource === 'transcript'
+                  ? isUz
+                    ? `Transkript matnini baholash modeli (transkribatsiya modelidan alohida). Bo'sh bo'lsa — asosiy model (${baseModel || 'gemini-2.5-flash'}).`
+                    : `Модель для оценки текста транскрипта (отдельно от модели транскрибации). Если пусто — используется базовая (${baseModel || 'gemini-2.5-flash'}).`
+                  : isUz
+                    ? `Bo‘sh qoldirilsa, umumiy model (${baseModel || 'gemini-2.5-flash'}) ishlatiladi.`
+                    : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-2.5-flash'}).`}
               </p>
             </div>
 
-            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800">
+            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
               <InputSourceToggle
                 value={inputSource}
                 onChange={onInputSourceChange}
                 transcriptionEnabled={transcriptionEnabled}
               />
+              {enabled && inputSource === 'transcript' && (
+                <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/30 text-[11px] leading-relaxed text-indigo-800 dark:text-indigo-200">
+                  <Info size={14} className="text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                  <span>
+                    {isUz
+                      ? "Qo'ng'iroqlarni davomiylik va voronkalar bo'yicha saralash transkribatsiya bosqichida bajariladi — bu yerda barcha tayyor transkriptlar baholanadi."
+                      : 'Отбор звонков по длительности и воронкам выполняется на этапе транскрибации — здесь оцениваются все готовые транскрипты.'}
+                  </span>
+                </div>
+              )}
             </div>
 
-            {enabled && (
+            {enabled && inputSource !== 'transcript' && (
               <>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-4 border-t border-slate-200/80 dark:border-slate-800">
                   <div>
@@ -273,7 +287,19 @@ export default function QcSettingsTab({
           <span>{t('loading')}</span>
         </div>
       ) : (
-        <RulesSettingsTab accountId={accountId} pipelines={pipelines} />
+        <div className="space-y-4">
+          {inputSource === 'transcript' && (
+            <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/30 text-[11px] leading-relaxed text-indigo-800 dark:text-indigo-200">
+              <Info size={14} className="text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+              <span>
+                {isUz
+                  ? "«Transkript» rejimi: tekshiruv suhbat matni bo'yicha ketadi, shuning uchun intonatsiya, nutq tempi va ovoz emotsiyalari kamroq aniq baholanishi mumkin."
+                  : 'Режим «Транскрипт»: проверка идёт по тексту диалога, поэтому критерии по интонации, темпу речи и эмоциям голоса могут оцениваться менее точно.'}
+              </span>
+            </div>
+          )}
+          <RulesSettingsTab accountId={accountId} pipelines={pipelines} />
+        </div>
       )}
     </div>
   );

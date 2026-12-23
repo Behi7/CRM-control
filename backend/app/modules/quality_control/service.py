@@ -458,6 +458,7 @@ def _build_qc_system_instruction(
     rules: List[Dict[str, Any]],
     custom_prompt: Optional[str] = None,
     company_context: Optional[str] = None,
+    is_transcript: bool = False,
 ) -> str:
     rules_formatted = "\n".join([
         f"- Law #{r.get('id') if r.get('id') is not None else (i+1)}: \"{r['title']}\"\n"
@@ -481,6 +482,19 @@ CRITICAL ACCURACY:
 - Do NOT invent extra requirements. If the manager satisfied the core criterion, mark passed: true.
 - Only mark passed: false if the manager clearly failed, avoided answering, or violated the criterion."""
     )
+
+    if is_transcript:
+        base_instruction = re.sub(
+            r"listen to the call audio(?:\s+or\s+read\s+its\s+transcript)?",
+            "read the call transcript",
+            base_instruction,
+            flags=re.IGNORECASE,
+        )
+        base_instruction = (
+            f"{base_instruction}\n\n"
+            "Note: You are evaluating a speaker-labeled text transcript (not audio). "
+            "Judge strictly by the dialogue text."
+        )
 
     company_section = f"\nCompany Context:\n{company_context.strip()}\n" if (company_context and company_context.strip()) else ""
 
@@ -631,6 +645,7 @@ async def _evaluate_call_transcript_with_gemini_or_raise(
         rules=rules,
         custom_prompt=system_prompt,
         company_context=company_context,
+        is_transcript=True,
     )
 
     generation_config: Dict[str, Any] = {
@@ -835,35 +850,36 @@ async def process_call_evaluation(
                 await session.commit()
                 return True
 
-        disabled_pipelines = set(qc_settings.disabled_pipeline_ids or [])
-        if disabled_pipelines:
-            if not call_eval.pipeline_id and call_eval.lead_id:
-                lead_row = (await session.execute(
-                    select(Lead.pipeline_id).where(Lead.id == call_eval.lead_id)
-                )).first()
-                if lead_row and lead_row[0]:
-                    call_eval.pipeline_id = lead_row[0]
+        if input_source != "transcript":
+            disabled_pipelines = set(qc_settings.disabled_pipeline_ids or [])
+            if disabled_pipelines:
+                if not call_eval.pipeline_id and call_eval.lead_id:
+                    lead_row = (await session.execute(
+                        select(Lead.pipeline_id).where(Lead.id == call_eval.lead_id)
+                    )).first()
+                    if lead_row and lead_row[0]:
+                        call_eval.pipeline_id = lead_row[0]
 
-            if call_eval.pipeline_id in disabled_pipelines or not call_eval.pipeline_id:
-                call_eval.status = "skipped_pipeline"
-                call_eval.skip_reason = "Анализ отключён для данной воронки"
+                if call_eval.pipeline_id in disabled_pipelines or not call_eval.pipeline_id:
+                    call_eval.status = "skipped_pipeline"
+                    call_eval.skip_reason = "Анализ отключён для данной воронки"
+                    call_eval.processing_started_at = None
+                    call_eval.next_retry_at = None
+                    call_eval.updated_at = now_utc
+                    await session.commit()
+                    return True
+
+            min_dur = 20 if qc_settings.min_duration_sec is None else qc_settings.min_duration_sec
+            max_dur = 600 if qc_settings.max_duration_sec is None else qc_settings.max_duration_sec
+            dur = call_eval.duration_seconds or 0
+            if dur > 0 and (dur < min_dur or dur > max_dur):
+                call_eval.status = "skipped_duration"
+                call_eval.skip_reason = f"Длительность {dur} сек вне диапазона ({min_dur}-{max_dur} сек)"
                 call_eval.processing_started_at = None
                 call_eval.next_retry_at = None
                 call_eval.updated_at = now_utc
                 await session.commit()
                 return True
-
-        min_dur = 20 if qc_settings.min_duration_sec is None else qc_settings.min_duration_sec
-        max_dur = 600 if qc_settings.max_duration_sec is None else qc_settings.max_duration_sec
-        dur = call_eval.duration_seconds or 0
-        if dur > 0 and (dur < min_dur or dur > max_dur):
-            call_eval.status = "skipped_duration"
-            call_eval.skip_reason = f"Длительность {dur} сек вне диапазона ({min_dur}-{max_dur} сек)"
-            call_eval.processing_started_at = None
-            call_eval.next_retry_at = None
-            call_eval.updated_at = now_utc
-            await session.commit()
-            return True
 
     transcript_id_val: Optional[int] = None
     source_mode_val = "audio"
@@ -924,19 +940,6 @@ async def process_call_evaluation(
             call_eval.measured_duration_sec = int(round(ct.audio_duration_sec))
 
         eff_dur = ct.audio_duration_sec or call_eval.duration_seconds or 0
-        if not force:
-            min_dur = 20 if qc_settings.min_duration_sec is None else qc_settings.min_duration_sec
-            max_dur = 600 if qc_settings.max_duration_sec is None else qc_settings.max_duration_sec
-            if eff_dur < min_dur or eff_dur > max_dur:
-                call_eval.status = "skipped_duration"
-                call_eval.source_mode = "transcript"
-                call_eval.transcript_id = ct.id
-                call_eval.skip_reason = f"Реальная длительность {int(round(eff_dur))} сек вне диапазона ({min_dur}-{max_dur} сек)"
-                call_eval.processing_started_at = None
-                call_eval.next_retry_at = None
-                call_eval.updated_at = datetime.now(timezone.utc)
-                await session.commit()
-                return True
 
         # Блокировка от состояния гонки: переводим в processing и инкрементируем attempts (если не захвачено claim_pending_calls)
         if not claimed:
@@ -1189,6 +1192,9 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
 
     for call in raw_calls:
         qc_set = qc_settings_cache.get(call.account_id)
+        is_transcript_mode = bool(
+            qc_set and (qc_set.input_source or "audio").strip().lower() == "transcript"
+        )
 
         # 1. Проверка ответа телефонии
         if call.call_status is not None and call.call_status != 4:
@@ -1208,8 +1214,8 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
             qualified_count += 1
             continue
 
-        # 2. Проверка ссылки на аудиозапись
-        if not (call.recording_url or "").strip():
+        # 2. Проверка ссылки на аудиозапись (только для audio-режима; в transcript-режиме фильтрует транскрибация)
+        if not is_transcript_mode and not (call.recording_url or "").strip():
             call.status = "skipped_no_audio"
             call.skip_reason = "Нет ссылки на аудиозапись"
             call.processing_started_at = None
@@ -1247,33 +1253,34 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
             qualified_count += 1
             continue
 
-        # 5. Исключенные воронки
+        # 5. Исключенные воронки (в transcript-режиме фильтрация воронок выполняется на этапе транскрибации)
         if not call.pipeline_id and call.lead_id:
             call.pipeline_id = lead_pipe_map.get(call.lead_id)
 
-        disabled_pipes = set(qc_set.disabled_pipeline_ids or [])
-        if disabled_pipes:
-            if call.pipeline_id in disabled_pipes or not call.pipeline_id:
-                call.status = "skipped_pipeline"
-                call.skip_reason = "Анализ отключён для данной воронки"
+        if not is_transcript_mode:
+            disabled_pipes = set(qc_set.disabled_pipeline_ids or [])
+            if disabled_pipes:
+                if call.pipeline_id in disabled_pipes or not call.pipeline_id:
+                    call.status = "skipped_pipeline"
+                    call.skip_reason = "Анализ отключён для данной воронки"
+                    call.processing_started_at = None
+                    call.next_retry_at = None
+                    call.updated_at = now_utc
+                    qualified_count += 1
+                    continue
+
+            # 6. Пороги длительности звонка (в transcript-режиме фильтрация длительности выполняется на этапе транскрибации)
+            min_dur = 20 if qc_set.min_duration_sec is None else qc_set.min_duration_sec
+            max_dur = 600 if qc_set.max_duration_sec is None else qc_set.max_duration_sec
+            dur = call.duration_seconds or 0
+            if dur < min_dur or dur > max_dur:
+                call.status = "skipped_duration"
+                call.skip_reason = "Вне диапазона автоматического анализа"
                 call.processing_started_at = None
                 call.next_retry_at = None
                 call.updated_at = now_utc
                 qualified_count += 1
                 continue
-
-        # 6. Пороги длительности звонка
-        min_dur = 20 if qc_set.min_duration_sec is None else qc_set.min_duration_sec
-        max_dur = 600 if qc_set.max_duration_sec is None else qc_set.max_duration_sec
-        dur = call.duration_seconds or 0
-        if dur < min_dur or dur > max_dur:
-            call.status = "skipped_duration"
-            call.skip_reason = "Вне диапазона автоматического анализа"
-            call.processing_started_at = None
-            call.next_retry_at = None
-            call.updated_at = now_utc
-            qualified_count += 1
-            continue
 
         call.status = "pending"
         call.skip_reason = None

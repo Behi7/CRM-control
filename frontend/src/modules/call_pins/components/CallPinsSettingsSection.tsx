@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import {
   AlertCircle,
   Globe,
+  Info,
   Loader2,
   Plus,
   Sparkles,
@@ -247,29 +248,45 @@ export default function CallPinsSettingsSection({
         </div>
 
         {onInputSourceChange && (
-          <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4">
+          <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 space-y-3">
             <InputSourceToggle
               value={inputSource}
               onChange={onInputSourceChange}
               transcriptionEnabled={transcriptionEnabled}
             />
+            {inputSource === 'transcript' && (
+              <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/30 text-[11px] leading-relaxed text-indigo-800 dark:text-indigo-200">
+                <Info size={14} className="text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
+                <span>
+                  {isUz
+                    ? "Qo'ng'iroqlarni davomiylik va voronkalar bo'yicha saralash transkribatsiya bosqichida bajariladi — bu yerda barcha tayyor transkriptlar qayta ishlanadi."
+                    : 'Отбор звонков по длительности и воронкам выполняется на этапе транскрибации — здесь обрабатываются все готовые транскрипты.'}
+                </span>
+              </div>
+            )}
           </div>
         )}
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isUz ? 'Minimal davomiylik (soniya)' : 'Мин. длительность звонка (сек)'}
-            </label>
-            <input
-              type="number"
-              min={5}
-              max={600}
-              value={minDurationSec}
-              onChange={(e) => onMinDurationSecChange(Number(e.target.value))}
-              className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none tabular-nums"
-            />
-          </div>
+        <div
+          className={`grid grid-cols-1 gap-4 pt-1 ${
+            inputSource === 'transcript' ? '' : 'md:grid-cols-2'
+          }`}
+        >
+          {inputSource !== 'transcript' && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {isUz ? 'Minimal davomiylik (soniya)' : 'Мин. длительность звонка (сек)'}
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={600}
+                value={minDurationSec}
+                onChange={(e) => onMinDurationSecChange(Number(e.target.value))}
+                className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none tabular-nums"
+              />
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isUz ? 'AI model (ixtiyoriy)' : 'Модель Gemini (необязательно)'}

@@ -651,8 +651,20 @@ async def _call_gemini_transcript(
     transcript_text: str,
     max_retries: int = 3,
 ) -> Dict[str, Any]:
+    transcript_system_prompt = re.sub(
+        r"listen\s+(?:carefully\s+)?to\s+the\s+call\s+audio",
+        "read the call transcript carefully",
+        system_prompt,
+        flags=re.IGNORECASE,
+    )
+    transcript_system_prompt = (
+        f"{transcript_system_prompt}\n\n"
+        "Note: You are evaluating a speaker-labeled text transcript (not audio). "
+        "Extract facts strictly from the dialogue text."
+    )
+
     payload = {
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "systemInstruction": {"parts": [{"text": transcript_system_prompt}]},
         "contents": [
             {
                 "role": "user",
@@ -1399,7 +1411,6 @@ async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
             filters = [
                 QcCallEvaluation.account_id == acc.id,
                 QcCallEvaluation.lead_id.is_not(None),
-                QcCallEvaluation.duration_seconds >= min_dur,
                 or_(
                     QcCallEvaluation.call_status == 4,
                     and_(QcCallEvaluation.call_status.is_(None), QcCallEvaluation.duration_seconds > 0),
@@ -1418,12 +1429,13 @@ async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
                 filters.append(transcript_ready_for_call)
             else:
                 filters.extend([
+                    QcCallEvaluation.duration_seconds >= min_dur,
                     QcCallEvaluation.recording_url.is_not(None),
                     func.btrim(QcCallEvaluation.recording_url) != "",
                 ])
             if started_at_dt is not None:
                 filters.append(QcCallEvaluation.call_date >= started_at_dt)
-            if disabled_pipes:
+            if acc_input_source != "transcript" and disabled_pipes:
                 filters.append(
                     (QcCallEvaluation.pipeline_id.is_(None))
                     | (QcCallEvaluation.pipeline_id.notin_(disabled_pipes))
