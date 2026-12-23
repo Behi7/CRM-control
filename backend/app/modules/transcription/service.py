@@ -409,7 +409,7 @@ async def process_transcript(
     try:
         api_key = decrypt_token(acc.ai_encrypted_token)
         audio_bytes, mime = await fetch_audio_bytes(str(call_row["recording_url"]).strip())
-        real_dur = get_audio_duration_seconds(audio_bytes, mime)
+        real_dur = await asyncio.to_thread(get_audio_duration_seconds, audio_bytes, mime)
         eff_dur = float(real_dur) if (real_dur is not None and real_dur > 0) else float(call_row["duration_seconds"] or 0)
 
         tr.audio_mime = mime

@@ -42,6 +42,44 @@ export function formatCallDate(iso?: string | null, lang: string = 'ru'): string
   }
 }
 
+export function formatSkipReason(reason?: string | null, lang: string = 'ru'): string | null {
+  if (!reason) return null;
+  const trimmed = reason.trim();
+  const isUz = lang === 'uz';
+
+  if (trimmed === 'Missing recording URL') {
+    return isUz ? "Qo'ng'iroq yozuvi havolasi yo'q" : 'Нет ссылки на запись звонка';
+  }
+  if (trimmed === 'empty_audio_transcript') {
+    return isUz ? 'Yozuvda nutq aniqlanmadi' : 'В записи не распознана речь';
+  }
+
+  const m = trimmed.match(/^Audio duration\s+([\d.]+)s\s+outside\s+\[([\d.]+)s,\s*([\d.]+)s\]$/i);
+  if (m) {
+    const durStr = m[1];
+    const minStr = m[2];
+    const maxStr = m[3];
+    const dur = parseFloat(durStr);
+    const min = parseFloat(minStr);
+    const max = parseFloat(maxStr);
+    if (dur < min) {
+      return isUz
+        ? `Juda qisqa yozuv: ${durStr} soniya (kamida ${minStr} soniya)`
+        : `Слишком короткая запись: ${durStr} сек (нужно от ${minStr} сек)`;
+    }
+    if (dur > max) {
+      return isUz
+        ? `Juda uzun yozuv: ${durStr} soniya (maksimum ${maxStr} soniya)`
+        : `Слишком длинная запись: ${durStr} сек (максимум ${maxStr} сек)`;
+    }
+    return isUz
+      ? `Yozuv davomiyligi ${durStr} soniya limitdan tashqarida (${minStr}–${maxStr} soniya)`
+      : `Длительность записи ${durStr} сек вне лимита (${minStr}–${maxStr} сек)`;
+  }
+
+  return reason;
+}
+
 function toPct(val?: number | null): number | null {
   if (val === null || val === undefined || Number.isNaN(val)) return null;
   return Math.max(0, Math.min(100, Math.round(val <= 1 ? val * 100 : val)));
@@ -155,7 +193,7 @@ export default function TranscriptsTable({
               item.status === 'failed'
                 ? item.errorMessage
                 : item.status === 'skipped'
-                ? item.skipReason
+                ? formatSkipReason(item.skipReason, lang)
                 : item.previewText;
             const mgrPct = toPct(item.speechMetrics?.talkRatioManager);
             const cliPct = toPct(item.speechMetrics?.talkRatioClient);

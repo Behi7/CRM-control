@@ -19,7 +19,7 @@ import { useLanguage } from '../../../i18n/LanguageContext';
 import ModalPortal from '../../../shared/components/ModalPortal';
 import { transcriptionApi, type TranscriptSegment } from '../api/transcriptionApi';
 import TranscriptMetricsCards from './TranscriptMetricsCards';
-import { formatCallDate, formatDuration } from './TranscriptsTable';
+import { formatCallDate, formatDuration, formatSkipReason } from './TranscriptsTable';
 
 interface TranscriptViewerProps {
   accountId: number;
@@ -551,7 +551,7 @@ export default function TranscriptViewer({
 
                 {detail.skipReason && !detail.errorMessage && (
                   <div className="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-600 dark:text-slate-300">
-                    {detail.skipReason}
+                    {formatSkipReason(detail.skipReason, lang)}
                   </div>
                 )}
 

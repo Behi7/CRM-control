@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   PhoneCall,
-  RefreshCw,
   RotateCcw,
   Search,
   X,
@@ -37,7 +36,7 @@ export default function TranscriptionPage() {
     ? parseInt(params.accountId, 10)
     : effectiveAccountId || storedAccountId;
 
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<string>('completed');
   const [searchInput, setSearchInput] = useState<string>('');
   const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
@@ -139,7 +138,7 @@ export default function TranscriptionPage() {
   };
 
   const resetFilters = () => {
-    setStatusFilter('all');
+    setStatusFilter('completed');
     setSearchInput('');
     setAppliedSearch('');
     setPage(1);
@@ -211,15 +210,6 @@ export default function TranscriptionPage() {
         >
           <RotateCcw size={14} />
           <span>{isUz ? 'Tozalash' : 'Сброс'}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => listQuery.refetch()}
-          className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer ml-auto"
-        >
-          <RefreshCw size={14} className={listQuery.isFetching ? 'animate-spin' : ''} />
-          <span>{isUz ? 'Yangilash' : 'Обновить'}</span>
         </button>
       </div>
 

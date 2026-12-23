@@ -21,25 +21,6 @@ MAX_RETRIES = 3
 
 _http_client: Optional[httpx.AsyncClient] = None
 
-_MP3_BITRATES = {
-    (3, 3): [0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 0],  # V1 L1
-    (3, 2): [0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 0],     # V1 L2
-    (3, 1): [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0],      # V1 L3
-    (2, 3): [0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256, 0],     # V2/2.5 L1
-    (2, 2): [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0],          # V2/2.5 L2
-    (2, 1): [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0],          # V2/2.5 L3
-}
-_MP3_SAMPLE_RATES = {
-    3: [44100, 48000, 32000, 0],  # MPEG1
-    2: [22050, 24000, 16000, 0],  # MPEG2
-    0: [11025, 12000, 8000, 0],   # MPEG2.5
-}
-_MP3_SAMPLES_PER_FRAME = {
-    (3, 3): 384, (3, 2): 1152, (3, 1): 1152,
-    (2, 3): 384, (2, 2): 1152, (2, 1): 576,
-    (0, 3): 384, (0, 2): 1152, (0, 1): 576,
-}
-
 _EXT_MIME_MAP = {
     ".mp3": "audio/mpeg",
     ".wav": "audio/wav",
@@ -171,51 +152,102 @@ def _wav_duration_seconds(data: bytes) -> Optional[float]:
 
 
 def _mp3_duration_seconds(data: bytes) -> Optional[float]:
-    n = len(data)
-    if n < 4:
+    total_len = len(data)
+    if total_len < 4:
         return None
+
+    end = total_len - 128 if (total_len >= 128 and data[-128:-125] == b"TAG") else total_len
     offset = 0
-    if data[:3] == b"ID3" and n >= 10:
+    if data.startswith(b"ID3") and total_len >= 10:
         tag_size = (
             ((data[6] & 0x7F) << 21)
             | ((data[7] & 0x7F) << 14)
             | ((data[8] & 0x7F) << 7)
             | (data[9] & 0x7F)
         )
-        offset = min(n, 10 + tag_size)
+        offset = min(10 + tag_size, end)
 
-    end = n - 128 if (n >= 128 and data[-128:-125] == b"TAG") else n
-    audio_bytes = max(0, end - offset)
-    if audio_bytes <= 0:
+    if end - offset < 4:
         return None
 
-    limit = min(end - 4, offset + 16384)
-    pos = offset
-    while pos <= limit:
-        if data[pos] == 0xFF and (data[pos + 1] & 0xE0) == 0xE0:
-            b1, b2, b3 = data[pos + 1], data[pos + 2], data[pos + 3]
-            ver = (b1 >> 3) & 0x03
-            layer = (b1 >> 1) & 0x03
-            br_idx = (b2 >> 4) & 0x0F
-            sr_idx = (b2 >> 2) & 0x03
-            ch_mode = (b3 >> 6) & 0x03
-            if ver != 1 and layer != 0 and br_idx not in (0, 15) and sr_idx != 3:
-                ver_key = 3 if ver == 3 else 2
-                bitrate_kbps = _MP3_BITRATES.get((ver_key, layer), [0] * 16)[br_idx]
-                sample_rate = _MP3_SAMPLE_RATES.get(ver, [0] * 4)[sr_idx]
-                if bitrate_kbps > 0 and sample_rate > 0:
-                    # Check Xing/Info VBR header
-                    side_info = (32 if ch_mode != 3 else 17) if ver == 3 else (17 if ch_mode != 3 else 9)
-                    x_pos = pos + 4 + side_info
-                    if x_pos + 12 <= end and data[x_pos:x_pos + 4] in (b"Xing", b"Info"):
-                        flags = struct.unpack_from(">I", data, x_pos + 4)[0]
-                        if (flags & 0x01) and x_pos + 12 <= end:
-                            frames = struct.unpack_from(">I", data, x_pos + 8)[0]
-                            spf = _MP3_SAMPLES_PER_FRAME.get((ver, layer), 1152)
-                            if frames > 0:
-                                return round(frames * spf / sample_rate, 3)
-                    return round((audio_bytes * 8.0) / (bitrate_kbps * 1000.0), 3)
-        pos += 1
+    bitrate_v1_l3 = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0)
+    bitrate_v2_l3 = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0)
+    sample_rates = {
+        3: (44100, 48000, 32000, 0),  # MPEG-1
+        2: (22050, 24000, 16000, 0),  # MPEG-2
+        0: (11025, 12000, 8000, 0),   # MPEG-2.5
+    }
+
+    def _parse_mp3_header(pos: int):
+        if pos + 4 > end:
+            return None
+        b1, b2, b3, b4 = data[pos], data[pos + 1], data[pos + 2], data[pos + 3]
+        if b1 != 0xFF or (b2 & 0xE0) != 0xE0:
+            return None
+        version_bits = (b2 >> 3) & 0x03
+        layer_bits = (b2 >> 1) & 0x03
+        bitrate_idx = (b3 >> 4) & 0x0F
+        sr_idx = (b3 >> 2) & 0x03
+        padding = (b3 >> 1) & 0x01
+        channel_mode = (b4 >> 6) & 0x03
+
+        if version_bits not in sample_rates or layer_bits != 1:
+            return None
+        if bitrate_idx in (0, 15) or sr_idx == 3:
+            return None
+
+        sr = sample_rates[version_bits][sr_idx]
+        if sr <= 0:
+            return None
+
+        if version_bits == 3:
+            br = bitrate_v1_l3[bitrate_idx] * 1000
+            spf = 1152
+            frame_len = (144 * br // sr) + padding
+            side_info = 17 if channel_mode == 3 else 32
+        else:
+            br = bitrate_v2_l3[bitrate_idx] * 1000
+            spf = 576
+            frame_len = (72 * br // sr) + padding
+            side_info = 9 if channel_mode == 3 else 17
+
+        if frame_len <= 0:
+            return None
+        return sr, spf, frame_len, side_info
+
+    frames = 0
+    total_duration = 0.0
+
+    while offset + 4 <= end and frames < 200000:
+        parsed = _parse_mp3_header(offset)
+        if parsed is not None:
+            sr, spf, frame_len, side_info = parsed
+            # Confirm next valid header on frame 0 to guard against false sync
+            if frames == 0 and offset + frame_len + 4 <= end:
+                if _parse_mp3_header(offset + frame_len) is None:
+                    offset += 1
+                    continue
+
+            if frames == 0 and offset + 4 + side_info + 12 <= end:
+                xing_offset = offset + 4 + side_info
+                marker = data[xing_offset:xing_offset + 4]
+                if marker in (b"Xing", b"Info"):
+                    flags = int.from_bytes(data[xing_offset + 4:xing_offset + 8], "big")
+                    if flags & 0x01:
+                        xing_frames = int.from_bytes(data[xing_offset + 8:xing_offset + 12], "big")
+                        if xing_frames > 0:
+                            return round((xing_frames * spf) / sr, 3)
+
+            if offset + frame_len <= end:
+                total_duration += spf / sr
+                frames += 1
+                offset += frame_len
+                continue
+        offset += 1
+
+    if frames > 0 and total_duration > 0:
+        return round(total_duration, 3)
+
     return None
 
 
