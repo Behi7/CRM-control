@@ -42,6 +42,11 @@ MODULE_CONFIG: Dict[str, Dict[str, Any]] = {
         "jsonb_col": "call_pins_settings",
         "detail": "Модуль Итоги звонков отключен",
     },
+    "transcription": {
+        "requires_ai": True,
+        "jsonb_col": "transcription_settings",
+        "detail": "Модуль «Транскрибация» не подключён для данного аккаунта",
+    },
 }
 
 

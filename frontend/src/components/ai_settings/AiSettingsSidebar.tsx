@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Captions,
   Cpu,
   Headphones,
   MessageSquare,
@@ -41,6 +42,7 @@ const GROUPS: Array<{ titleKey: TKey; items: TabItemDef[] }> = [
     titleKey: 'settings_group_ai',
     items: [
       { id: 'chat', labelKey: 'ai_tab_chat', Icon: MessageSquare },
+      { id: 'transcription', labelKey: 'ai_tab_transcription', Icon: Captions },
       { id: 'qc', labelKey: 'ai_tab_qc', Icon: Headphones },
       { id: 'anomalies', labelKey: 'ai_tab_anomalies', Icon: AlertTriangle },
       { id: 'call_pins', labelKey: 'ai_tab_call_pins', Icon: Pin },

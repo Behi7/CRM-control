@@ -29,6 +29,7 @@ import ChatAiTab from './ai_settings/ChatAiTab';
 import GeneralAiTab from './ai_settings/GeneralAiTab';
 import ModuleStatusCard from './ai_settings/ModuleStatusCard';
 import QcSettingsTab from './ai_settings/QcSettingsTab';
+import TranscriptionSettingsTab, { parseCustomVocabulary } from './ai_settings/TranscriptionSettingsTab';
 import type {
   AiSettingsModalProps,
   ChatThinkingLevel,
@@ -98,6 +99,22 @@ export default function AiSettingsModal({
   const [crmNodesVisibility, setCrmNodesVisibility] = useState<VisibilityLevel>(1);
   const [telegramBotsVisibility, setTelegramBotsVisibility] = useState<VisibilityLevel>(1);
   const [callPinsVisibility, setCallPinsVisibility] = useState<VisibilityLevel>(1);
+
+  // Transcription settings
+  const [transcriptionEnabled, setTranscriptionEnabled] = useState(false);
+  const [transcriptionVisibility, setTranscriptionVisibility] = useState<VisibilityLevel>(1);
+  const [transcriptionActivatedAt, setTranscriptionActivatedAt] = useState<string | null>(null);
+  const [transcriptionResetActivatedAt, setTranscriptionResetActivatedAt] = useState(false);
+  const [transcriptionMinDurationSec, setTranscriptionMinDurationSec] = useState(20);
+  const [transcriptionMaxDurationSec, setTranscriptionMaxDurationSec] = useState(900);
+  const [transcriptionMaxDiarizationSec, setTranscriptionMaxDiarizationSec] = useState(900);
+  const [transcriptionDisabledPipelineIds, setTranscriptionDisabledPipelineIds] = useState<number[]>([]);
+  const [transcriptionModel, setTranscriptionModel] = useState('gemini-transcribe-1');
+  const [transcriptionRetranscribeModel, setTranscriptionRetranscribeModel] = useState('gemini-3.8-flash');
+  const [transcriptionMode, setTranscriptionMode] = useState<'VERBATIM' | 'SMART'>('VERBATIM');
+  const [transcriptionLanguageCodes, setTranscriptionLanguageCodes] = useState<string[]>(['ru-RU', 'uz-UZ']);
+  const [transcriptionAutoVocabFromCrm, setTranscriptionAutoVocabFromCrm] = useState(true);
+  const [transcriptionCustomVocabText, setTranscriptionCustomVocabText] = useState('');
 
   // Status & connection test
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -217,6 +234,25 @@ export default function AiSettingsModal({
     setCrmNodesVisibility((d.crmNodesVisibility as VisibilityLevel) || (d.crmNodesEnabled ? 3 : 1));
     setTelegramBotsVisibility((d.telegramBotsVisibility as VisibilityLevel) || (d.telegramBotsEnabled ? 3 : 1));
     setCallPinsVisibility((d.callPinsVisibility as VisibilityLevel) || (d.callPinsEnabled ? 3 : 1));
+
+    setTranscriptionEnabled(d.transcriptionEnabled ?? false);
+    setTranscriptionVisibility((d.transcriptionVisibility as VisibilityLevel) || (d.transcriptionEnabled ? 3 : 1));
+    setTranscriptionActivatedAt(d.transcriptionActivatedAt ?? null);
+    setTranscriptionResetActivatedAt(false);
+    setTranscriptionMinDurationSec(d.transcriptionMinDurationSec ?? 20);
+    setTranscriptionMaxDurationSec(d.transcriptionMaxDurationSec ?? 900);
+    setTranscriptionMaxDiarizationSec(d.transcriptionMaxDiarizationSec ?? 900);
+    setTranscriptionDisabledPipelineIds(d.transcriptionDisabledPipelineIds || []);
+    setTranscriptionModel(d.transcriptionModel || 'gemini-transcribe-1');
+    setTranscriptionRetranscribeModel(d.transcriptionRetranscribeModel || 'gemini-3.8-flash');
+    setTranscriptionMode(d.transcriptionMode === 'SMART' ? 'SMART' : 'VERBATIM');
+    setTranscriptionLanguageCodes(
+      Array.isArray(d.transcriptionLanguageCodes) && d.transcriptionLanguageCodes.length > 0
+        ? d.transcriptionLanguageCodes
+        : ['ru-RU', 'uz-UZ']
+    );
+    setTranscriptionAutoVocabFromCrm(d.transcriptionAutoVocabFromCrm ?? true);
+    setTranscriptionCustomVocabText((d.transcriptionCustomVocabulary || []).join('\n'));
   }, [settingsQuery.data]);
 
   const saveMut = useMutation({
@@ -235,6 +271,8 @@ export default function AiSettingsModal({
       qc.invalidateQueries({ queryKey: ['anomaly-deals-list'] });
       qc.invalidateQueries({ queryKey: ['call-pins-settings', accountId] });
       qc.invalidateQueries({ queryKey: ['call-pins-list', accountId] });
+      qc.invalidateQueries({ queryKey: ['transcription-calls', accountId] });
+      setTranscriptionResetActivatedAt(false);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
     },
@@ -301,6 +339,19 @@ export default function AiSettingsModal({
         telegramBotsVisibility,
         callPinsEnabled,
         callPinsVisibility,
+        transcriptionEnabled,
+        transcriptionVisibility,
+        transcriptionMinDurationSec: Number(transcriptionMinDurationSec) || 20,
+        transcriptionMaxDurationSec: Number(transcriptionMaxDurationSec) || 900,
+        transcriptionMaxDiarizationSec: Number(transcriptionMaxDiarizationSec) || 900,
+        transcriptionDisabledPipelineIds,
+        transcriptionModel,
+        transcriptionRetranscribeModel,
+        transcriptionMode,
+        transcriptionLanguageCodes,
+        transcriptionAutoVocabFromCrm,
+        transcriptionCustomVocabulary: parseCustomVocabulary(transcriptionCustomVocabText),
+        ...(transcriptionResetActivatedAt ? { transcriptionResetActivatedAt: true } : {}),
       };
       if (callPinsHydratedForAccountRef.current === accountId) {
         const sanitizedMinDuration = Math.max(5, Number(callPinsMinDurationSec) || 30);
@@ -385,6 +436,7 @@ export default function AiSettingsModal({
                   statuses={{
                     general: { enabled },
                     chat: { enabled: chatEnabled, visibility: chatVisibility },
+                    transcription: { enabled: transcriptionEnabled, visibility: transcriptionVisibility },
                     qc: { enabled: qcEnabled, visibility: qcVisibility },
                     anomalies: { enabled: anomalyEnabled, visibility: anomalyVisibility },
                     call_pins: { enabled: callPinsEnabled, visibility: callPinsVisibility },
@@ -425,6 +477,40 @@ export default function AiSettingsModal({
                       onThinkingLevelChange={setChatThinkingLevel}
                       systemPrompt={chatSystemPrompt}
                       onSystemPromptChange={setChatSystemPrompt}
+                    />
+                  )}
+
+                  {activeTab === 'transcription' && (
+                    <TranscriptionSettingsTab
+                      enabled={transcriptionEnabled}
+                      onToggleEnabled={() => setTranscriptionEnabled(!transcriptionEnabled)}
+                      visibility={transcriptionVisibility}
+                      onVisibilityChange={setTranscriptionVisibility}
+                      activatedAt={transcriptionActivatedAt}
+                      resetActivatedAt={transcriptionResetActivatedAt}
+                      onResetActivatedAtChange={setTranscriptionResetActivatedAt}
+                      minDurationSec={transcriptionMinDurationSec}
+                      onMinDurationSecChange={setTranscriptionMinDurationSec}
+                      maxDurationSec={transcriptionMaxDurationSec}
+                      onMaxDurationSecChange={setTranscriptionMaxDurationSec}
+                      maxDiarizationSec={transcriptionMaxDiarizationSec}
+                      onMaxDiarizationSecChange={setTranscriptionMaxDiarizationSec}
+                      disabledPipelineIds={transcriptionDisabledPipelineIds}
+                      onDisabledPipelineIdsChange={setTranscriptionDisabledPipelineIds}
+                      pipelines={pipelines}
+                      pipelinesLoading={pipelinesQuery.isLoading}
+                      model={transcriptionModel}
+                      onModelChange={setTranscriptionModel}
+                      retranscribeModel={transcriptionRetranscribeModel}
+                      onRetranscribeModelChange={setTranscriptionRetranscribeModel}
+                      mode={transcriptionMode}
+                      onModeChange={setTranscriptionMode}
+                      languageCodes={transcriptionLanguageCodes}
+                      onLanguageCodesChange={setTranscriptionLanguageCodes}
+                      autoVocabFromCrm={transcriptionAutoVocabFromCrm}
+                      onAutoVocabFromCrmChange={setTranscriptionAutoVocabFromCrm}
+                      customVocabText={transcriptionCustomVocabText}
+                      onCustomVocabTextChange={setTranscriptionCustomVocabText}
                     />
                   )}
 

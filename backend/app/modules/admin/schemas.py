@@ -53,6 +53,19 @@ class UpdateAiSettingsDto(BaseModel):
     callPinsDisabledPipelineIds: Optional[list[int]] = None
     callPinsTemplateFields: Optional[list[dict[str, Any]]] = None
     callPinsSystemPrompt: Optional[str] = None
+    transcriptionEnabled: Optional[bool] = None
+    transcriptionVisibility: Optional[int] = None
+    transcriptionResetActivatedAt: Optional[bool] = None
+    transcriptionMinDurationSec: Optional[int] = None
+    transcriptionMaxDurationSec: Optional[int] = None
+    transcriptionDisabledPipelineIds: Optional[list[int]] = None
+    transcriptionModel: Optional[str] = None
+    transcriptionRetranscribeModel: Optional[str] = None
+    transcriptionLanguageCodes: Optional[list[str]] = None
+    transcriptionCustomVocabulary: Optional[list[str]] = None
+    transcriptionAutoVocabFromCrm: Optional[bool] = None
+    transcriptionMaxDiarizationSec: Optional[int] = None
+    transcriptionMode: Optional[str] = None
 
 class TestAiDto(BaseModel):
     model: str

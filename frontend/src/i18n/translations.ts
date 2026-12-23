@@ -259,6 +259,7 @@ export const translations = {
     ai_module_crm_nodes_desc: 'Модуль анализа цепочек воронок, переходов между этапами и связей в узлах',
     ai_module_telegram_bots_desc: 'Автоматическая ежедневная отправка аналитических карточек менеджеров в Telegram-топики',
     ai_module_call_pins_desc: 'Независимое извлечение ключевых фактов из звонков с записью в AmoCRM',
+    ai_module_transcription_desc: 'Самостоятельная расшифровка звонков с диаризацией ролей, таймкодами и метриками речи',
     ai_qc_subtab_settings: 'Параметры и инструкция',
     ai_qc_subtab_rules: 'Критерии и правила проверки',
     ai_chat_enable_label: 'Активация ИИ-чата',
@@ -280,6 +281,7 @@ export const translations = {
     ai_tab_crm_nodes: 'CRM Ноды',
     ai_tab_telegram_bots: 'Telegram-боты',
     ai_tab_call_pins: 'Итоги звонков',
+    ai_tab_transcription: 'Транскрипты',
     ai_anomalies_loss_field_label: 'Поле причины отказа (amoCRM)',
     ai_anomalies_loss_field_desc: 'Выберите кастомное поле сделки, в которое менеджеры записывают причину отказа (например, «Rad etish sababi» / «Причина отказа»).',
     ai_anomalies_loss_field_placeholder: 'Выберите поле...',
@@ -596,6 +598,7 @@ export const translations = {
     qc_speed: 'Скорость воспроизведения',
     qc_play: 'Воспроизвести',
     qc_pause: 'Пауза',
+    qc_seek_to: 'Перейти к моменту',
 
     // Managers
     mgr_page_title: 'Менеджеры',
@@ -1053,6 +1056,7 @@ export const translations = {
     ai_module_crm_nodes_desc: 'Voronkalar zanjiri, bosqichlar orasidagi oqimlar va tugunlar tahlili',
     ai_module_telegram_bots_desc: 'Menejerlar bo‘yicha kunlik tahliliy kartochkalarni Telegram mavzulariga avtomatik yuborish',
     ai_module_call_pins_desc: "Qo'ng'iroqlardan asosiy kelishuvlarni mustaqil ajratib, AmoCRM bitimiga yozish",
+    ai_module_transcription_desc: "Qo'ng'iroqlarni rollarga ajratilgan matn, taymkodlar va nutq metrikalari bilan mustaqil transkripsiya qilish",
     ai_qc_subtab_settings: 'Sozlamalar va yo‘riqnoma',
     ai_qc_subtab_rules: 'Tekshiruv mezonlari va qoidalari',
     ai_chat_enable_label: 'AI chatni faollashtirish',
@@ -1074,6 +1078,7 @@ export const translations = {
     ai_tab_crm_nodes: 'CRM Tugunlari',
     ai_tab_telegram_bots: 'Telegram-botlar',
     ai_tab_call_pins: "Qo'ng'iroq xulosalari",
+    ai_tab_transcription: 'Transkriptlar',
     ai_anomalies_loss_field_label: 'Rad etish sababi maydoni (amoCRM)',
     ai_anomalies_loss_field_desc: 'Menejerlar rad etish sababini kiritadigan bitimning maxsus maydonini tanlang (masalan, «Rad etish sababi»).',
     ai_anomalies_loss_field_placeholder: 'Maydonni tanlang...',
@@ -1390,6 +1395,7 @@ export const translations = {
     qc_speed: 'Ijro tezligi',
     qc_play: 'Ijro etish',
     qc_pause: 'Pauza',
+    qc_seek_to: 'Shu vaqtga o‘tish',
 
     // Managers
     mgr_page_title: 'Menejerlar',

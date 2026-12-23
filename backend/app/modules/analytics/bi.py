@@ -35,6 +35,7 @@ def list_accounts_bi(user: dict):
             a.crm_nodes_settings AS "crmNodesSettings",
             a.telegram_bots_settings AS "telegramBotsSettings",
             a.call_pins_settings AS "callPinsSettings",
+            a.transcription_settings AS "transcriptionSettings",
             COALESCE(q.is_enabled, false) AS "qcEnabled",
             COALESCE(q.visibility_level, 1) AS "qcVisibility",
             COUNT(l.id) AS "totalLeads",
@@ -60,12 +61,14 @@ def list_accounts_bi(user: dict):
             nodes_s = d.pop("crmNodesSettings", None) or {}
             tg_s = d.pop("telegramBotsSettings", None) or {}
             pins_s = d.pop("callPinsSettings", None) or {}
+            tr_s = d.pop("transcriptionSettings", None) or {}
             chat_enabled, chat_vis = parse_module_settings(chat_s)
             anom_enabled, anom_vis = parse_module_settings(anom_s)
             pred_enabled, pred_vis = parse_module_settings(pred_s)
             nodes_enabled, nodes_vis = parse_module_settings(nodes_s)
             tg_enabled, tg_vis = parse_module_settings(tg_s)
             pins_enabled, pins_vis = parse_module_settings(pins_s)
+            tr_enabled, tr_vis = parse_module_settings(tr_s)
 
             qc_enabled = bool(d.get("qcEnabled", False))
             qc_vis = clamp_visibility(d.get("qcVisibility"), qc_enabled)
@@ -82,6 +85,8 @@ def list_accounts_bi(user: dict):
             d["telegramBotsVisibility"] = tg_vis
             d["callPinsEnabled"] = pins_enabled
             d["callPinsVisibility"] = pins_vis
+            d["transcriptionEnabled"] = tr_enabled
+            d["transcriptionVisibility"] = tr_vis
             d["qcEnabled"] = qc_enabled
             d["qcVisibility"] = qc_vis
             d["aiEnabled"] = bool(d.get("aiEnabled", False))

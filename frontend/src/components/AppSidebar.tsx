@@ -17,6 +17,7 @@ import {
   Headphones,
   Network,
   AlertTriangle,
+  Captions,
   Send,
   Pin,
   Lock,
@@ -134,6 +135,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
       '/admin/anomaly-deals',
       '/admin/telegram-bots',
       '/admin/call-pins',
+      '/admin/transcription',
     ];
     const matchedPrefix = accountModulePrefixes.find(
       (prefix) => p === prefix || p.startsWith(`${prefix}/`),
@@ -201,6 +203,10 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
     role === 'admin' ? `/admin/call-pins/${activeAccountId}` : `/call-pins`;
   const isCallPinsActive = isPathActive('/admin/call-pins') || isPathActive('/call-pins');
 
+  const transcriptionUrl =
+    role === 'admin' ? `/admin/transcription/${activeAccountId}` : `/transcription`;
+  const isTranscriptionActive = isPathActive('/admin/transcription') || isPathActive('/transcription');
+
   const currentAccObj = accounts.find((a: any) => a.id === activeAccountId) || accounts[0];
 
   // 3-Level Visibility Resolution (1: Hidden, 2: Gray / Locked Teaser, 3: Active)
@@ -228,6 +234,10 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
   const callPinsVis = resolveModuleVisibility(role, currentAccObj, 'callPins', true);
   const showCallPinsItem = callPinsVis >= 2;
   const isCallPinsLocked = role !== 'admin' && callPinsVis === 2;
+
+  const transcriptionVis = resolveModuleVisibility(role, currentAccObj, 'transcription', true);
+  const showTranscriptionItem = transcriptionVis >= 2;
+  const isTranscriptionLocked = role !== 'admin' && transcriptionVis === 2;
 
   const chatAccVis = resolveModuleVisibility(role, currentAccObj, 'chat', true);
   const aiStatusQuery = useQuery({
@@ -263,6 +273,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
     anomalyDeals: lang === 'uz' ? 'Anomal bitimlar' : 'Аномальные сделки',
     tgBots: lang === 'uz' ? 'Telegram-botlar' : 'Telegram-боты',
     callPins: lang === 'uz' ? "Qo'ng'iroq xulosalari" : 'Итоги звонков',
+    transcription: lang === 'uz' ? 'Transkriptlar' : 'Транскрипты',
     clients: lang === 'uz' ? 'AmoCRM Mijozlar' : 'Клиенты AmoCRM',
     notifs: lang === 'uz' ? 'Bildirishnomalar' : 'Уведомления',
     activeAccount: lang === 'uz' ? 'Faol AmoCRM hisobi' : 'Активный аккаунт AmoCRM',
@@ -665,6 +676,51 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
                       {labels.callPins}
                     </span>
                     {isCallPinsLocked && (
+                      <span className="shrink-0 flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700">
+                        <Lock size={10} />
+                        <span>{proBadge}</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+              </button>
+            )}
+
+            {showTranscriptionItem && (
+              <button
+                onClick={() => {
+                  setMobileOpen(false);
+                  navigate(transcriptionUrl);
+                }}
+                className={`${
+                  collapsed
+                    ? 'w-10 h-10 mx-auto flex items-center justify-center rounded-xl shrink-0'
+                    : 'w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left'
+                } transition-all cursor-pointer ${
+                  isTranscriptionLocked
+                    ? isTranscriptionActive
+                      ? 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      : 'text-slate-400 dark:text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-600 dark:hover:text-slate-300 opacity-75 hover:opacity-100'
+                    : isTranscriptionActive
+                    ? 'bg-gradient-to-r from-cyan-600 to-indigo-600 text-white shadow-md shadow-cyan-950/50'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800/80 dark:hover:text-white'
+                }`}
+                title={isTranscriptionLocked ? `${labels.transcription} (${proBadge})` : labels.transcription}
+              >
+                <div className="relative">
+                  <Captions size={20} className={`shrink-0 ${isTranscriptionLocked ? 'grayscale opacity-70' : ''}`} />
+                  {collapsed && isTranscriptionLocked && (
+                    <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-slate-300 dark:bg-slate-700 text-slate-600 dark:text-slate-300 flex items-center justify-center">
+                      <Lock size={8} />
+                    </span>
+                  )}
+                </div>
+                {!collapsed && (
+                  <div className="overflow-hidden flex-1 flex items-center justify-between gap-1.5">
+                    <span className={`text-xs font-semibold truncate ${isTranscriptionLocked ? 'text-slate-500 dark:text-slate-400' : ''}`}>
+                      {labels.transcription}
+                    </span>
+                    {isTranscriptionLocked && (
                       <span className="shrink-0 flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-200/80 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border border-slate-300/60 dark:border-slate-700">
                         <Lock size={10} />
                         <span>{proBadge}</span>

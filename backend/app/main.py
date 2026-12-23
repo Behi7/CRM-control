@@ -12,7 +12,7 @@ from app.core.security import hash_password
 from app.models import (
     User, AiChatSession, AiChatMessage,
     TgBotConfig, TgAllowedUser, TgTopic, TgReportSchedule, TgDeliveryLog,
-    CrmWebhookEvent, CrmOutbox, CallPin,
+    CrmWebhookEvent, CrmOutbox, CallPin, CallTranscript,
 )
 
 # Routers
@@ -31,12 +31,16 @@ from app.modules.telegram_bots.worker import tg_bot_background_worker
 from app.modules.telegram_bots.client import close_tg_http_client
 from app.modules.call_pins.router import router as call_pins_router
 from app.modules.call_pins.service import call_pins_background_worker, close_call_pins_http_client
+from app.modules.transcription.router import router as transcription_router
+from app.modules.transcription.service import transcription_background_worker
+from app.modules.transcription.client import close_transcription_http_client
 import asyncio
 
 QC_WORKER_ADVISORY_LOCK_ID = 742001
 ANOMALY_WORKER_ADVISORY_LOCK_ID = 742002
 TG_BOT_WORKER_ADVISORY_LOCK_ID = 742003
 CALL_PINS_WORKER_ADVISORY_LOCK_ID = 742004
+TRANSCRIPTION_WORKER_ADVISORY_LOCK_ID = 742005
 
 
 async def _run_with_advisory_lock(name: str, lock_id: int, worker_coro_factory) -> None:
@@ -84,6 +88,7 @@ async def lifespan(app: FastAPI):
                     CrmWebhookEvent.__table__,
                     CrmOutbox.__table__,
                     CallPin.__table__,
+                    CallTranscript.__table__,
                 ],
             )
     except Exception as e:
@@ -134,6 +139,10 @@ async def lifespan(app: FastAPI):
         _run_with_advisory_lock("CallPins Background Worker", CALL_PINS_WORKER_ADVISORY_LOCK_ID, call_pins_background_worker),
         name="call_pins_worker",
     )
+    transcription_task = asyncio.create_task(
+        _run_with_advisory_lock("Transcription Background Worker", TRANSCRIPTION_WORKER_ADVISORY_LOCK_ID, transcription_background_worker),
+        name="transcription_worker",
+    )
 
     yield
 
@@ -142,7 +151,13 @@ async def lifespan(app: FastAPI):
     anomaly_task.cancel()
     tg_bot_task.cancel()
     call_pins_task.cancel()
-    await asyncio.gather(qc_task, anomaly_task, tg_bot_task, call_pins_task, return_exceptions=True)
+    transcription_task.cancel()
+    await asyncio.gather(qc_task, anomaly_task, tg_bot_task, call_pins_task, transcription_task, return_exceptions=True)
+
+    try:
+        await close_transcription_http_client()
+    except Exception as e:
+        print(f"[Core] Error closing Transcription HTTP client: {e}")
 
     try:
         await close_call_pins_http_client()
@@ -193,7 +208,7 @@ def health():
         "version": "2.0.0",
         "modules": [
             "auth", "admin", "analytics", "managers", "ai_chat", "ai_predictions",
-            "quality_control", "crm_nodes", "anomaly_deals", "telegram_bots", "call_pins"
+            "quality_control", "crm_nodes", "anomaly_deals", "telegram_bots", "call_pins", "transcription"
         ]
     }
 
@@ -209,6 +224,7 @@ app.include_router(anomaly_deals_router)
 app.include_router(tg_admin_router)
 app.include_router(tg_router)
 app.include_router(call_pins_router)
+app.include_router(transcription_router)
 
 # Mount Routers under /api prefix as well (for direct proxying without url rewriting)
 app.include_router(auth_router, prefix="/api")
@@ -224,3 +240,4 @@ app.include_router(anomaly_deals_router, prefix="/api")
 app.include_router(tg_admin_router, prefix="/api")
 app.include_router(tg_router, prefix="/api")
 app.include_router(call_pins_router, prefix="/api")
+app.include_router(transcription_router, prefix="/api")

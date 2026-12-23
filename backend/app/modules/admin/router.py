@@ -17,6 +17,11 @@ from app.core.module_access import parse_module_settings, parse_qc_settings
 from app.modules.ai_chat.agent import normalize_thinking_level
 from app.modules.call_pins.router import apply_call_pins_settings_update
 from app.modules.call_pins.service import ensure_webhook_secret
+from app.modules.transcription.settings import (
+    apply_transcription_settings_update,
+    parse_transcription_settings,
+    serialize_transcription_settings_fields,
+)
 from app.core.crm_client import CrmClient
 from app.models import Account, User, Notification, QcSettings, CustomFieldDefinition, QcCallEvaluation
 from app.modules.admin.schemas import (
@@ -45,12 +50,14 @@ def _reset_account_modules(account: Account) -> None:
     account.crm_nodes_settings = _default_disabled_module_settings()
     account.telegram_bots_settings = _default_disabled_module_settings()
     account.call_pins_settings = _default_disabled_module_settings()
+    account.transcription_settings = _default_disabled_module_settings()
     flag_modified(account, "chat_settings")
     flag_modified(account, "anomaly_settings")
     flag_modified(account, "predictions_settings")
     flag_modified(account, "crm_nodes_settings")
     flag_modified(account, "telegram_bots_settings")
     flag_modified(account, "call_pins_settings")
+    flag_modified(account, "transcription_settings")
 
 
 def serialize_account(acc: Account) -> dict:
@@ -71,6 +78,7 @@ def serialize_account(acc: Account) -> dict:
     nodes_enabled, nodes_visibility = parse_module_settings(nodes_cfg)
     tg_enabled, tg_visibility = parse_module_settings(tg_cfg)
     pins_enabled, pins_visibility = parse_module_settings(pins_cfg)
+    tr_settings = parse_transcription_settings(acc.transcription_settings)
 
     users_rel = acc.__dict__.get("users") or []
     viewer_users = [
@@ -113,6 +121,9 @@ def serialize_account(acc: Account) -> dict:
         "telegramBotsVisibility": tg_visibility,
         "callPinsEnabled": pins_enabled,
         "callPinsVisibility": pins_visibility,
+        "transcriptionEnabled": tr_settings["is_enabled"],
+        "transcriptionVisibility": tr_settings["visibility_level"],
+        "transcriptionActivatedAt": tr_settings["activated_at"],
         "hasWebhookSecret": bool(str(acc.webhook_secret or pins_cfg.get("webhook_secret") or "").strip()),
     }
 
@@ -243,6 +254,7 @@ async def create_account(dto: CreateAccountDto, db: AsyncSession = Depends(get_d
             crm_nodes_settings=_default_disabled_module_settings(),
             telegram_bots_settings=_default_disabled_module_settings(),
             call_pins_settings=_default_disabled_module_settings(),
+            transcription_settings=_default_disabled_module_settings(),
             webhook_secret=secrets.token_urlsafe(24),
         )
         db.add(account)
@@ -555,6 +567,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "telegramBotsVisibility": tg_vis,
         "callPinsEnabled": pins_enabled,
         "callPinsVisibility": pins_vis,
+        **serialize_transcription_settings_fields(acc.transcription_settings),
         "customFields": custom_fields,
     }
 
@@ -718,6 +731,24 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         now_utc=now_utc,
     )
 
+    apply_transcription_settings_update(
+        acc,
+        is_enabled=dto.transcriptionEnabled,
+        visibility_level=dto.transcriptionVisibility,
+        reset_activated_at=dto.transcriptionResetActivatedAt,
+        min_duration_sec=dto.transcriptionMinDurationSec,
+        max_duration_sec=dto.transcriptionMaxDurationSec,
+        disabled_pipeline_ids=dto.transcriptionDisabledPipelineIds,
+        model=dto.transcriptionModel,
+        retranscribe_model=dto.transcriptionRetranscribeModel,
+        language_codes=dto.transcriptionLanguageCodes,
+        custom_vocabulary=dto.transcriptionCustomVocabulary,
+        auto_vocab_from_crm=dto.transcriptionAutoVocabFromCrm,
+        max_diarization_sec=dto.transcriptionMaxDiarizationSec,
+        mode=dto.transcriptionMode,
+        now_utc=now_utc,
+    )
+
     await db.commit()
     await db.refresh(acc)
     await db.refresh(qc)
@@ -769,6 +800,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "telegramBotsVisibility": tg_vis,
         "callPinsEnabled": pins_enabled,
         "callPinsVisibility": pins_vis,
+        **serialize_transcription_settings_fields(acc.transcription_settings),
     }
 
 @router.get("/notifications")

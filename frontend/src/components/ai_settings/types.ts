@@ -1,6 +1,7 @@
 export type ModuleTabId =
   | 'general'
   | 'chat'
+  | 'transcription'
   | 'qc'
   | 'anomalies'
   | 'call_pins'

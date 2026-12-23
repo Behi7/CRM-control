@@ -41,6 +41,19 @@ export interface AiSettingsResponse {
   telegramBotsVisibility?: number;
   callPinsEnabled?: boolean;
   callPinsVisibility?: number;
+  transcriptionEnabled?: boolean;
+  transcriptionVisibility?: number;
+  transcriptionActivatedAt?: string | null;
+  transcriptionMinDurationSec?: number;
+  transcriptionMaxDurationSec?: number;
+  transcriptionDisabledPipelineIds?: number[];
+  transcriptionModel?: string;
+  transcriptionRetranscribeModel?: string;
+  transcriptionLanguageCodes?: string[];
+  transcriptionCustomVocabulary?: string[];
+  transcriptionAutoVocabFromCrm?: boolean;
+  transcriptionMaxDiarizationSec?: number;
+  transcriptionMode?: 'VERBATIM' | 'SMART';
   customFields?: CustomFieldDefinitionDto[];
 }
 
@@ -82,6 +95,19 @@ export interface PatchAiSettingsDto {
   callPinsDisabledPipelineIds?: number[];
   callPinsTemplateFields?: CallPinTemplateField[];
   callPinsSystemPrompt?: string;
+  transcriptionEnabled?: boolean;
+  transcriptionVisibility?: number;
+  transcriptionResetActivatedAt?: boolean;
+  transcriptionMinDurationSec?: number;
+  transcriptionMaxDurationSec?: number;
+  transcriptionDisabledPipelineIds?: number[];
+  transcriptionModel?: string;
+  transcriptionRetranscribeModel?: string;
+  transcriptionLanguageCodes?: string[];
+  transcriptionCustomVocabulary?: string[];
+  transcriptionAutoVocabFromCrm?: boolean;
+  transcriptionMaxDiarizationSec?: number;
+  transcriptionMode?: 'VERBATIM' | 'SMART';
 }
 
 export interface AccountWebhookResponse {

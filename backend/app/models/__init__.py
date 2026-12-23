@@ -5,5 +5,5 @@ from app.models.models import (
     QcSettings, QcRule, QcCallEvaluation, DealAnomalyAudit, LeadTask,
     AiChatSession, AiChatMessage,
     TgBotConfig, TgAllowedUser, TgTopic, TgReportSchedule, TgDeliveryLog,
-    CrmWebhookEvent, CrmOutbox, CallPin
+    CrmWebhookEvent, CrmOutbox, CallPin, CallTranscript
 )

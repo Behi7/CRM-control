@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
-    Column, Integer, String, Boolean, DateTime, Numeric, Text, ForeignKey,
+    Column, Integer, String, Float, Boolean, DateTime, Numeric, Text, ForeignKey,
     Index, UniqueConstraint, func, text
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -36,6 +36,7 @@ class Account(Base):
     crm_nodes_settings = Column(JSONB, nullable=True, default=dict)
     telegram_bots_settings = Column(JSONB, nullable=True, default=dict)
     call_pins_settings = Column(JSONB, nullable=True, default=dict)
+    transcription_settings = Column(JSONB, default=dict, server_default=text("'{}'::jsonb"))
     webhook_secret = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
@@ -680,6 +681,39 @@ class CallPin(Base):
         Index("idx_call_pins_account_status", "account_id", "status"),
         Index("idx_call_pins_account_lead", "account_id", "lead_id"),
         Index("idx_call_pins_status_id", "status", "id"),
+    )
+
+
+class CallTranscript(Base):
+    __tablename__ = "call_transcripts"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    external_call_id = Column(String, nullable=False)
+    call_id = Column(Integer, ForeignKey("qc_call_evaluations.id", ondelete="SET NULL"), nullable=True)
+    status = Column(String, nullable=False, default="pending")  # pending|processing|completed|failed|skipped
+    skip_reason = Column(Text, nullable=True)
+    provider_model = Column(String, nullable=True)
+    mode = Column(String, default="VERBATIM")
+    language_codes = Column(JSONB, nullable=True)
+    detected_language = Column(String, nullable=True)
+    raw_text = Column(Text, nullable=True)
+    segments = Column(JSONB, nullable=True)
+    speaker_map = Column(JSONB, nullable=True)
+    speech_metrics = Column(JSONB, nullable=True)
+    audio_duration_sec = Column(Float, nullable=True)
+    audio_mime = Column(String, nullable=True)
+    error_message = Column(Text, nullable=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    processing_started_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("account_id", "external_call_id", name="uq_call_transcripts_acc_ext_call"),
+        Index("idx_call_transcripts_acc_status", "account_id", "status"),
+        Index("idx_call_transcripts_call_id", "call_id"),
+        Index("idx_call_transcripts_acc_created", "account_id", "created_at"),
     )
 
 
