@@ -35,15 +35,21 @@ def _resolve_list_account_id(user: dict, account_id: Optional[int]) -> Optional[
 
 @router.get("/transcription/calls", response_model=CallTranscriptListResponseDto)
 async def list_transcription_calls(
-    account_id: Optional[int] = Query(None, alias="accountId"),
+    account_id: Optional[int] = Query(None),
+    accountId: Optional[int] = Query(None),
     status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100, alias="pageSize"),
+    page_size: Optional[int] = Query(None),
+    pageSize: Optional[int] = Query(None),
     session: AsyncSession = Depends(get_db),
     user: dict = Depends(get_current_user),
 ):
-    target_account_id = _resolve_list_account_id(user, account_id)
+    eff_account_id = account_id if account_id is not None else accountId
+    raw_page_size = page_size if page_size is not None else (pageSize if pageSize is not None else 30)
+    eff_page_size = max(1, min(100, raw_page_size))
+
+    target_account_id = _resolve_list_account_id(user, eff_account_id)
     if target_account_id is not None:
         await require_module_access_async(session, target_account_id, user, "transcription")
 
@@ -53,7 +59,7 @@ async def list_transcription_calls(
         status=status,
         search=search,
         page=page,
-        page_size=page_size,
+        page_size=eff_page_size,
     )
     return CallTranscriptListResponseDto(**data)
 

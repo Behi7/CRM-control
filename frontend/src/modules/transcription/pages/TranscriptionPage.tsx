@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -41,6 +41,11 @@ export default function TranscriptionPage() {
   const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+
+  useEffect(() => {
+    setSelectedId(null);
+    setPage(1);
+  }, [accountId]);
 
   const accountsQuery = useQuery({
     queryKey: ['sidebar-accounts', role],

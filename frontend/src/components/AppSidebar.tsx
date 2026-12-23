@@ -236,10 +236,7 @@ export default function AppSidebarLayout({ children }: AppShellProps) {
   const isCallPinsLocked = role !== 'admin' && callPinsVis === 2;
 
   const transcriptionVis = resolveModuleVisibility(role, currentAccObj, 'transcription', true);
-  const showTranscriptionItem =
-    role === 'admin'
-      ? Boolean(currentAccObj?.transcriptionEnabled) || isTranscriptionActive
-      : transcriptionVis >= 2;
+  const showTranscriptionItem = transcriptionVis >= 2;
   const isTranscriptionLocked = role !== 'admin' && transcriptionVis === 2;
 
   const chatAccVis = resolveModuleVisibility(role, currentAccObj, 'chat', true);
