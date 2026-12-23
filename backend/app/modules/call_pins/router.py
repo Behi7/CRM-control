@@ -1,8 +1,10 @@
+import re
+import secrets
 from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -29,6 +31,7 @@ from app.modules.call_pins.service import (
     normalize_output_language,
     push_pin_to_crm,
     serialize_pin,
+    serialize_pins_batch,
 )
 
 router = APIRouter(tags=["Call Pins"])
@@ -39,9 +42,18 @@ def check_account_access(user: dict, account_id: int) -> None:
         raise HTTPException(status_code=403, detail="Access denied to this account")
 
 
+_WEBHOOK_HOST_RE = re.compile(r"^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$")
+
+
 def _build_webhook_url(request: Request, account_id: int, secret: str) -> str:
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    raw_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",", 1)[0].strip().lower()
+    proto = raw_proto if raw_proto in ("https", "http") else "https"
+    raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",", 1)[0].strip()
+    if _WEBHOOK_HOST_RE.match(raw_host):
+        host = raw_host
+    else:
+        fallback_host = (request.url.netloc or "").strip()
+        host = fallback_host if _WEBHOOK_HOST_RE.match(fallback_host) else "localhost"
     return f"{proto}://{host}/webhooks/amocrm/{account_id}/{secret}"
 
 
@@ -81,8 +93,21 @@ async def get_call_pins_settings(
     acc, _, _ = await require_module_access_async(session, account_id, user, "call_pins")
     is_admin = user.get("role") == "admin"
     if is_admin and not str(acc.webhook_secret or "").strip():
-        ensure_webhook_secret(acc)
+        candidate = secrets.token_urlsafe(24)
+        await session.execute(
+            text("""
+                UPDATE accounts
+                SET webhook_secret = :secret
+                WHERE id = :account_id
+                  AND (webhook_secret IS NULL OR btrim(webhook_secret) = '')
+            """),
+            {"secret": candidate, "account_id": acc.id},
+        )
         await session.commit()
+        refreshed_secret = (
+            await session.execute(select(Account.webhook_secret).where(Account.id == acc.id))
+        ).scalar_one_or_none()
+        acc.webhook_secret = refreshed_secret
     return _serialize_settings(request, acc, is_admin)
 
 
@@ -135,7 +160,7 @@ def apply_call_pins_settings_update(
     if ai_model is not None:
         cfg["ai_model"] = ai_model.strip() or None
     if min_duration_sec is not None:
-        cfg["min_duration_sec"] = max(5, int(min_duration_sec))
+        cfg["min_duration_sec"] = max(5, min(3600, int(min_duration_sec)))
     if disabled_pipeline_ids is not None:
         coerced: list[int] = []
         for x in disabled_pipeline_ids:
@@ -147,19 +172,29 @@ def apply_call_pins_settings_update(
         cfg["disabled_pipeline_ids"] = coerced
     if template_fields is not None:
         cleaned_fields: list[dict[str, str]] = []
+        seen_keys: set[str] = set()
         for f in template_fields:
             if not isinstance(f, dict):
                 continue
             key = "_".join(str(f.get("key") or "").strip().split()).lower()
-            label = str(f.get("label") or "").strip()
-            if key and label:
-                cleaned_fields.append(
-                    {
-                        "key": key,
-                        "label": label,
-                        "instruction": str(f.get("instruction") or "").strip(),
-                    }
-                )
+            label = str(f.get("label") or "").strip()[:80]
+            if not key or not label or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            cleaned_fields.append(
+                {
+                    "key": key,
+                    "label": label,
+                    "instruction": str(f.get("instruction") or "").strip()[:300],
+                }
+            )
+            if len(cleaned_fields) >= 20:
+                break
+        if not cleaned_fields:
+            raise HTTPException(
+                status_code=400,
+                detail="At least one valid template field is required",
+            )
         cfg["template_fields"] = cleaned_fields
     if system_prompt is not None:
         cfg["system_prompt"] = system_prompt.strip() or None
@@ -251,7 +286,7 @@ async def list_call_pins(
         )
     ).scalars().all()
 
-    items = [await serialize_pin(session, p) for p in rows]
+    items = await serialize_pins_batch(session, list(rows))
     return CallPinListResponseDto(items=items, total=total, page=page, pageSize=page_size)
 
 

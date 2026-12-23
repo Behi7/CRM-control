@@ -24,6 +24,7 @@ SCALE_MIGRATION_STATEMENTS: tuple[str, ...] = (
     "CREATE INDEX IF NOT EXISTS idx_call_transcripts_acc_created ON call_transcripts (account_id, created_at)",
     "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS webhook_secret TEXT NULL",
     "UPDATE accounts SET webhook_secret = call_pins_settings->>'webhook_secret' WHERE (webhook_secret IS NULL OR btrim(webhook_secret) = '') AND call_pins_settings ? 'webhook_secret' AND btrim(call_pins_settings->>'webhook_secret') <> ''",
+    "UPDATE accounts SET call_pins_settings = call_pins_settings - 'webhook_secret' WHERE call_pins_settings ? 'webhook_secret' AND webhook_secret IS NOT NULL AND btrim(webhook_secret) <> ''",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_topics_acc_chat_null_thread ON tg_topics (account_id, chat_id) WHERE thread_id IS NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_topics_acc_chat_thread ON tg_topics (account_id, chat_id, thread_id) WHERE thread_id IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_schedules_global ON tg_report_schedules (account_id) WHERE amo_user_id IS NULL",

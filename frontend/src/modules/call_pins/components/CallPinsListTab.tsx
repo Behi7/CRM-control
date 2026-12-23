@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -11,7 +11,9 @@ import {
   Clock,
   Copy,
   FileText,
+  Info,
   Loader2,
+  Mic,
   PhoneCall,
   PhoneIncoming,
   PhoneOutgoing,
@@ -23,10 +25,11 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
-import { callPinsApi, type CallPinItem } from '../api/callPins.api';
+import { callPinsApi, type CallPinItem, type CallPinTemplateField } from '../api/callPins.api';
 
 interface CallPinsListTabProps {
   accountId: number;
+  templateFields?: CallPinTemplateField[];
 }
 
 const DEFAULT_FIELD_LABELS: Record<string, { ru: string; uz: string }> = {
@@ -48,7 +51,7 @@ function formatDuration(sec?: number | null): string {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
+export default function CallPinsListTab({ accountId, templateFields }: CallPinsListTabProps) {
   const { lang } = useLanguage();
   const { role } = useAuth();
   const qc = useQueryClient();
@@ -57,38 +60,152 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
 
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [search, setSearch] = useState<string>('');
+  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [expandedNotes, setExpandedNotes] = useState<Record<number, boolean>>({});
   const [copiedId, setCopiedId] = useState<number | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'info' | 'warn' | 'err'; text: string } | null>(null);
+
+  const feedbackTimerRef = useRef<number | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  const clearFeedbackTimer = () => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+  };
+
+  const clearCopiedTimer = () => {
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+  };
+
+  const showFeedback = (type: 'ok' | 'info' | 'warn' | 'err', text: string, autoClearMs?: number) => {
+    clearFeedbackTimer();
+    setFeedback({ type, text });
+    if (autoClearMs && autoClearMs > 0) {
+      feedbackTimerRef.current = window.setTimeout(() => {
+        setFeedback(null);
+        feedbackTimerRef.current = null;
+      }, autoClearMs);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      clearFeedbackTimer();
+      clearCopiedTimer();
+    };
+  }, []);
+
+  useEffect(() => {
+    clearFeedbackTimer();
+    clearCopiedTimer();
+    setPage(1);
+    setStatusFilter('all');
+    setSearch('');
+    setDebouncedSearch('');
+    setExpandedNotes({});
+    setCopiedId(null);
+    setFeedback(null);
+  }, [accountId]);
+
+  useEffect(() => {
+    if (search === debouncedSearch) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search);
+      setPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [search, debouncedSearch]);
+
+  const customFieldLabels = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!templateFields?.length) return map;
+    for (const f of templateFields) {
+      if (f.key && f.label) {
+        map.set(f.key, f.label);
+      }
+    }
+    return map;
+  }, [templateFields]);
 
   const listQuery = useQuery({
-    queryKey: ['call-pins-list', accountId, statusFilter, search, page],
+    queryKey: ['call-pins-list', accountId, statusFilter, debouncedSearch, page],
     queryFn: () =>
       callPinsApi.listPins(accountId, {
         status: statusFilter,
-        search,
+        search: debouncedSearch,
         page,
         pageSize: 20,
       }),
     enabled: !!accountId,
+    refetchInterval: (query) => {
+      const list = query.state.data?.items;
+      if (!list?.length) return false;
+      const hasActive = list.some(
+        (item) =>
+          item.status === 'pending' ||
+          item.status === 'processing' ||
+          item.outboxStatus === 'pending' ||
+          item.outboxStatus === 'processing'
+      );
+      return hasActive ? 5000 : false;
+    },
   });
 
   const regenMut = useMutation({
     mutationFn: (callId: number) => callPinsApi.generatePin(accountId, callId, { force: true }),
-    onSuccess: () => {
+    onSuccess: (res) => {
       qc.invalidateQueries({ queryKey: ['call-pins-list', accountId] });
-      setFeedback({
-        type: 'ok',
-        text: isUz ? 'Xulosa qayta yaratildi' : 'Итог звонка успешно пересоздан',
-      });
-      setTimeout(() => setFeedback(null), 3500);
+      const status = res?.pin?.status;
+      if (!res?.ok || status === 'error') {
+        showFeedback(
+          'err',
+          res?.pin?.errorMessage ||
+            (isUz ? 'Xulosa yaratishda xatolik' : 'Ошибка генерации итога')
+        );
+      } else if (status === 'completed') {
+        showFeedback(
+          'ok',
+          isUz ? 'Xulosa qayta yaratildi' : 'Итог звонка успешно пересоздан',
+          3500
+        );
+      } else if (status === 'skipped') {
+        const reason = res.pin?.skipReason;
+        showFeedback(
+          'info',
+          reason
+            ? `${isUz ? "O'tkazib yuborildi" : 'Пропущено'}: ${reason}`
+            : isUz
+              ? "Qo'ng'iroq o'tkazib yuborildi"
+              : 'Звонок пропущен',
+          5000
+        );
+      } else if (status === 'pending' || status === 'processing') {
+        showFeedback(
+          'warn',
+          isUz
+            ? 'Xulosa navbatga qo‘yildi (transkript kutilmoqda)'
+            : 'Поставлено в очередь (ожидание обработки или транскрипта)',
+          4500
+        );
+      } else {
+        showFeedback(
+          'info',
+          isUz ? 'Holat yangilandi' : 'Статус итога обновлён',
+          3500
+        );
+      }
     },
     onError: (e: any) => {
-      setFeedback({
-        type: 'err',
-        text: e?.message || (isUz ? 'Qayta yaratishda xatolik' : 'Ошибка пересоздания'),
-      });
+      showFeedback(
+        'err',
+        e?.message || (isUz ? 'Qayta yaratishda xatolik' : 'Ошибка пересоздания')
+      );
     },
   });
 
@@ -96,17 +213,17 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
     mutationFn: (pinId: number) => callPinsApi.pushPin(accountId, pinId),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['call-pins-list', accountId] });
-      setFeedback({
-        type: 'ok',
-        text: isUz ? 'CRM navbatiga yuborildi' : 'Поставлено в очередь отправки в AmoCRM',
-      });
-      setTimeout(() => setFeedback(null), 3500);
+      showFeedback(
+        'ok',
+        isUz ? 'CRM navbatiga yuborildi' : 'Поставлено в очередь отправки в AmoCRM',
+        3500
+      );
     },
     onError: (e: any) => {
-      setFeedback({
-        type: 'err',
-        text: e?.message || (isUz ? 'CRMga yuborishda xatolik' : 'Ошибка отправки в CRM'),
-      });
+      showFeedback(
+        'err',
+        e?.message || (isUz ? 'CRMga yuborishda xatolik' : 'Ошибка отправки в CRM')
+      );
     },
   });
 
@@ -115,7 +232,11 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
     try {
       await navigator.clipboard.writeText(pin.formattedNote);
       setCopiedId(pin.id);
-      setTimeout(() => setCopiedId((prev) => (prev === pin.id ? null : prev)), 2000);
+      clearCopiedTimer();
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopiedId((prev) => (prev === pin.id ? null : prev));
+        copiedTimerRef.current = null;
+      }, 2000);
     } catch {
       // ignore clipboard errors
     }
@@ -217,6 +338,7 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
           >
             <option value="all">{isUz ? 'Barcha holatlar' : 'Все статусы'}</option>
             <option value="completed">{isUz ? 'Tayyor' : 'Готовые'}</option>
+            <option value="processing">{isUz ? 'Ishlanmoqda' : 'В обработке'}</option>
             <option value="skipped">{isUz ? "O'tkazilgan" : 'Пропущенные'}</option>
             <option value="error">{isUz ? 'Xatolar' : 'Ошибки'}</option>
             <option value="pending">{isUz ? 'Navbatda' : 'В очереди'}</option>
@@ -227,10 +349,7 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
             <input
               type="text"
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => setSearch(e.target.value)}
               placeholder={isUz ? 'Bitim ID yoki sarlavha...' : 'ID сделки или заголовок...'}
               className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
             />
@@ -239,6 +358,7 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
                 type="button"
                 onClick={() => {
                   setSearch('');
+                  setDebouncedSearch('');
                   setPage(1);
                 }}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
@@ -266,10 +386,22 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
           className={`mx-5 mt-4 px-3.5 py-2.5 rounded-lg text-xs font-medium border flex items-center gap-2 ${
             feedback.type === 'ok'
               ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200/80 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
+              : feedback.type === 'warn'
+              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200/80 dark:border-amber-800/70 text-amber-700 dark:text-amber-300'
+              : feedback.type === 'info'
+              ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700 text-slate-700 dark:text-slate-200'
               : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200/80 dark:border-rose-800/70 text-rose-700 dark:text-rose-300'
           }`}
         >
-          {feedback.type === 'ok' ? <CheckCircle2 size={14} /> : <AlertCircle size={14} />}
+          {feedback.type === 'ok' ? (
+            <CheckCircle2 size={14} className="shrink-0" />
+          ) : feedback.type === 'warn' ? (
+            <Clock size={14} className="shrink-0" />
+          ) : feedback.type === 'info' ? (
+            <Info size={14} className="shrink-0" />
+          ) : (
+            <AlertCircle size={14} className="shrink-0" />
+          )}
           <span>{feedback.text}</span>
         </div>
       )}
@@ -315,6 +447,18 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
                   <div className="space-y-1.5 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       {statusBadge(pin.status)}
+                      {pin.sourceMode && (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700/70 tabular-nums">
+                          {pin.sourceMode === 'transcript' ? <FileText size={10} /> : <Mic size={10} />}
+                          <span>
+                            {pin.sourceMode === 'transcript'
+                              ? `${isUz ? 'Transkript' : 'Транскрипт'}${pin.transcriptId ? ` #${pin.transcriptId}` : ''}`
+                              : isUz
+                                ? 'Audio'
+                                : 'Аудио'}
+                          </span>
+                        </span>
+                      )}
                       {pin.language && (
                         <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
                           {pin.language}
@@ -382,7 +526,10 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
                     {isAdmin && pin.formattedNote && pin.leadId && (
                       <button
                         type="button"
-                        disabled={pushMut.isPending}
+                        disabled={
+                          pushMut.isPending ||
+                          (regenMut.isPending && !!pin.callId && regenMut.variables === pin.callId)
+                        }
                         onClick={() => pushMut.mutate(pin.id)}
                         className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                       >
@@ -398,16 +545,20 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
                 </div>
 
                 {/* Error or skip reason */}
-                {pin.errorMessage && (
-                  <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
-                    {pin.errorMessage}
-                  </div>
-                )}
-                {pin.status === 'skipped' && pin.skipReason && (
-                  <div className="px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 text-xs text-slate-600 dark:text-slate-300">
-                    {isUz ? 'Sabab' : 'Причина пропуска'}: {pin.skipReason}
-                  </div>
-                )}
+                {pin.status === 'skipped'
+                  ? (pin.skipReason || pin.errorMessage) && (
+                      <div className="px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 text-xs text-slate-600 dark:text-slate-300">
+                        {isUz ? 'Sabab' : 'Причина пропуска'}:{' '}
+                        {pin.skipReason && pin.errorMessage && pin.skipReason !== pin.errorMessage
+                          ? `${pin.skipReason} (${pin.errorMessage})`
+                          : pin.skipReason || pin.errorMessage}
+                      </div>
+                    )
+                  : pin.errorMessage && (
+                      <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
+                        {pin.errorMessage}
+                      </div>
+                    )}
 
                 {/* Summary */}
                 {pin.pinData?.summary && (
@@ -420,7 +571,10 @@ export default function CallPinsListTab({ accountId }: CallPinsListTabProps) {
                 {(fieldEntries.length > 0 || customExtracted.length > 0) && (
                   <dl className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 pt-1">
                     {fieldEntries.map(([key, val]) => {
-                      const lbl = DEFAULT_FIELD_LABELS[key]?.[isUz ? 'uz' : 'ru'] || key;
+                      const lbl =
+                        customFieldLabels.get(key) ||
+                        DEFAULT_FIELD_LABELS[key]?.[isUz ? 'uz' : 'ru'] ||
+                        key;
                       return (
                         <div key={key} className="min-w-0">
                           <dt className="ui-section-label text-[10px]">{lbl}</dt>

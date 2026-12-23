@@ -1,4 +1,3 @@
-import { useEffect, useRef } from 'react';
 import {
   AlertCircle,
   Globe,
@@ -110,19 +109,6 @@ export default function CallPinsSettingsSection({
 }: CallPinsSettingsSectionProps) {
   const { lang } = useLanguage();
   const isUz = lang === 'uz';
-
-  const prevLangRef = useRef(lang);
-
-  useEffect(() => {
-    if (prevLangRef.current === lang) return;
-    prevLangRef.current = lang;
-    if (outputLanguage !== 'auto') return;
-    const targetLang = resolveCallPinTargetLang(outputLanguage, lang);
-    const remapped = remapCallPinFieldLabels(templateFields, presets, targetLang);
-    if (remapped !== templateFields) {
-      onTemplateFieldsChange(remapped);
-    }
-  }, [lang, outputLanguage, templateFields, presets, onTemplateFieldsChange]);
 
   const handleOutputLanguageSelect = (nextLang: CallPinOutputLanguage) => {
     onOutputLanguageChange(nextLang);

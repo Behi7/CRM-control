@@ -8,6 +8,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 import asyncpg
 import httpx
@@ -19,6 +20,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.config import settings
 from app.core.ai_limiter import acquire_gemini_slot
+from app.core.audio_fetch import download_audio_safe, validate_gemini_model_name
 from app.core.database import AsyncSessionLocal
 from app.core.security import decrypt_token
 from app.models import (
@@ -56,6 +58,8 @@ _RETRYABLE_KEYWORDS = (
 
 def _is_retryable_error(err: Exception | str) -> bool:
     """Returns True for transient HTTP/network/rate-limit errors safe to retry."""
+    if isinstance(err, ValueError):
+        return False
     msg = str(err or "").lower()
     if not msg:
         return False
@@ -199,7 +203,7 @@ async def _get_audio_client() -> httpx.AsyncClient:
             if _audio_client is None or _audio_client.is_closed:
                 _audio_client = httpx.AsyncClient(
                     timeout=httpx.Timeout(30.0, connect=10.0),
-                    follow_redirects=True,
+                    follow_redirects=False,
                     limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
                 )
     return _audio_client
@@ -230,46 +234,9 @@ async def close_call_pins_http_client() -> None:
 
 
 async def _download_audio(url: str, max_bytes: int = MAX_AUDIO_BYTES) -> Tuple[bytes, str]:
-    """Downloads call audio with streaming size guard and magic-byte MIME detection."""
+    """Downloads call audio safely with SSRF checks, redirect validation, size guard, and magic-byte MIME detection."""
     client = await _get_audio_client()
-    async with client.stream("GET", url) as resp:
-        if resp.status_code != 200:
-            raise RuntimeError(f"Audio fetch HTTP {resp.status_code}")
-
-        content_len = resp.headers.get("content-length")
-        if content_len and content_len.isdigit() and int(content_len) > max_bytes:
-            raise RuntimeError(f"Audio exceeds max size: {content_len} > {max_bytes}")
-
-        chunks: List[bytes] = []
-        downloaded = 0
-        async for chunk in resp.aiter_bytes(chunk_size=65536):
-            downloaded += len(chunk)
-            if downloaded > max_bytes:
-                raise RuntimeError(f"Audio stream exceeded max size {max_bytes}")
-            chunks.append(chunk)
-
-        data = b"".join(chunks)
-        if not data or len(data) < 12:
-            raise RuntimeError("Audio file is empty or too short")
-
-        if data.startswith(b"RIFF") and len(data) > 12 and data[8:12] == b"WAVE":
-            return data, "audio/wav"
-        if data.startswith(b"ID3") or (len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
-            return data, "audio/mp3"
-        if data.startswith(b"OggS"):
-            return data, "audio/ogg"
-        if len(data) > 8 and data[4:8] == b"ftyp":
-            return data, "audio/mp4"
-
-        ct = (resp.headers.get("content-type") or "").lower()
-        clean_url = url.split("?")[0].lower()
-        if "wav" in ct or clean_url.endswith(".wav"):
-            return data, "audio/wav"
-        if "ogg" in ct or clean_url.endswith(".ogg"):
-            return data, "audio/ogg"
-        if "m4a" in ct or "mp4" in ct or clean_url.endswith(".m4a"):
-            return data, "audio/mp4"
-        return data, "audio/mp3"
+    return await download_audio_safe(client, url, max_bytes=max_bytes)
 
 
 def _parse_json_response(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -478,7 +445,9 @@ def _build_pin_prompt(
     fields_lines = []
     for f in template_fields:
         hint = f.get("instruction") or f.get("label") or f["key"]
-        fields_lines.append(f'    "{f["key"]}": "{hint}"')
+        fields_lines.append(
+            f'    {json.dumps(f["key"], ensure_ascii=False)}: {json.dumps(hint, ensure_ascii=False)}'
+        )
     fields_desc = ",\n".join(fields_lines)
 
     company_block = (
@@ -566,9 +535,7 @@ async def _execute_gemini_request(
     payload: Dict[str, Any],
     max_retries: int = 3,
 ) -> Dict[str, Any]:
-    clean_model = (model_name or "gemini-2.5-flash").strip().removeprefix("models/")
-    if clean_model.startswith("gemin-"):
-        clean_model = "gemini-" + clean_model[6:]
+    clean_model = validate_gemini_model_name(model_name, default="gemini-2.5-flash")
 
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
     headers = {
@@ -707,6 +674,43 @@ async def _enqueue_pin_outbox(
     if manual_suffix:
         idem_key = f"{idem_key}:{manual_suffix}"
 
+    now = datetime.now(timezone.utc)
+    inserted_id = (
+        await session.execute(
+            pg_insert(CrmOutbox)
+            .values(
+                account_id=pin.account_id,
+                action_type="add_lead_note",
+                target_entity="leads",
+                target_external_id=str(lead.external_id),
+                lead_id=lead.id,
+                idempotency_key=idem_key,
+                payload={"text": pin.formatted_note},
+                status="pending",
+                attempts=0,
+                max_attempts=5,
+                source_module="call_pins",
+                source_ref_id=pin.id,
+                created_at=now,
+                updated_at=now,
+            )
+            .on_conflict_do_nothing(index_elements=["idempotency_key"])
+            .returning(CrmOutbox.id)
+        )
+    ).scalar_one_or_none()
+
+    if inserted_id is not None:
+        outbox = (
+            await session.execute(select(CrmOutbox).where(CrmOutbox.id == inserted_id))
+        ).scalar_one()
+        pin.outbox_id = outbox.id
+        pin.updated_at = now
+        await session.execute(
+            text("SELECT pg_notify('crm_outbox_new', :p)"),
+            {"p": json.dumps({"outbox_id": outbox.id, "account_id": pin.account_id})},
+        )
+        return outbox
+
     existing = (
         await session.execute(
             select(CrmOutbox)
@@ -714,133 +718,135 @@ async def _enqueue_pin_outbox(
             .with_for_update()
         )
     ).scalar_one_or_none()
-    if existing:
-        should_notify = False
-        if existing.status == "failed" and manual_suffix is None:
-            existing.status = "pending"
-            existing.attempts = 0
-            existing.next_retry_at = None
-            existing.last_error = None
-            existing.processing_started_at = None
-            existing.updated_at = datetime.now(timezone.utc)
-            should_notify = True
-        pin.outbox_id = existing.id
-        if should_notify:
+    if not existing:
+        return None
+
+    should_notify = False
+    if existing.status == "failed" and manual_suffix is None:
+        existing.status = "pending"
+        existing.attempts = 0
+        existing.next_retry_at = None
+        existing.last_error = None
+        existing.processing_started_at = None
+        existing.payload = {"text": pin.formatted_note}
+        existing.updated_at = now
+        should_notify = True
+    pin.outbox_id = existing.id
+    if should_notify:
+        await session.execute(
+            text("SELECT pg_notify('crm_outbox_new', :p)"),
+            {"p": json.dumps({"outbox_id": existing.id, "account_id": pin.account_id})},
+        )
+    return existing
+
+
+async def serialize_pins_batch(session: AsyncSession, pins: List[CallPin]) -> List[Dict[str, Any]]:
+    if not pins:
+        return []
+
+    lead_ids = {p.lead_id for p in pins if p.lead_id}
+    outbox_ids = {p.outbox_id for p in pins if p.outbox_id}
+    call_ids = {p.call_id for p in pins if p.call_id}
+
+    lead_map: Dict[int, Optional[str]] = {}
+    if lead_ids:
+        lead_rows = (
+            await session.execute(select(Lead.id, Lead.name).where(Lead.id.in_(lead_ids)))
+        ).all()
+        lead_map = {row[0]: row[1] for row in lead_rows}
+
+    outbox_map: Dict[int, Tuple[Optional[str], Optional[str]]] = {}
+    if outbox_ids:
+        ob_rows = (
             await session.execute(
-                text("SELECT pg_notify('crm_outbox_new', :p)"),
-                {"p": json.dumps({"outbox_id": existing.id, "account_id": pin.account_id})},
+                select(CrmOutbox.id, CrmOutbox.status, CrmOutbox.external_result_id).where(
+                    CrmOutbox.id.in_(outbox_ids)
+                )
             )
-        return existing
+        ).all()
+        outbox_map = {row[0]: (row[1], row[2]) for row in ob_rows}
 
-    now = datetime.now(timezone.utc)
-    outbox = CrmOutbox(
-        account_id=pin.account_id,
-        action_type="add_lead_note",
-        target_entity="leads",
-        target_external_id=str(lead.external_id),
-        lead_id=lead.id,
-        idempotency_key=idem_key,
-        payload={"text": pin.formatted_note},
-        status="pending",
-        attempts=0,
-        max_attempts=5,
-        source_module="call_pins",
-        source_ref_id=pin.id,
-        created_at=now,
-        updated_at=now,
-    )
-    session.add(outbox)
-    await session.flush()
-
-    pin.outbox_id = outbox.id
-    pin.updated_at = now
-    await session.execute(
-        text("SELECT pg_notify('crm_outbox_new', :p)"),
-        {"p": json.dumps({"outbox_id": outbox.id, "account_id": pin.account_id})},
-    )
-    return outbox
-
-
-async def serialize_pin(session: AsyncSession, pin: CallPin) -> Dict[str, Any]:
-    lead_name = None
-    if pin.lead_id:
-        lead_name = (
-            await session.execute(select(Lead.name).where(Lead.id == pin.lead_id))
-        ).scalar_one_or_none()
-
-    outbox_status = None
-    outbox_result_id = None
-    if pin.outbox_id:
-        ob_row = (
-            await session.execute(
-                select(CrmOutbox.status, CrmOutbox.external_result_id).where(CrmOutbox.id == pin.outbox_id)
-            )
-        ).first()
-        if ob_row:
-            outbox_status, outbox_result_id = ob_row
-        elif pin.external_note_id:
-            outbox_status = "sent"
-    elif pin.external_note_id:
-        outbox_status = "sent"
-
-    call_dir = None
-    call_dur = None
-    call_date_str = None
-    phone = None
-    if pin.call_id:
-        c_row = (
+    call_map: Dict[int, Tuple[Optional[str], Optional[int], Optional[datetime], Optional[str]]] = {}
+    if call_ids:
+        c_rows = (
             await session.execute(
                 select(
+                    QcCallEvaluation.id,
                     QcCallEvaluation.call_direction,
                     QcCallEvaluation.duration_seconds,
                     QcCallEvaluation.call_date,
                     QcCallEvaluation.phone,
-                ).where(QcCallEvaluation.id == pin.call_id)
+                ).where(QcCallEvaluation.id.in_(call_ids))
             )
-        ).first()
-        if c_row:
-            call_dir = c_row[0]
-            call_dur = c_row[1]
-            call_date_str = c_row[2].isoformat() if c_row[2] else None
-            phone = c_row[3]
+        ).all()
+        call_map = {row[0]: (row[1], row[2], row[3], row[4]) for row in c_rows}
 
-    pin_lang = None
-    if isinstance(pin.pin_data, dict):
-        raw_l = str(pin.pin_data.get("language") or "").strip().lower()
-        if raw_l.startswith("uz"):
-            pin_lang = "uz"
-        elif raw_l.startswith("ru"):
-            pin_lang = "ru"
+    items: List[Dict[str, Any]] = []
+    for pin in pins:
+        lead_name = lead_map.get(pin.lead_id) if pin.lead_id else None
 
-    return {
-        "id": pin.id,
-        "accountId": pin.account_id,
-        "callId": pin.call_id,
-        "externalCallId": pin.external_call_id,
-        "leadId": pin.lead_id,
-        "leadExternalId": pin.lead_external_id,
-        "leadName": lead_name,
-        "outboxId": pin.outbox_id,
-        "outboxStatus": outbox_status,
-        "externalNoteId": pin.external_note_id or outbox_result_id,
-        "status": pin.status,
-        "skipReason": pin.skip_reason,
-        "sourceMode": pin.source_mode,
-        "transcriptId": pin.transcript_id,
-        "language": pin_lang,
-        "title": pin.title,
-        "isMeaningful": pin.is_meaningful,
-        "pinData": pin.pin_data,
-        "formattedNote": pin.formatted_note,
-        "aiModel": pin.ai_model,
-        "errorMessage": pin.error_message,
-        "callDirection": call_dir,
-        "callDurationSec": call_dur,
-        "callDate": call_date_str,
-        "phone": phone,
-        "createdAt": pin.created_at.isoformat() if pin.created_at else "",
-        "updatedAt": pin.updated_at.isoformat() if pin.updated_at else "",
-    }
+        outbox_status = None
+        outbox_result_id = None
+        if pin.outbox_id and pin.outbox_id in outbox_map:
+            outbox_status, outbox_result_id = outbox_map[pin.outbox_id]
+        elif pin.external_note_id:
+            outbox_status = "sent"
+
+        call_dir = None
+        call_dur = None
+        call_date_str = None
+        phone = None
+        if pin.call_id and pin.call_id in call_map:
+            c_dir, c_dur, c_date, c_phone = call_map[pin.call_id]
+            call_dir = c_dir
+            call_dur = c_dur
+            call_date_str = c_date.isoformat() if c_date else None
+            phone = c_phone
+
+        pin_lang = None
+        if isinstance(pin.pin_data, dict):
+            raw_l = str(pin.pin_data.get("language") or "").strip().lower()
+            if raw_l.startswith("uz"):
+                pin_lang = "uz"
+            elif raw_l.startswith("ru"):
+                pin_lang = "ru"
+
+        items.append(
+            {
+                "id": pin.id,
+                "accountId": pin.account_id,
+                "callId": pin.call_id,
+                "externalCallId": pin.external_call_id,
+                "leadId": pin.lead_id,
+                "leadExternalId": pin.lead_external_id,
+                "leadName": lead_name,
+                "outboxId": pin.outbox_id,
+                "outboxStatus": outbox_status,
+                "externalNoteId": pin.external_note_id or outbox_result_id,
+                "status": pin.status,
+                "skipReason": pin.skip_reason,
+                "sourceMode": pin.source_mode,
+                "transcriptId": pin.transcript_id,
+                "language": pin_lang,
+                "title": pin.title,
+                "isMeaningful": pin.is_meaningful,
+                "pinData": pin.pin_data,
+                "formattedNote": pin.formatted_note,
+                "aiModel": pin.ai_model,
+                "errorMessage": pin.error_message,
+                "callDirection": call_dir,
+                "callDurationSec": call_dur,
+                "callDate": call_date_str,
+                "phone": phone,
+                "createdAt": pin.created_at.isoformat() if pin.created_at else "",
+                "updatedAt": pin.updated_at.isoformat() if pin.updated_at else "",
+            }
+        )
+    return items
+
+
+async def serialize_pin(session: AsyncSession, pin: CallPin) -> Dict[str, Any]:
+    return (await serialize_pins_batch(session, [pin]))[0]
 
 
 async def generate_pin_for_call(
@@ -963,21 +969,27 @@ async def generate_pin_for_call(
     if input_source == "transcript":
         ct = (
             await session.execute(
-                select(CallTranscript).where(
+                select(CallTranscript)
+                .where(
                     CallTranscript.account_id == call.account_id,
                     CallTranscript.external_call_id == call.external_call_id,
                 )
+                .order_by(CallTranscript.id.desc())
+                .limit(1)
             )
-        ).scalar_one_or_none()
+        ).scalars().first()
         if ct is None:
             ct = (
                 await session.execute(
-                    select(CallTranscript).where(
+                    select(CallTranscript)
+                    .where(
                         CallTranscript.account_id == call.account_id,
                         CallTranscript.call_id == call.id,
                     )
+                    .order_by(CallTranscript.id.desc())
+                    .limit(1)
                 )
-            ).scalar_one_or_none()
+            ).scalars().first()
 
         if ct is None or ct.status in ("pending", "processing"):
             now_wait = datetime.now(timezone.utc)
@@ -1068,6 +1080,7 @@ async def generate_pin_for_call(
         else:
             if not call.recording_url or not call.recording_url.strip().startswith("http"):
                 pin.status = "skipped"
+                pin.source_mode = "audio"
                 pin.skip_reason = "no_recording_url"
                 pin.processing_started_at = None
                 pin.next_retry_at = None
@@ -1113,7 +1126,17 @@ async def generate_pin_for_call(
                 await session.execute(select(AmoUser.name).where(AmoUser.id == call.amo_user_id))
             ).scalar_one_or_none()
 
-        call_date_str = call.call_date.strftime("%d.%m.%Y %H:%M UTC") if call.call_date else ""
+        call_date_str = ""
+        if call.call_date:
+            call_dt = call.call_date if call.call_date.tzinfo else call.call_date.replace(tzinfo=timezone.utc)
+            tz_name = str(account.timezone or "").strip()
+            try:
+                if tz_name:
+                    call_date_str = call_dt.astimezone(ZoneInfo(tz_name)).strftime("%d.%m.%Y %H:%M")
+                else:
+                    call_date_str = call_dt.astimezone(timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+            except Exception:
+                call_date_str = call_dt.astimezone(timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
         formatted_note = format_pin_note(
             parsed,
             {
@@ -1138,6 +1161,8 @@ async def generate_pin_for_call(
                 if (force and pin.outbox_id)
                 else None
             )
+            if manual_suffix is not None:
+                pin.external_note_id = None
             outbox = await _enqueue_pin_outbox(session, pin, lead, manual_suffix=manual_suffix)
 
         await session.commit()
@@ -1146,28 +1171,42 @@ async def generate_pin_for_call(
     except Exception as e:
         now_err = datetime.now(timezone.utc)
         err_msg = str(e)[:1000]
+        pin_id_saved = pin.id
         attempts = pin.attempts or 0
-        pin.ai_model = model_name
-        pin.source_mode = input_source
-        pin.transcript_id = transcript_id
-        pin.processing_started_at = None
-        pin.updated_at = now_err
-        if _is_retryable_error(e) and not force and attempts < MAX_ATTEMPTS:
+        saved_model_name = model_name
+        saved_input_source = input_source
+        saved_transcript_id = transcript_id
+        saved_call_id = call_id
+        saved_force = force
+
+        await session.rollback()
+        err_pin = (
+            await session.execute(select(CallPin).where(CallPin.id == pin_id_saved))
+        ).scalar_one_or_none()
+        if err_pin is None:
+            return pin, None
+
+        err_pin.ai_model = saved_model_name
+        err_pin.source_mode = saved_input_source
+        err_pin.transcript_id = saved_transcript_id
+        err_pin.processing_started_at = None
+        err_pin.updated_at = now_err
+        if _is_retryable_error(e) and not saved_force and attempts < MAX_ATTEMPTS:
             delay_sec = 60 * (3 ** max(attempts - 1, 0))
-            pin.status = "pending"
-            pin.next_retry_at = now_err + timedelta(seconds=delay_sec)
-            pin.error_message = err_msg
+            err_pin.status = "pending"
+            err_pin.next_retry_at = now_err + timedelta(seconds=delay_sec)
+            err_pin.error_message = err_msg
             logger.warning(
-                f"Call pin transient error for call #{call_id} "
+                f"Call pin transient error for call #{saved_call_id} "
                 f"(attempt {attempts}/{MAX_ATTEMPTS}, retry in {delay_sec}s): {err_msg}"
             )
         else:
-            pin.status = "error"
-            pin.next_retry_at = None
-            pin.error_message = err_msg
-            logger.error(f"Call pin generation failed for call #{call_id} (model={model_name}): {err_msg}")
+            err_pin.status = "error"
+            err_pin.next_retry_at = None
+            err_pin.error_message = err_msg
+            logger.error(f"Call pin generation failed for call #{saved_call_id} (model={saved_model_name}): {err_msg}")
         await session.commit()
-        return pin, None
+        return err_pin, None
 
 
 async def push_pin_to_crm(
@@ -1299,7 +1338,33 @@ async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
                   AND btrim(q.recording_url) ILIKE 'http%'
             """)
         )
-        if (requeue_res.rowcount or 0) > 0:
+        requeue_tr_res = await session.execute(
+            text("""
+                UPDATE call_pins cp
+                SET status = 'pending',
+                    skip_reason = NULL,
+                    error_message = NULL,
+                    processing_started_at = NULL,
+                    next_retry_at = NULL,
+                    updated_at = NOW()
+                FROM accounts a
+                WHERE cp.account_id = a.id
+                  AND cp.status = 'skipped'
+                  AND cp.skip_reason LIKE 'transcript_%'
+                  AND COALESCE(lower(btrim(a.call_pins_settings->>'input_source')), 'audio') = 'transcript'
+                  AND EXISTS (
+                      SELECT 1
+                      FROM call_transcripts ct
+                      WHERE ct.account_id = cp.account_id
+                        AND ct.status = 'completed'
+                        AND (
+                            ct.external_call_id = cp.external_call_id
+                            OR (cp.call_id IS NOT NULL AND ct.call_id = cp.call_id)
+                        )
+                  )
+            """)
+        )
+        if (requeue_res.rowcount or 0) > 0 or (requeue_tr_res.rowcount or 0) > 0:
             await session.commit()
 
         accs = (
@@ -1340,7 +1405,10 @@ async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
                 select(CallTranscript.id)
                 .where(
                     CallTranscript.account_id == CallPin.account_id,
-                    CallTranscript.external_call_id == CallPin.external_call_id,
+                    or_(
+                        CallTranscript.external_call_id == CallPin.external_call_id,
+                        and_(CallPin.call_id.is_not(None), CallTranscript.call_id == CallPin.call_id),
+                    ),
                     CallTranscript.status.in_(("completed", "failed", "skipped")),
                 )
                 .exists()
@@ -1421,7 +1489,10 @@ async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
                     select(CallTranscript.id)
                     .where(
                         CallTranscript.account_id == QcCallEvaluation.account_id,
-                        CallTranscript.external_call_id == QcCallEvaluation.external_call_id,
+                        or_(
+                            CallTranscript.external_call_id == QcCallEvaluation.external_call_id,
+                            CallTranscript.call_id == QcCallEvaluation.id,
+                        ),
                         CallTranscript.status.in_(("completed", "failed", "skipped")),
                     )
                     .exists()
@@ -1516,13 +1587,20 @@ async def _reconcile_pin_external_notes() -> int:
             text("""
                 UPDATE call_pins cp
                 SET external_note_id = o.external_result_id,
+                    error_message = CASE
+                        WHEN cp.status = 'completed' AND cp.error_message LIKE 'CRM outbox %' THEN NULL
+                        ELSE cp.error_message
+                    END,
                     updated_at = NOW()
                 FROM crm_outbox o
                 WHERE cp.outbox_id = o.id
                   AND o.status = 'sent'
                   AND o.external_result_id IS NOT NULL
                   AND btrim(o.external_result_id) <> ''
-                  AND cp.external_note_id IS DISTINCT FROM o.external_result_id
+                  AND (
+                      cp.external_note_id IS DISTINCT FROM o.external_result_id
+                      OR (cp.status = 'completed' AND cp.error_message LIKE 'CRM outbox %')
+                  )
             """)
         )
         res_err = await session.execute(
@@ -1551,6 +1629,7 @@ async def call_pins_background_worker() -> None:
     logger.info("CallPins Background Worker started in Backend.")
     try:
         while True:
+            wakeup.clear()
             try:
                 async with AsyncSessionLocal() as r_session:
                     await recover_stale_processing_pins(r_session, stale_minutes=STALE_PROCESSING_MINUTES)
@@ -1571,17 +1650,19 @@ async def call_pins_background_worker() -> None:
             try:
                 cand_ids = await _find_candidate_call_ids(limit=6)
                 if cand_ids:
-                    await asyncio.gather(
+                    results = await asyncio.gather(
                         *(_process_one_candidate(cid, sem) for cid in cand_ids),
                         return_exceptions=True,
                     )
+                    for cid, res in zip(cand_ids, results):
+                        if isinstance(res, Exception):
+                            logger.error(f"CallPins worker task failed for call #{cid}: {res}", exc_info=res)
                     continue
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error(f"CallPins worker error: {e}", exc_info=True)
 
-            wakeup.clear()
             try:
                 await asyncio.wait_for(wakeup.wait(), timeout=10.0)
             except asyncio.TimeoutError:

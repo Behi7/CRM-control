@@ -38,9 +38,19 @@ logger = logging.getLogger("CrmFast")
 
 _BRACKET_TOKEN_RE = re.compile(r"\[([^\]]*)\]")
 _CALL_NOTE_TYPES = {"call_in", "call_out", "10", "11"}
+_NOTE_TYPE_NORMALIZE = {"10": "call_in", "11": "call_out"}
 MAX_WEBHOOK_BODY_BYTES = 2 * 1024 * 1024  # 2 MB
 FAST_INBOUND_CONCURRENCY = max(1, int(os.getenv("FAST_INBOUND_CONCURRENCY", "3")))
 FAST_OUTBOX_CONCURRENCY = max(1, int(os.getenv("FAST_OUTBOX_CONCURRENCY", "2")))
+
+
+class _TokenExpiredError(RuntimeError):
+    pass
+
+
+def _normalize_note_type(raw: Any) -> str:
+    val = str(raw or "").strip().lower()
+    return _NOTE_TYPE_NORMALIZE.get(val, val)
 
 
 def _is_valid_ext_id(val: Any) -> bool:
@@ -78,6 +88,17 @@ def _parse_bracket_key(raw_key: str) -> List[str]:
     return parts
 
 
+def _nested_path_exists(obj: Any, path: List[str]) -> bool:
+    cur = obj
+    for part in path:
+        if part == "":
+            return False
+        if not isinstance(cur, dict) or part not in cur:
+            return False
+        cur = cur[part]
+    return True
+
+
 def _set_nested(root: Dict[str, Any], keys: List[str], value: Any) -> None:
     cur: Any = root
     for i, key in enumerate(keys[:-1]):
@@ -85,7 +106,11 @@ def _set_nested(root: Dict[str, Any], keys: List[str], value: Any) -> None:
         if key == "":
             # Should only occur when cur is already a list (handled by lookahead below)
             if isinstance(cur, list):
-                if not cur or not isinstance(cur[-1], dict) or (next_key != "" and next_key in cur[-1]):
+                if (
+                    not cur
+                    or not isinstance(cur[-1], dict)
+                    or (next_key != "" and _nested_path_exists(cur[-1], keys[i + 1:]))
+                ):
                     cur.append({} if next_key != "" else [])
                 cur = cur[-1]
             continue
@@ -96,7 +121,11 @@ def _set_nested(root: Dict[str, Any], keys: List[str], value: Any) -> None:
             lst = cur[key]
             if i + 2 < len(keys):
                 following_key = keys[i + 2]
-                if not lst or not isinstance(lst[-1], dict) or (following_key != "" and following_key in lst[-1]):
+                if (
+                    not lst
+                    or not isinstance(lst[-1], dict)
+                    or (following_key != "" and _nested_path_exists(lst[-1], keys[i + 2:]))
+                ):
                     lst.append({} if following_key != "" else [])
                 cur = lst[-1]
             else:
@@ -163,26 +192,39 @@ def extract_webhook_events(body: Dict[str, Any]) -> List[Dict[str, Any]]:
         note_id = str(note_obj.get("id") or "") or None
         fallback_lead_id = item.get("id") if nested_note is not None else None
         lead_id = str(note_obj.get("element_id") or note_obj.get("entity_id") or fallback_lead_id or "") or None
-        note_type = str(note_obj.get("note_type") or "")
+        norm_type = _normalize_note_type(note_obj.get("note_type"))
         events.append({
             "event_type": "note_lead",
             "external_entity_id": note_id,
             "external_lead_id": lead_id,
-            "dedup_key": f"note_lead:{note_id}:{note_type}" if note_id else None,
+            "dedup_key": f"note_lead:{note_id}:{norm_type}" if note_id else None,
             "payload": note_obj,
         })
 
-    # 2. note[add][...] fallback
+    # 2. note[add][...] fallback (lead notes only; skip contact/company/customer notes)
     for item in _as_items(note_root.get("add")):
         note_obj = item.get("note") if isinstance(item.get("note"), dict) else item
+        elem_type = str(
+            note_obj.get("element_type")
+            if note_obj.get("element_type") is not None
+            else (item.get("element_type") or "")
+        ).strip().lower()
+        if not elem_type:
+            elem_type = str(
+                note_obj.get("entity_type")
+                if note_obj.get("entity_type") is not None
+                else (item.get("entity_type") or "")
+            ).strip().lower()
+        if elem_type and elem_type not in ("2", "lead", "leads"):
+            continue
         note_id = str(note_obj.get("id") or "") or None
         lead_id = str(note_obj.get("element_id") or note_obj.get("entity_id") or "") or None
-        note_type = str(note_obj.get("note_type") or "")
+        norm_type = _normalize_note_type(note_obj.get("note_type"))
         events.append({
             "event_type": "note_lead",
             "external_entity_id": note_id,
             "external_lead_id": lead_id,
-            "dedup_key": f"note_lead:{note_id}:{note_type}" if note_id else None,
+            "dedup_key": f"note_lead:{note_id}:{norm_type}" if note_id else None,
             "payload": note_obj,
         })
 
@@ -218,6 +260,9 @@ def extract_webhook_events(body: Dict[str, Any]) -> List[Dict[str, Any]]:
             })
 
     for item in _as_items(tasks.get("delete")):
+        elem_type = str(item.get("entity_type") or item.get("element_type") or "").strip().lower()
+        if elem_type and elem_type not in ("2", "lead", "leads"):
+            continue
         task_id = str(item.get("id") or "") or None
         lead_id = str(item.get("element_id") or "") or None
         events.append({
@@ -350,7 +395,7 @@ async def _ensure_lead_local(
     if status_code == 401:
         await _mark_account_token_expired(acc.id, used_encrypted_token)
         logger.warning(f"Account #{acc.id}: token expired (401) ensuring lead {lead_ext_id}")
-        return None
+        raise _TokenExpiredError(f"AmoCRM token expired (401) while fetching lead {lead_ext_id}")
     if status_code != 200 or not isinstance(lead_data, dict):
         logger.warning(f"Account #{acc.id}: failed to fetch lead {lead_ext_id} (HTTP {status_code})")
         return None
@@ -841,6 +886,21 @@ async def _process_inbound_event(event_id: int) -> None:
                 )
                 return
 
+        except _TokenExpiredError as e:
+            logger.warning(f"Inbound event #{ev_id} deferred (token expired 401): {e}")
+            await session.rollback()
+            async with AsyncSessionLocal() as err_session:
+                err_ev = (
+                    await err_session.execute(select(CrmWebhookEvent).where(CrmWebhookEvent.id == ev_id))
+                ).scalar_one_or_none()
+                if err_ev:
+                    err_ev.status = "retry"
+                    err_ev.attempts = max(0, ev_attempts - 1)
+                    err_ev.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=60)
+                    err_ev.last_error = f"deferred_token_expired_401: {str(e)[:400]}"
+                    err_ev.processing_started_at = None
+                    await err_session.commit()
+
         except Exception as e:
             logger.warning(f"Inbound event #{ev_id} error (attempt {ev_attempts}/{ev_max_attempts}): {e}")
             await session.rollback()
@@ -1191,7 +1251,7 @@ async def _process_outbox_item(outbox_id: int) -> None:
             is_ambiguous_post = (
                 method == "POST"
                 and (
-                    status_code in (502, 504)
+                    status_code in (500, 502, 504)
                     or (isinstance(resp_data, dict) and bool(resp_data.get("ambiguous_write")))
                 )
             )
@@ -1451,9 +1511,20 @@ async def _ensure_fast_bridge_schema() -> None:
         "UPDATE accounts SET webhook_secret = call_pins_settings->>'webhook_secret' WHERE (webhook_secret IS NULL OR btrim(webhook_secret) = '') AND call_pins_settings ? 'webhook_secret' AND btrim(call_pins_settings->>'webhook_secret') <> ''",
     )
     async with AsyncSessionLocal() as session:
-        for stmt in ddl_statements:
-            await session.execute(text(stmt))
-        await session.commit()
+        try:
+            await session.execute(text("SET lock_timeout = '10s'"))
+            for stmt in ddl_statements:
+                await session.execute(text(stmt))
+            await session.commit()
+        except Exception:
+            await session.rollback()
+            raise
+        finally:
+            try:
+                await session.execute(text("RESET lock_timeout"))
+                await session.commit()
+            except Exception:
+                pass
     logger.info("Fast bridge schema self-heal completed.")
 
 
@@ -1582,8 +1653,11 @@ async def receive_amocrm_webhook(account_id: int, secret: str, request: Request)
     else:
         try:
             qs = raw_bytes.decode("utf-8", errors="replace")
-            pairs = parse_qsl(qs, keep_blank_values=True)
+            pairs = parse_qsl(qs, keep_blank_values=True, max_num_fields=1000)
             body_dict = parse_bracket_form(pairs)
+        except ValueError as e:
+            logger.warning(f"Webhook form payload rejected for account #{account_id}: {e}")
+            raise HTTPException(status_code=400, detail="Too many form fields in webhook payload")
         except Exception as e:
             logger.warning(f"Malformed form webhook body for account #{account_id}: {e}")
             body_dict = {}

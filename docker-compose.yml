@@ -134,7 +134,7 @@ services:
     volumes:
       - ./backend:/app
     ports:
-      - "3001:8000"
+      - "127.0.0.1:3001:8000"
 
 
   # === Единая панель (React + Nginx Reverse Proxy) ===

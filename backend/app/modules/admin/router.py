@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 import secrets
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
@@ -35,9 +36,18 @@ def _default_disabled_module_settings() -> dict:
     return {"is_enabled": False, "visibility_level": 1}
 
 
+_WEBHOOK_HOST_RE = re.compile(r"^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$")
+
+
 def _build_webhook_url(request: Request, account_id: int, secret: str) -> str:
-    proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
-    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    raw_proto = (request.headers.get("x-forwarded-proto") or request.url.scheme or "https").split(",", 1)[0].strip().lower()
+    proto = raw_proto if raw_proto in ("https", "http") else "https"
+    raw_host = (request.headers.get("x-forwarded-host") or request.headers.get("host") or "").split(",", 1)[0].strip()
+    if _WEBHOOK_HOST_RE.match(raw_host):
+        host = raw_host
+    else:
+        fallback_host = (request.url.netloc or "").strip()
+        host = fallback_host if _WEBHOOK_HOST_RE.match(fallback_host) else "localhost"
     return f"{proto}://{host}/webhooks/amocrm/{account_id}/{secret}"
 
 
@@ -460,9 +470,32 @@ async def get_account_webhook(account_id: int, request: Request, db: AsyncSessio
 
     had_col = bool(str(acc.webhook_secret or "").strip())
     had_legacy = "webhook_secret" in (acc.call_pins_settings or {})
-    secret = ensure_webhook_secret(acc)
+    if not had_col:
+        candidate = secrets.token_urlsafe(24)
+        await db.execute(
+            text("""
+                UPDATE accounts
+                SET webhook_secret = :secret
+                WHERE id = :account_id
+                  AND (webhook_secret IS NULL OR btrim(webhook_secret) = '')
+            """),
+            {"secret": candidate, "account_id": acc.id},
+        )
+    if had_legacy:
+        await db.execute(
+            text("""
+                UPDATE accounts
+                SET call_pins_settings = COALESCE(call_pins_settings, '{}'::jsonb) - 'webhook_secret'
+                WHERE id = :account_id
+            """),
+            {"account_id": acc.id},
+        )
     if not had_col or had_legacy:
         await db.commit()
+    secret = str(
+        (await db.execute(select(Account.webhook_secret).where(Account.id == acc.id))).scalar_one_or_none()
+        or ""
+    ).strip()
 
     return {
         "accountId": acc.id,
@@ -684,7 +717,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     if dto.qcMinDurationSec is not None:
         qc.min_duration_sec = max(5, dto.qcMinDurationSec)
     if dto.qcMaxDurationSec is not None:
-        qc.max_duration_sec = max(qc.min_duration_sec + 10, dto.qcMaxDurationSec)
+        qc.max_duration_sec = max((qc.min_duration_sec or 20) + 10, dto.qcMaxDurationSec)
     if dto.qcSystemPrompt is not None:
         qc.system_prompt = dto.qcSystemPrompt.strip() if dto.qcSystemPrompt else None
     if dto.qcDisabledPipelineIds is not None:

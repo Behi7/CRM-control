@@ -146,7 +146,7 @@ async def update_qc_settings(
     if dto.minDurationSec is not None:
         qc.min_duration_sec = max(5, dto.minDurationSec)
     if dto.maxDurationSec is not None:
-        qc.max_duration_sec = max(qc.min_duration_sec + 10, dto.maxDurationSec)
+        qc.max_duration_sec = max((qc.min_duration_sec or 20) + 10, dto.maxDurationSec)
     if dto.systemPrompt is not None:
         qc.system_prompt = dto.systemPrompt.strip() if dto.systemPrompt else None
     if dto.disabledPipelineIds is not None:
@@ -231,6 +231,9 @@ async def create_qc_rule(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can create QC rules")
+    await require_module_access_async(db, account_id, user, "qc")
     if not dto.title.strip():
         raise HTTPException(status_code=400, detail="Название правила не может быть пустым")
 
@@ -335,6 +338,9 @@ async def seed_default_qc_rules(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can seed default QC rules")
+    await require_module_access_async(db, account_id, user, "qc")
 
     sort_stmt = select(func.coalesce(func.max(QcRule.sort_order), 0)).where(
         QcRule.account_id == account_id
@@ -391,6 +397,9 @@ async def update_qc_rule(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can update QC rules")
+    await require_module_access_async(db, account_id, user, "qc")
     stmt = select(QcRule).where(QcRule.id == rule_id, QcRule.account_id == account_id)
     res = await db.execute(stmt)
     rule = res.scalar_one_or_none()
@@ -434,6 +443,9 @@ async def delete_qc_rule(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can delete QC rules")
+    await require_module_access_async(db, account_id, user, "qc")
     stmt = select(QcRule).where(QcRule.id == rule_id, QcRule.account_id == account_id)
     res = await db.execute(stmt)
     rule = res.scalar_one_or_none()
@@ -547,6 +559,9 @@ async def trigger_call_analysis(
     db: AsyncSession = Depends(get_db),
 ):
     check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can trigger QC call analysis")
+    await require_module_access_async(db, account_id, user, "qc")
 
     # Защита от BOLA/IDOR: проверка принадлежности звонка аккаунту
     call_stmt = select(QcCallEvaluation).where(
@@ -579,6 +594,9 @@ async def recalculate_scores(
 ):
     """Пересчитывает оценки всех завершенных звонков по новой математической формуле процентов."""
     check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can recalculate QC scores")
+    await require_module_access_async(db, account_id, user, "qc")
     qc_stmt = select(QcSettings).where(QcSettings.account_id == account_id)
     qc = (await db.execute(qc_stmt)).scalar_one_or_none()
     acc_stmt = select(Account).where(Account.id == account_id)

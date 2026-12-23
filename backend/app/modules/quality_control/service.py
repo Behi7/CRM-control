@@ -14,6 +14,7 @@ import httpx
 
 from app.config import settings
 from app.core.ai_limiter import acquire_gemini_slot
+from app.core.audio_fetch import download_audio_safe, validate_gemini_model_name
 from app.core.cache import cache_get_json, cache_set_json
 from app.core.database import AsyncSessionLocal
 from app.models import (
@@ -26,6 +27,7 @@ from app.modules.quality_control.schemas import (
     CallEvaluationDetailDto,
     QcStatsDto,
 )
+from app.modules.transcription.settings import parse_transcription_settings
 
 logger = logging.getLogger("QCService")
 
@@ -52,6 +54,8 @@ _RETRYABLE_KEYWORDS = (
 
 def _is_retryable_error(err: Exception | str) -> bool:
     """Returns True for transient HTTP/network/rate-limit errors safe to retry."""
+    if isinstance(err, ValueError):
+        return False
     msg = str(err or "").lower()
     if not msg:
         return False
@@ -95,7 +99,7 @@ async def _get_audio_http_client() -> httpx.AsyncClient:
             if _audio_http_client is None or _audio_http_client.is_closed:
                 _audio_http_client = httpx.AsyncClient(
                     timeout=httpx.Timeout(30.0, connect=10.0),
-                    follow_redirects=True,
+                    follow_redirects=False,
                     limits=httpx.Limits(max_connections=30, max_keepalive_connections=15),
                 )
     return _audio_http_client
@@ -169,51 +173,9 @@ async def get_active_rules(session: AsyncSession, account_id: int, pipeline_id: 
 
 
 async def _fetch_audio_bytes_or_raise(url: str, max_bytes: int = MAX_AUDIO_BYTES) -> Tuple[bytes, str]:
-    """Скачивает аудиопоток с защитой от OOM и валидацией сигнатур (Magic Bytes)."""
+    """Скачивает аудиопоток безопасно с защитой от SSRF, редиректов, OOM и валидацией сигнатур (Magic Bytes)."""
     client = await _get_audio_http_client()
-    async with client.stream("GET", url) as resp:
-        if resp.status_code != 200:
-            raise RuntimeError(f"Audio fetch HTTP {resp.status_code}")
-
-        content_len = resp.headers.get("content-length")
-        if content_len and content_len.isdigit() and int(content_len) > max_bytes:
-            raise RuntimeError(f"Audio exceeds max size: {content_len} > {max_bytes} bytes")
-
-        chunks = []
-        downloaded = 0
-        async for chunk in resp.aiter_bytes(chunk_size=65536):
-            downloaded += len(chunk)
-            if downloaded > max_bytes:
-                raise RuntimeError(f"Audio stream exceeded max size limit {max_bytes} bytes")
-            chunks.append(chunk)
-
-        data = b"".join(chunks)
-        if not data or len(data) < 12:
-            raise RuntimeError("Audio file is empty or too short")
-
-        # 1. Определение типа по сигнатуре (Magic Bytes)
-        if data.startswith(b"RIFF") and len(data) > 12 and data[8:12] == b"WAVE":
-            return data, "audio/wav"
-        if data.startswith(b"ID3") or (len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
-            return data, "audio/mp3"
-        if data.startswith(b"OggS"):
-            return data, "audio/ogg"
-        if len(data) > 8 and data[4:8] == b"ftyp":
-            return data, "audio/mp4"
-
-        # 2. Fallback по заголовку Content-Type или URL
-        ct = resp.headers.get("content-type", "").lower()
-        clean_url = url.split("?")[0].lower()
-        if "mpeg" in ct or "mp3" in ct or clean_url.endswith(".mp3"):
-            return data, "audio/mp3"
-        if "wav" in ct or clean_url.endswith(".wav"):
-            return data, "audio/wav"
-        if "ogg" in ct or clean_url.endswith(".ogg"):
-            return data, "audio/ogg"
-        if "m4a" in ct or "mp4" in ct or clean_url.endswith(".m4a"):
-            return data, "audio/mp4"
-
-        return data, "audio/mp3"
+    return await download_audio_safe(client, url, max_bytes=max_bytes)
 
 
 async def fetch_audio_bytes(url: str, max_bytes: int = MAX_AUDIO_BYTES) -> Tuple[Optional[bytes], str]:
@@ -334,8 +296,7 @@ def _parse_audio_duration_cpu(data: bytes, mime_type: str = "") -> float:
     if frames > 0 and total_duration > 0:
         return total_duration
 
-    # Fallback по размеру файла (типичный битрейт телефонии 32 kbps)
-    return max(1.0, float(total_len * 8) / 32000.0)
+    return 0.0
 
 
 async def get_audio_duration_seconds(data: bytes, mime_type: str = "") -> float:
@@ -448,10 +409,7 @@ def _format_transcript_for_llm(
 
 
 def _normalize_qc_gemini_model(model_name: Optional[str]) -> str:
-    clean_model = (model_name or "gemini-2.0-flash").strip().removeprefix("models/")
-    if clean_model.startswith("gemin-"):
-        clean_model = "gemini-" + clean_model[6:]
-    return clean_model
+    return validate_gemini_model_name(model_name, default="gemini-2.0-flash")
 
 
 def _build_qc_system_instruction(
@@ -1179,6 +1137,41 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
     )).scalars().all()
     qc_settings_cache = {q.account_id: q for q in qc_rows}
 
+    # 1b. Для аккаунтов в transcript-режиме предзагружаем transcription_settings и уже существующие транскрипты
+    transcript_acc_ids = {
+        acc_id
+        for acc_id, q in qc_settings_cache.items()
+        if (q.input_source or "audio").strip().lower() == "transcript"
+    }
+    tr_settings_cache: Dict[int, Dict[str, Any]] = {}
+    existing_tr_keys: set[Tuple[int, str]] = set()
+    if transcript_acc_ids:
+        tr_acc_rows = (
+            await session.execute(
+                select(Account.id, Account.transcription_settings).where(
+                    Account.id.in_(transcript_acc_ids)
+                )
+            )
+        ).all()
+        tr_settings_cache = {
+            row[0]: parse_transcription_settings(row[1]) for row in tr_acc_rows
+        }
+        tr_ext_ids = {
+            c.external_call_id
+            for c in raw_calls
+            if c.account_id in transcript_acc_ids and c.external_call_id
+        }
+        if tr_ext_ids:
+            tr_rows = (
+                await session.execute(
+                    select(CallTranscript.account_id, CallTranscript.external_call_id).where(
+                        CallTranscript.account_id.in_(transcript_acc_ids),
+                        CallTranscript.external_call_id.in_(tr_ext_ids),
+                    )
+                )
+            ).all()
+            existing_tr_keys = {(row[0], row[1]) for row in tr_rows}
+
     # 2. Батчевая предзагрузка pipeline_id для сделок без воронки (устранение N+1)
     missing_lead_ids = {c.lead_id for c in raw_calls if not c.pipeline_id and c.lead_id}
     lead_pipe_map: Dict[int, Optional[int]] = {}
@@ -1194,6 +1187,12 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
         qc_set = qc_settings_cache.get(call.account_id)
         is_transcript_mode = bool(
             qc_set and (qc_set.input_source or "audio").strip().lower() == "transcript"
+        )
+        tr_cfg = tr_settings_cache.get(call.account_id) if is_transcript_mode else None
+        has_transcript = (
+            (call.account_id, call.external_call_id) in existing_tr_keys
+            if is_transcript_mode
+            else False
         )
 
         # 1. Проверка ответа телефонии
@@ -1214,8 +1213,8 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
             qualified_count += 1
             continue
 
-        # 2. Проверка ссылки на аудиозапись (только для audio-режима; в transcript-режиме фильтрует транскрибация)
-        if not is_transcript_mode and not (call.recording_url or "").strip():
+        # 2. Проверка ссылки на аудиозапись (в transcript-режиме пропускаем только если транскрипта ещё нет)
+        if not (call.recording_url or "").strip() and not (is_transcript_mode and has_transcript):
             call.status = "skipped_no_audio"
             call.skip_reason = "Нет ссылки на аудиозапись"
             call.processing_started_at = None
@@ -1234,7 +1233,7 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
             qualified_count += 1
             continue
 
-        # 4. Проверка даты активации КК или архивности (НИКОГДА не падаем на updated_at)
+        # 4. Проверка даты активации КК / транскрибации или архивности (НИКОГДА не падаем на updated_at)
         act_time = qc_set.activated_at
         if act_time and call.call_date < act_time:
             call.status = "skipped_historical"
@@ -1253,11 +1252,45 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
             qualified_count += 1
             continue
 
-        # 5. Исключенные воронки (в transcript-режиме фильтрация воронок выполняется на этапе транскрибации)
+        if is_transcript_mode and tr_cfg and not has_transcript:
+            tr_act_dt = tr_cfg.get("activated_at_dt")
+            if tr_act_dt and call.call_date < tr_act_dt:
+                call.status = "skipped_historical"
+                call.skip_reason = "Архивный звонок (до активации транскрибации)"
+                call.processing_started_at = None
+                call.next_retry_at = None
+                call.updated_at = now_utc
+                qualified_count += 1
+                continue
+
+        # 5. Исключенные воронки
         if not call.pipeline_id and call.lead_id:
             call.pipeline_id = lead_pipe_map.get(call.lead_id)
 
-        if not is_transcript_mode:
+        if is_transcript_mode:
+            if tr_cfg and not has_transcript:
+                tr_disabled_pipes = set(tr_cfg.get("disabled_pipeline_ids") or [])
+                if tr_disabled_pipes and call.pipeline_id in tr_disabled_pipes:
+                    call.status = "skipped_pipeline"
+                    call.skip_reason = "Транскрибация отключена для данной воронки"
+                    call.processing_started_at = None
+                    call.next_retry_at = None
+                    call.updated_at = now_utc
+                    qualified_count += 1
+                    continue
+
+                tr_min_dur = int(tr_cfg.get("min_duration_sec") or 0)
+                tr_max_dur = int(tr_cfg.get("max_duration_sec") or 14400)
+                dur = call.duration_seconds or 0
+                if dur < tr_min_dur or dur > tr_max_dur:
+                    call.status = "skipped_duration"
+                    call.skip_reason = "Вне диапазона длительности транскрибации"
+                    call.processing_started_at = None
+                    call.next_retry_at = None
+                    call.updated_at = now_utc
+                    qualified_count += 1
+                    continue
+        else:
             disabled_pipes = set(qc_set.disabled_pipeline_ids or [])
             if disabled_pipes:
                 if call.pipeline_id in disabled_pipes or not call.pipeline_id:
@@ -1269,7 +1302,7 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
                     qualified_count += 1
                     continue
 
-            # 6. Пороги длительности звонка (в transcript-режиме фильтрация длительности выполняется на этапе транскрибации)
+            # 6. Пороги длительности звонка
             min_dur = 20 if qc_set.min_duration_sec is None else qc_set.min_duration_sec
             max_dur = 600 if qc_set.max_duration_sec is None else qc_set.max_duration_sec
             dur = call.duration_seconds or 0

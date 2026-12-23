@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -38,10 +39,23 @@ logger = logging.getLogger("TranscriptionService")
 MAX_ATTEMPTS = 3
 STALE_PROCESSING_MINUTES = 5
 WORKER_CONCURRENCY = 2
+_RETRYABLE_STATUS_RE = re.compile(r"\b(?:429|500|502|503|504)\b")
+_RETRYABLE_KEYWORDS = (
+    "timeout",
+    "timed out",
+    "connection",
+    "network",
+    "rate limit",
+    "quota",
+    "temporarily unavailable",
+    "overloaded",
+)
 
 
 def _is_retryable_error(exc: Exception) -> bool:
     """Returns True for transient HTTP/network/rate-limit errors eligible for retry backoff."""
+    if isinstance(exc, ValueError):
+        return False
     if isinstance(exc, (TimeoutError, asyncio.TimeoutError, ConnectionError)):
         return True
     status_code = getattr(exc, "status_code", None)
@@ -54,24 +68,9 @@ def _is_retryable_error(exc: Exception) -> bool:
     if any(k in exc_name for k in ("timeout", "connecterror", "networkerror", "transporterror", "remotedisconnected")):
         return True
     msg = str(exc).lower()
-    return any(
-        token in msg
-        for token in (
-            "429",
-            "500",
-            "502",
-            "503",
-            "504",
-            "timeout",
-            "timed out",
-            "connection",
-            "network",
-            "rate limit",
-            "quota",
-            "temporarily unavailable",
-            "overloaded",
-        )
-    )
+    if _RETRYABLE_STATUS_RE.search(msg):
+        return True
+    return any(token in msg for token in _RETRYABLE_KEYWORDS)
 
 
 def _normalize_asyncpg_dsn() -> str:
@@ -149,7 +148,38 @@ async def discover_and_queue_calls(session: AsyncSession) -> int:
         if not cfg["is_enabled"]:
             continue
 
-        activated_dt = cfg["activated_at_dt"] or now_utc
+        activated_dt = cfg["activated_at_dt"]
+        if activated_dt is None:
+            activated_dt = now_utc
+            await session.execute(
+                text("""
+                    UPDATE accounts
+                    SET transcription_settings = COALESCE(transcription_settings, '{}'::jsonb)
+                        || jsonb_build_object('activated_at', CAST(:ts AS text))
+                    WHERE id = :acc_id
+                      AND (
+                          transcription_settings->>'activated_at' IS NULL
+                          OR btrim(transcription_settings->>'activated_at') = ''
+                      )
+                """),
+                {"acc_id": acc.id, "ts": now_utc.isoformat()},
+            )
+            await session.commit()
+            logger.warning(
+                f"Transcription activated_at was missing for account #{acc.id}; persisted {now_utc.isoformat()}"
+            )
+            raw_persisted = (
+                await session.execute(
+                    text("SELECT transcription_settings->>'activated_at' FROM accounts WHERE id = :acc_id"),
+                    {"acc_id": acc.id},
+                )
+            ).scalar_one_or_none()
+            if raw_persisted:
+                try:
+                    parsed_dt = datetime.fromisoformat(str(raw_persisted).strip().replace("Z", "+00:00"))
+                    activated_dt = parsed_dt if parsed_dt.tzinfo else parsed_dt.replace(tzinfo=timezone.utc)
+                except ValueError:
+                    activated_dt = now_utc
         min_dur = int(cfg["min_duration_sec"])
         max_dur = int(cfg["max_duration_sec"])
         disabled_pipes = list(cfg["disabled_pipeline_ids"])
@@ -264,7 +294,10 @@ async def recover_stale_transcripts(session: AsyncSession) -> int:
                 next_retry_at = NULL,
                 updated_at = NOW()
             WHERE status = 'processing'
-              AND processing_started_at < NOW() - make_interval(mins => :stale_mins)
+              AND (
+                  processing_started_at IS NULL
+                  OR processing_started_at < NOW() - make_interval(mins => :stale_mins)
+              )
         """),
         {"max_attempts": MAX_ATTEMPTS, "stale_mins": STALE_PROCESSING_MINUTES},
     )
@@ -274,15 +307,20 @@ async def recover_stale_transcripts(session: AsyncSession) -> int:
     return recovered
 
 
-async def claim_pending_transcripts(session: AsyncSession, limit: int = 4) -> List[int]:
+async def claim_pending_transcripts(session: AsyncSession, limit: int = WORKER_CONCURRENCY) -> List[int]:
     """Round-robin fair claim of pending transcripts across accounts using FOR UPDATE SKIP LOCKED."""
     res = await session.execute(
         text("""
             WITH ranked AS (
-                SELECT id, ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY id ASC) AS rn
-                FROM call_transcripts
-                WHERE status = 'pending'
-                  AND (next_retry_at IS NULL OR next_retry_at <= NOW())
+                SELECT ct.id, ROW_NUMBER() OVER (PARTITION BY ct.account_id ORDER BY ct.id ASC) AS rn
+                FROM call_transcripts ct
+                JOIN accounts a ON a.id = ct.account_id
+                WHERE ct.status = 'pending'
+                  AND (ct.next_retry_at IS NULL OR ct.next_retry_at <= NOW())
+                  AND a.ai_enabled = TRUE
+                  AND a.status = 'connected'
+                  AND a.sync_status = 'active'
+                  AND COALESCE(lower(btrim(a.transcription_settings->>'is_enabled')), 'false') = 'true'
             ),
             picked AS (
                 SELECT ct.id
@@ -508,21 +546,28 @@ async def process_transcript(
     except Exception as exc:
         logger.warning(f"Transcription #{transcript_id} failed: {exc}")
         attempts = int(tr.attempts or 0)
+        err_msg = str(exc)[:1000]
+        await session.rollback()
+        err_tr = (
+            await session.execute(select(CallTranscript).where(CallTranscript.id == transcript_id))
+        ).scalar_one_or_none()
+        if err_tr is None:
+            return tr
         if _is_retryable_error(exc) and attempts < MAX_ATTEMPTS:
             delay_seconds = 60 * (3 ** max(attempts - 1, 0))
-            tr.status = "pending"
-            tr.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
-            tr.error_message = str(exc)[:1000]
-            tr.processing_started_at = None
+            err_tr.status = "pending"
+            err_tr.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
+            err_tr.error_message = err_msg
+            err_tr.processing_started_at = None
             await session.commit()
-            return tr
-        tr.status = "failed"
-        tr.error_message = str(exc)[:1000]
-        tr.processing_started_at = None
-        tr.next_retry_at = None
-        await _emit_transcript_ready(session, tr)
+            return err_tr
+        err_tr.status = "failed"
+        err_tr.error_message = err_msg
+        err_tr.processing_started_at = None
+        err_tr.next_retry_at = None
+        await _emit_transcript_ready(session, err_tr)
         await session.commit()
-        return tr
+        return err_tr
 
 
 async def _listen_loop(wakeup: asyncio.Event) -> None:
@@ -572,24 +617,27 @@ async def transcription_background_worker() -> None:
     logger.info("Transcription Background Worker started.")
     try:
         while True:
+            wakeup.clear()
             try:
                 async with AsyncSessionLocal() as session:
                     await recover_stale_transcripts(session)
                     await discover_and_queue_calls(session)
-                    claimed_ids = await claim_pending_transcripts(session, limit=4)
+                    claimed_ids = await claim_pending_transcripts(session, limit=WORKER_CONCURRENCY)
 
                 if claimed_ids:
-                    await asyncio.gather(
+                    results = await asyncio.gather(
                         *(_run_claimed_item(tid, sem) for tid in claimed_ids),
                         return_exceptions=True,
                     )
+                    for tid, res in zip(claimed_ids, results):
+                        if isinstance(res, Exception):
+                            logger.error(f"Transcription worker task failed for #{tid}: {res}", exc_info=res)
                     continue
             except asyncio.CancelledError:
                 break
             except Exception as e:
                 logger.error(f"Transcription worker loop error: {e}", exc_info=True)
 
-            wakeup.clear()
             try:
                 await asyncio.wait_for(wakeup.wait(), timeout=10.0)
             except asyncio.TimeoutError:

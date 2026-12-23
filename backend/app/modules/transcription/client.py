@@ -10,6 +10,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.core.ai_limiter import acquire_gemini_slot
+from app.core.audio_fetch import download_audio_safe, validate_gemini_model_name
 from app.modules.transcription.metrics import parse_offset_seconds
 
 logger = logging.getLogger("TranscriptionClient")
@@ -19,7 +20,9 @@ GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisio
 MAX_AUDIO_BYTES = 15 * 1024 * 1024
 MAX_RETRIES = 3
 
-_http_client: Optional[httpx.AsyncClient] = None
+_http_client_lock = asyncio.Lock()
+_audio_client: Optional[httpx.AsyncClient] = None
+_gemini_client: Optional[httpx.AsyncClient] = None
 
 _EXT_MIME_MAP = {
     ".mp3": "audio/mpeg",
@@ -44,32 +47,50 @@ _FLASH_VERBATIM_PROMPT = (
 )
 
 
-def _get_http_client() -> httpx.AsyncClient:
-    global _http_client
-    if _http_client is None or _http_client.is_closed:
-        _http_client = httpx.AsyncClient(
-            timeout=httpx.Timeout(120.0, connect=15.0),
-            follow_redirects=True,
-            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
-        )
-    return _http_client
+async def _get_audio_client() -> httpx.AsyncClient:
+    global _audio_client
+    if _audio_client is None or _audio_client.is_closed:
+        async with _http_client_lock:
+            if _audio_client is None or _audio_client.is_closed:
+                _audio_client = httpx.AsyncClient(
+                    timeout=httpx.Timeout(60.0, connect=15.0),
+                    follow_redirects=False,
+                    limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                )
+    return _audio_client
+
+
+async def _get_gemini_client() -> httpx.AsyncClient:
+    global _gemini_client
+    if _gemini_client is None or _gemini_client.is_closed:
+        async with _http_client_lock:
+            if _gemini_client is None or _gemini_client.is_closed:
+                _gemini_client = httpx.AsyncClient(
+                    timeout=httpx.Timeout(120.0, connect=15.0),
+                    limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                )
+    return _gemini_client
 
 
 async def close_transcription_http_client() -> None:
-    global _http_client
-    if _http_client is not None and not _http_client.is_closed:
-        await _http_client.aclose()
-    _http_client = None
+    global _audio_client, _gemini_client
+    async with _http_client_lock:
+        if _audio_client is not None and not _audio_client.is_closed:
+            await _audio_client.aclose()
+        _audio_client = None
+        if _gemini_client is not None and not _gemini_client.is_closed:
+            await _gemini_client.aclose()
+        _gemini_client = None
 
 
 def normalize_gemini_model(name: Optional[str], default: str = "gemini-transcribe-1") -> str:
-    """Normalizes model names: strips 'models/' prefix and corrects common typos."""
+    """Normalizes and validates model names: strips 'models/' prefix, corrects common typos, validates charset."""
     s = str(name or "").strip()
     if s.lower().startswith("models/"):
         s = s[7:].strip()
     s = re.sub(r"\bgemin-", "gemini-", s, flags=re.IGNORECASE)
     s = re.sub(r"flesh", "flash", s, flags=re.IGNORECASE)
-    return s or default
+    return validate_gemini_model_name(s, default=default)
 
 
 def detect_audio_mime(data: bytes, content_type: Optional[str], url: str) -> str:
@@ -100,32 +121,12 @@ def detect_audio_mime(data: bytes, content_type: Optional[str], url: str) -> str
 
 
 async def fetch_audio_bytes(url: str, max_bytes: int = MAX_AUDIO_BYTES) -> Tuple[bytes, str]:
-    """Downloads audio bytes safely with a strict size cap and magic-byte MIME detection."""
-    client = _get_http_client()
-    chunks: List[bytes] = []
-    total = 0
-    content_type = ""
-    async with client.stream("GET", url, timeout=60.0) as resp:
-        resp.raise_for_status()
-        content_type = resp.headers.get("content-type", "")
-        cl = resp.headers.get("content-length")
-        if cl and cl.isdigit() and int(cl) > max_bytes:
-            raise ValueError(f"Audio size {int(cl)} exceeds max limit {max_bytes} bytes")
-        async for chunk in resp.aiter_bytes(chunk_size=65536):
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError(f"Audio stream exceeds max limit {max_bytes} bytes")
-            chunks.append(chunk)
-
-    data = b"".join(chunks)
-    if not data:
-        raise ValueError("Downloaded audio is empty")
-
-    head = data[:64].lstrip().lower()
-    if head.startswith(b"<!doctype") or head.startswith(b"<html") or head.startswith(b"{"):
-        raise ValueError("Recording URL returned non-audio HTML/JSON payload")
-
-    return data, detect_audio_mime(data, content_type, url)
+    """Downloads audio bytes safely with SSRF checks, redirect validation, size cap, and magic-byte MIME detection."""
+    client = await _get_audio_client()
+    data, mime = await download_audio_safe(client, url, max_bytes=max_bytes)
+    if mime == "audio/mp3":
+        mime = "audio/mpeg"
+    return data, mime
 
 
 def _wav_duration_seconds(data: bytes) -> Optional[float]:
@@ -265,15 +266,17 @@ def get_audio_duration_seconds(data: bytes, mime: str) -> Optional[float]:
 
 
 async def _post_gemini_with_retries(url: str, api_key: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-    client = _get_http_client()
+    client = await _get_gemini_client()
     last_err: Optional[Exception] = None
     for attempt in range(MAX_RETRIES):
         await acquire_gemini_slot()
         try:
             resp = await client.post(
                 url,
-                params={"key": api_key},
-                headers={"Content-Type": "application/json"},
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                },
                 json=payload,
                 timeout=120.0,
             )
@@ -448,6 +451,8 @@ async def transcribe_with_flash(
     parts = (candidates[0].get("content") or {}).get("parts") or [] if candidates else []
     text_out = "".join(str(p.get("text") or "") for p in parts if not p.get("thought"))
     parsed = json.loads(_strip_json_fences(text_out))
+    if not isinstance(parsed, dict):
+        raise ValueError("Gemini Flash transcription returned non-object JSON payload")
 
     detected_lang = str(parsed.get("language") or "").strip() or None
     raw_segments: List[Dict[str, Any]] = []
@@ -536,7 +541,7 @@ async def identify_manager_speaker_with_decision2(
 
     try:
         await acquire_gemini_slot()
-        client = _get_http_client()
+        client = await _get_gemini_client()
         resp = await client.post(
             GEMINI_DECISIONS_URL,
             headers={

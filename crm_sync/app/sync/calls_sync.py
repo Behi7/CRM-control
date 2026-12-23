@@ -80,8 +80,9 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
         if not acc or not acc.encrypted_token or acc.status != "connected" or acc.sync_status == "stopped":
             return False
 
+        used_encrypted_token = acc.encrypted_token
         try:
-            amo_token = decrypt_token(acc.encrypted_token)
+            amo_token = decrypt_token(used_encrypted_token)
         except Exception as e:
             logger.error(f"Cannot decrypt token for account #{account_id}: {e}")
             return False
@@ -180,7 +181,9 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
             if status == 401:
                 logger.warning(f"Account #{account_id}: token expired (401) during calls sync")
                 await session.execute(
-                    update(Account).where(Account.id == account_id).values(token_status="expired")
+                    update(Account)
+                    .where(Account.id == account_id, Account.encrypted_token == used_encrypted_token)
+                    .values(token_status="expired")
                 )
                 await session.commit()
                 return False
@@ -250,7 +253,13 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
 
             batch_calls = []
             pending_ingested_notifications: List[Dict[str, Any]] = []
+            pending_pin_notifications: List[Dict[str, Any]] = []
             backfilled_recordings = 0
+
+            if len(leads_cache) > 5000:
+                leads_cache.clear()
+            if len(users_cache) > 5000:
+                users_cache.clear()
 
             # Batch-prefetch missing leads and amo_users for this page (eliminates per-note N+1 SELECTs)
             missing_lead_exts = list({
@@ -373,6 +382,7 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                         meta_sets.append("amo_user_id = COALESCE(amo_user_id, :amo_user_id)")
                         meta_params["amo_user_id"] = cand_amo_user_id
 
+                    lead_backfilled = False
                     if meta_sets:
                         meta_res = await session.execute(
                             text(f"UPDATE qc_call_evaluations SET {', '.join(meta_sets)} WHERE id = :id"),
@@ -380,6 +390,8 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                         )
                         if meta_res.rowcount:
                             row_updated = True
+                            if cand_lead_id is not None:
+                                lead_backfilled = True
 
                     if url_added:
                         pending_ingested_notifications.append({
@@ -387,6 +399,14 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                             "external_call_id": note_id,
                             "lead_id": existing_lead_id if existing_lead_id is not None else cand_lead_id,
                             "duration_seconds": duration if duration > 0 else (existing_dur or 0),
+                        })
+
+                    has_recording = bool(existing_rec_url and existing_rec_url.strip()) or url_added
+                    if lead_backfilled and has_recording:
+                        pending_pin_notifications.append({
+                            "account_id": account_id,
+                            "external_call_id": note_id,
+                            "lead_id": cand_lead_id,
                         })
 
                     if row_updated:
@@ -464,6 +484,17 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                             )
                 except Exception as notify_err:
                     logger.debug(f"Account #{account_id}: call_ingested pg_notify skipped: {notify_err}")
+
+            if pending_pin_notifications:
+                try:
+                    async with session.begin_nested():
+                        for payload in pending_pin_notifications:
+                            await session.execute(
+                                text("SELECT pg_notify('call_pin_candidate', :p)"),
+                                {"p": json.dumps(payload)},
+                            )
+                except Exception as notify_err:
+                    logger.debug(f"Account #{account_id}: call_pin_candidate pg_notify skipped: {notify_err}")
 
             if is_backfill:
                 await session.execute(

@@ -1,6 +1,6 @@
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Pin } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Loader2, Pin } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
@@ -17,15 +17,104 @@ export default function CallPinsPage() {
   const isUz = lang === 'uz';
 
   const { effectiveAccountId } = useFilterContext();
-  const storedAccountId = Number(localStorage.getItem('active_account_id')) || 1;
-  const accountId = params.accountId ? parseInt(params.accountId, 10) : (effectiveAccountId || storedAccountId);
+  const hasRouteParam = params.accountId !== undefined;
+  const parsedRouteId =
+    hasRouteParam && /^\d+$/.test(params.accountId || '') ? Number(params.accountId) : null;
+  const isInvalidRouteAccountId =
+    hasRouteParam && (parsedRouteId === null || !Number.isInteger(parsedRouteId) || parsedRouteId <= 0);
 
   const accountsQuery = useQuery({
     queryKey: ['sidebar-accounts', role],
     queryFn: () => (role === 'admin' ? adminApi.listAccounts() : py2Api.accounts()),
-    enabled: !!role,
+    enabled: !!role && !isInvalidRouteAccountId,
     staleTime: 60_000,
   });
+
+  const storedAccountRaw = Number(localStorage.getItem('active_account_id'));
+  const storedAccountId =
+    Number.isInteger(storedAccountRaw) && storedAccountRaw > 0 ? storedAccountRaw : null;
+
+  const accountId: number | null = isInvalidRouteAccountId
+    ? null
+    : hasRouteParam
+      ? parsedRouteId
+      : role === 'admin'
+        ? (effectiveAccountId || storedAccountId)
+        : accountsQuery.data
+          ? (
+              (effectiveAccountId && accountsQuery.data.some((a: any) => a.id === effectiveAccountId)
+                ? effectiveAccountId
+                : null) ??
+              (storedAccountId && accountsQuery.data.some((a: any) => a.id === storedAccountId)
+                ? storedAccountId
+                : null) ??
+              accountsQuery.data[0]?.id ??
+              null
+            )
+          : null;
+
+  if (isInvalidRouteAccountId) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center p-6">
+        <div className="max-w-md w-full ui-card p-8 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-rose-500/10 text-rose-500 mx-auto flex items-center justify-center mb-4">
+            <AlertCircle size={28} />
+          </div>
+          <h2 className="text-xl font-semibold text-slate-900 dark:text-white mb-2">
+            {isUz ? 'Noto‘g‘ri hisob identifikatori' : 'Некорректный ID аккаунта'}
+          </h2>
+          <p className="text-[13px] text-slate-500 dark:text-slate-400 mb-6">
+            {isUz
+              ? 'Havoladagi accountId musbat butun son bo‘lishi kerak.'
+              : 'Параметр accountId в адресе должен быть положительным целым числом.'}
+          </p>
+          <button
+            onClick={() => navigate('/bi')}
+            className="w-full h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-[13px] font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+          >
+            <ArrowLeft size={16} />
+            <span>{isUz ? 'Tahlil bo‘limiga qaytish' : 'Перейти в Аналитику продаж'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (role !== 'admin' && accountsQuery.isLoading) {
+    return (
+      <div className="min-h-[70vh] flex flex-col items-center justify-center gap-3 text-slate-400">
+        <Loader2 size={24} className="animate-spin text-indigo-600" />
+        <span className="text-[13px]">{isUz ? 'Yuklanmoqda...' : 'Загрузка...'}</span>
+      </div>
+    );
+  }
+
+  if (accountId === null) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center p-6">
+        <div className="max-w-md w-full ui-card p-8 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-slate-500/10 text-slate-500 mx-auto flex items-center justify-center mb-4">
+            <Pin size={28} />
+          </div>
+          <h2 className="text-xl font-semibold text-slate-900 dark:text-white mb-2">
+            {isUz ? 'Hisob topilmadi' : 'Аккаунт не найден'}
+          </h2>
+          <p className="text-[13px] text-slate-500 dark:text-slate-400 mb-6">
+            {isUz
+              ? 'Sizda faol AmoCRM hisobi tanlanmagan.'
+              : 'Нет доступного аккаунта AmoCRM для отображения итогов звонков.'}
+          </p>
+          <button
+            onClick={() => navigate('/bi')}
+            className="w-full h-10 px-4 bg-indigo-600 hover:bg-indigo-700 text-white text-[13px] font-medium rounded-lg transition-colors cursor-pointer inline-flex items-center justify-center gap-2"
+          >
+            <ArrowLeft size={16} />
+            <span>{isUz ? 'Tahlil bo‘limiga qaytish' : 'Перейти в Аналитику продаж'}</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const currentAcc = accountsQuery.data?.find((a: any) => a.id === accountId);
   const vis = resolveModuleVisibility(role, currentAcc, 'callPins', true);
