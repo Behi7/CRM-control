@@ -17,6 +17,7 @@ from app.modules.transcription.client import (
     close_transcription_http_client,
     fetch_audio_bytes,
     get_audio_duration_seconds,
+    identify_manager_speaker_with_decision2,
     normalize_gemini_model,
     transcribe_with_flash,
     transcribe_with_gemini_transcribe,
@@ -370,6 +371,24 @@ async def process_transcript(
             )
 
         segments, speaker_map = map_speakers_to_roles(raw_segments, call_row["call_direction"])
+        if not use_flash:
+            non_ivr_speakers = {
+                str(s.get("speakerRaw") or "")
+                for s in segments
+                if s.get("role") != "ivr" and s.get("speakerRaw")
+            }
+            if len(non_ivr_speakers) >= 2:
+                chosen_mgr = await identify_manager_speaker_with_decision2(
+                    segments,
+                    api_key=api_key,
+                    call_direction=call_row["call_direction"],
+                )
+                if chosen_mgr:
+                    segments, speaker_map = map_speakers_to_roles(
+                        raw_segments,
+                        call_row["call_direction"],
+                        manager_speaker_override=chosen_mgr,
+                    )
         metrics = compute_speech_metrics(segments, eff_dur, diarization_skipped=diarization_skipped)
         raw_text = format_transcript_text(segments)
 

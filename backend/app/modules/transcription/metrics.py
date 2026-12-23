@@ -126,6 +126,7 @@ def is_ivr_text(text: str) -> bool:
 def map_speakers_to_roles(
     raw_segments: List[Dict[str, Any]],
     call_direction: Optional[str] = None,
+    manager_speaker_override: Optional[str] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str]]:
     """
     Maps raw speaker labels (spk:0, spk:1, ...) to 'ivr' | 'manager' | 'client'.
@@ -168,7 +169,10 @@ def map_speakers_to_roles(
         return segments, speaker_map
 
     # 2. If all non-IVR segments already carry valid manager/client roles (e.g. Flash prompt output)
-    if all(segments[i].get("role") in ("manager", "client") for i in non_ivr_indices):
+    #    Skip this fast path when an explicit manager_speaker_override is requested.
+    if not manager_speaker_override and all(
+        segments[i].get("role") in ("manager", "client") for i in non_ivr_indices
+    ):
         speaker_map: Dict[str, str] = {}
         for i in ivr_indices:
             segments[i]["role"] = "ivr"
@@ -217,34 +221,37 @@ def map_speakers_to_roles(
         if spk not in ordered_speakers:
             ordered_speakers.append(spk)
 
-    # 4. Score non-IVR speakers for manager role
-    scores: Dict[str, int] = {spk: 0 for spk in ordered_speakers}
-    for i in non_ivr_indices:
-        seg = segments[i]
-        norm = _normalize_text(seg["text"])
-        spk = seg["speakerRaw"]
-        for hint in _MANAGER_HINTS:
-            if hint in norm:
-                scores[spk] += 2
-        for hint in _CLIENT_HINTS:
-            if hint in norm:
-                scores[spk] -= 2
-        # Greeting questions early in call suggest manager
-        if "?" in seg["text"] and any(w in norm for w in ("qanday", "qaysi", "nima", "как", "чем", "какой")):
-            scores[spk] += 1
-
-    # Fallback / tie-break based on call_direction:
-    # in -> first real answerer = manager; out -> first speaker = manager
-    first_real_spk = ordered_speakers[0]
-    best_score = max(scores.values())
-    top_candidates = [spk for spk, sc in scores.items() if sc == best_score]
-
-    if len(ordered_speakers) == 1:
-        manager_spk = ordered_speakers[0]
-    elif len(top_candidates) == 1 and best_score > 0:
-        manager_spk = top_candidates[0]
+    if manager_speaker_override and manager_speaker_override in ordered_speakers:
+        manager_spk = manager_speaker_override
     else:
-        manager_spk = first_real_spk if (is_inbound or dir_norm.startswith("out") or not dir_norm) else first_real_spk
+        # 4. Score non-IVR speakers for manager role
+        scores: Dict[str, int] = {spk: 0 for spk in ordered_speakers}
+        for i in non_ivr_indices:
+            seg = segments[i]
+            norm = _normalize_text(seg["text"])
+            spk = seg["speakerRaw"]
+            for hint in _MANAGER_HINTS:
+                if hint in norm:
+                    scores[spk] += 2
+            for hint in _CLIENT_HINTS:
+                if hint in norm:
+                    scores[spk] -= 2
+            # Greeting questions early in call suggest manager
+            if "?" in seg["text"] and any(w in norm for w in ("qanday", "qaysi", "nima", "как", "чем", "какой")):
+                scores[spk] += 1
+
+        # Fallback / tie-break based on call_direction:
+        # in -> first real answerer = manager; out -> first speaker = manager
+        first_real_spk = ordered_speakers[0]
+        best_score = max(scores.values())
+        top_candidates = [spk for spk, sc in scores.items() if sc == best_score]
+
+        if len(ordered_speakers) == 1:
+            manager_spk = ordered_speakers[0]
+        elif len(top_candidates) == 1 and best_score > 0:
+            manager_spk = top_candidates[0]
+        else:
+            manager_spk = first_real_spk if (is_inbound or dir_norm.startswith("out") or not dir_norm) else first_real_spk
 
     speaker_map = {}
     for spk in ordered_speakers:
@@ -370,3 +377,24 @@ def format_transcript_text(segments: List[Dict[str, Any]]) -> str:
         if text:
             lines.append(f"[{mm:02d}:{ss:02d}] {role}: {text}")
     return "\n".join(lines)
+
+
+def reassign_roles_and_metrics(
+    segments: List[Dict[str, Any]],
+    manager_spk: str,
+    total_duration_sec: Optional[float],
+    diarization_skipped: bool = False,
+) -> Tuple[List[Dict[str, Any]], Dict[str, str], str, Dict[str, Any]]:
+    """Re-applies speaker roles for an explicit manager speaker label and recomputes text & metrics."""
+    updated_segments, speaker_map = map_speakers_to_roles(
+        segments,
+        call_direction=None,
+        manager_speaker_override=manager_spk,
+    )
+    raw_text = format_transcript_text(updated_segments)
+    speech_metrics = compute_speech_metrics(
+        updated_segments,
+        total_duration_sec,
+        diarization_skipped=diarization_skipped,
+    )
+    return updated_segments, speaker_map, raw_text, speech_metrics

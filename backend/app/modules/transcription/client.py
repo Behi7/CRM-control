@@ -15,6 +15,7 @@ from app.modules.transcription.metrics import parse_offset_seconds
 logger = logging.getLogger("TranscriptionClient")
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+GEMINI_DECISIONS_URL = "https://generativelanguage.googleapis.com/v1beta/decisions"
 MAX_AUDIO_BYTES = 15 * 1024 * 1024
 MAX_RETRIES = 3
 
@@ -438,3 +439,97 @@ async def transcribe_with_flash(
         })
 
     return raw_segments, detected_lang, clean_model
+
+
+async def identify_manager_speaker_with_decision2(
+    segments: List[Dict[str, Any]],
+    api_key: str,
+    call_direction: Optional[str] = None,
+    model: str = "gemini-decision-2",
+) -> Optional[str]:
+    """
+    Uses gemini-decision-2 to semantically identify which raw speaker label is the company's
+    sales manager/representative. Returns None on insufficient speakers or any API/parse error.
+    """
+    ordered_speakers: List[str] = []
+    lines: List[str] = []
+    total_chars = 0
+
+    for seg in segments:
+        if str(seg.get("role") or "") == "ivr":
+            continue
+        spk = str(seg.get("speakerRaw") or "").strip()
+        txt = str(seg.get("text") or "").strip()
+        if not spk or not txt:
+            continue
+        if spk not in ordered_speakers:
+            ordered_speakers.append(spk)
+        if len(lines) < 35 and total_chars < 6000:
+            start = int(max(0.0, parse_offset_seconds(seg.get("startSec"))))
+            mm, ss = divmod(start, 60)
+            line = f"[{mm:02d}:{ss:02d}] {spk}: {txt}"
+            if total_chars + len(line) > 6000:
+                remaining = max(0, 6000 - total_chars)
+                if remaining > 20:
+                    lines.append(line[:remaining])
+                    total_chars = 6000
+                continue
+            lines.append(line)
+            total_chars += len(line) + 1
+
+    if len(ordered_speakers) < 2 or not lines:
+        return None
+
+    clean_model = normalize_gemini_model(model, "gemini-decision-2")
+    dir_label = (call_direction or "unknown").strip().lower() or "unknown"
+    criteria = {
+        spk: f"Speaker label {spk} is the sales manager/company representative."
+        for spk in ordered_speakers
+    }
+    payload = {
+        "model": clean_model,
+        "input": f"Call direction: {dir_label}\nTranscript:\n" + "\n".join(lines),
+        "questions": {
+            "manager_speaker": {
+                "type": "choice",
+                "instructions": (
+                    "Which speaker label is the company's sales manager or representative "
+                    "(the one offering products/tours/prices, explaining conditions, handling "
+                    "objections, asking qualifying questions, or proposing next steps)?"
+                ),
+                "criteria": criteria,
+            }
+        },
+    }
+
+    try:
+        await acquire_gemini_slot()
+        client = _get_http_client()
+        resp = await client.post(
+            GEMINI_DECISIONS_URL,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            json=payload,
+            timeout=15.0,
+        )
+        if resp.status_code >= 400:
+            logger.warning(f"Decision-2 HTTP {resp.status_code}: {resp.text[:300]}")
+            return None
+        data = resp.json()
+        ans = ((data.get("answers") or {}).get("manager_speaker")) or {}
+        choice = str(ans.get("choice") or "").strip()
+        confidence = float(ans.get("confidence", 0.0))
+        if choice in ordered_speakers and confidence >= 0.55:
+            logger.info(
+                f"Decision-2 selected manager speaker={choice} (confidence={confidence:.2f}, dir={dir_label})"
+            )
+            return choice
+        logger.info(
+            f"Decision-2 low confidence or invalid choice: choice={choice!r}, confidence={confidence:.2f}"
+        )
+        return None
+    except Exception as exc:
+        logger.warning(f"Decision-2 speaker identification fallback to heuristic: {exc}")
+        return None
