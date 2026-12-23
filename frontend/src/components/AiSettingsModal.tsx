@@ -493,8 +493,6 @@ export default function AiSettingsModal({
                       onMinDurationSecChange={setTranscriptionMinDurationSec}
                       maxDurationSec={transcriptionMaxDurationSec}
                       onMaxDurationSecChange={setTranscriptionMaxDurationSec}
-                      maxDiarizationSec={transcriptionMaxDiarizationSec}
-                      onMaxDiarizationSecChange={setTranscriptionMaxDiarizationSec}
                       disabledPipelineIds={transcriptionDisabledPipelineIds}
                       onDisabledPipelineIdsChange={setTranscriptionDisabledPipelineIds}
                       pipelines={pipelines}

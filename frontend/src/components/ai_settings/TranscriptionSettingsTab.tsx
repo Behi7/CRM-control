@@ -16,8 +16,6 @@ export interface TranscriptionSettingsTabProps {
   onMinDurationSecChange: (v: number) => void;
   maxDurationSec: number;
   onMaxDurationSecChange: (v: number) => void;
-  maxDiarizationSec: number;
-  onMaxDiarizationSecChange: (v: number) => void;
   disabledPipelineIds: number[];
   onDisabledPipelineIdsChange: (ids: number[]) => void;
   pipelines: Array<{ id: number; name: string }>;
@@ -39,6 +37,12 @@ export interface TranscriptionSettingsTabProps {
 const LANGUAGE_OPTIONS = [
   { code: 'ru-RU', label: 'Русский (ru-RU)' },
   { code: 'uz-UZ', label: "O'zbekcha (uz-UZ)" },
+];
+
+const MODEL_SUGGESTIONS = [
+  'gemini-transcribe-1',
+  'gemini-3.8-flash',
+  'gemini-3.5-transcribe',
 ];
 
 export function parseCustomVocabulary(raw: string): string[] {
@@ -83,8 +87,6 @@ export default function TranscriptionSettingsTab({
   onMinDurationSecChange,
   maxDurationSec,
   onMaxDurationSecChange,
-  maxDiarizationSec,
-  onMaxDiarizationSecChange,
   disabledPipelineIds,
   onDisabledPipelineIdsChange,
   pipelines,
@@ -181,33 +183,49 @@ export default function TranscriptionSettingsTab({
 
       {/* Models, Mode & Languages */}
       <div className="ui-card p-5 space-y-4">
+        <datalist id="transcription-model-suggestions">
+          {MODEL_SUGGESTIONS.map((m) => (
+            <option key={m} value={m} />
+          ))}
+        </datalist>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isUz ? 'Asosiy model' : 'Основная модель'}
             </label>
-            <select
+            <input
+              type="text"
+              list="transcription-model-suggestions"
               value={model}
               onChange={(e) => onModelChange(e.target.value)}
+              placeholder="gemini-transcribe-1"
               className="ui-control w-full px-3 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-            >
-              <option value="gemini-transcribe-1">gemini-transcribe-1</option>
-              <option value="gemini-3.8-flash">gemini-3.8-flash</option>
-            </select>
+            />
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+              {isUz
+                ? "Yangi qo'ng'iroqlar uchun avtomatik ishlatiladi."
+                : 'Используется автоматически для новых звонков.'}
+            </p>
           </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               {isUz ? 'Qayta transkripsiya modeli' : 'Модель перетранскрипции'}
             </label>
-            <select
+            <input
+              type="text"
+              list="transcription-model-suggestions"
               value={retranscribeModel}
               onChange={(e) => onRetranscribeModelChange(e.target.value)}
+              placeholder="gemini-3.8-flash"
               className="ui-control w-full px-3 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-            >
-              <option value="gemini-3.8-flash">gemini-3.8-flash</option>
-              <option value="gemini-transcribe-1">gemini-transcribe-1</option>
-            </select>
+            />
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+              {isUz
+                ? "Faqat qo'ng'iroq kartasidagi qo'lda qayta ishlash tugmasi uchun."
+                : 'Только для ручной кнопки в карточке звонка.'}
+            </p>
           </div>
 
           <div>
@@ -222,6 +240,11 @@ export default function TranscriptionSettingsTab({
               <option value="VERBATIM">VERBATIM (дословно)</option>
               <option value="SMART">SMART (умная очистка)</option>
             </select>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+              {isUz
+                ? "SMART parazit so'zlarni olib tashlaydi, lekin rollar va taymkodlarni o'chiradi. Qo'ng'iroqlar uchun VERBATIM yaxshiroq."
+                : 'SMART убирает слова-паразиты, но отключает роли и таймкоды. Для звонков лучше VERBATIM.'}
+            </p>
           </div>
         </div>
 
@@ -251,46 +274,40 @@ export default function TranscriptionSettingsTab({
         </div>
 
         {/* Duration limits */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4 border-t border-slate-200/80 dark:border-slate-800">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isUz ? 'Min. davomiylik (sek)' : 'Мин. длительность (сек)'}
-            </label>
-            <input
-              type="number"
-              min={1}
-              max={3600}
-              value={minDurationSec}
-              onChange={(e) => onMinDurationSecChange(Number(e.target.value))}
-              className="ui-control w-full px-3 tabular-nums focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-            />
+        <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {isUz ? 'Min. davomiylik (sek)' : 'Мин. длительность (сек)'}
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={3600}
+                value={minDurationSec}
+                onChange={(e) => onMinDurationSecChange(Number(e.target.value))}
+                className="ui-control w-full px-3 tabular-nums focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {isUz ? 'Maks. davomiylik (sek)' : 'Макс. длительность (сек)'}
+              </label>
+              <input
+                type="number"
+                min={10}
+                max={7200}
+                value={maxDurationSec}
+                onChange={(e) => onMaxDurationSecChange(Number(e.target.value))}
+                className="ui-control w-full px-3 tabular-nums focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isUz ? 'Maks. davomiylik (sek)' : 'Макс. длительность (сек)'}
-            </label>
-            <input
-              type="number"
-              min={10}
-              max={7200}
-              value={maxDurationSec}
-              onChange={(e) => onMaxDurationSecChange(Number(e.target.value))}
-              className="ui-control w-full px-3 tabular-nums focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isUz ? 'Maks. diarizatsiya (sek)' : 'Макс. диаризация (сек)'}
-            </label>
-            <input
-              type="number"
-              min={0}
-              max={7200}
-              value={maxDiarizationSec}
-              onChange={(e) => onMaxDiarizationSecChange(Number(e.target.value))}
-              className="ui-control w-full px-3 tabular-nums focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-            />
-          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {isUz
+              ? "Min. dan qisqa va maks. dan uzun qo'ng'iroqlar o'tkazib yuboriladi."
+              : 'Короче мин. и длиннее макс. пропускаются, чтобы не тратить токены.'}
+          </p>
         </div>
 
         {/* Pipeline exclusions */}
