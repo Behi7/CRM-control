@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  Bot,
   Check,
   Clock,
   Copy,
+  Headphones,
   Loader2,
   Pause,
   PhoneIncoming,
@@ -22,16 +24,9 @@ import {
 import { useAuth } from '../../../auth/AuthContext';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ModalPortal from '../../../shared/components/ModalPortal';
-import {
-  transcriptionApi,
-  type SpeechMetrics,
-  type TranscriptSegment,
-} from '../api/transcriptionApi';
-import {
-  formatCallDate,
-  formatDuration,
-  TranscriptStatusBadge,
-} from './TranscriptsTable';
+import { transcriptionApi, type TranscriptSegment } from '../api/transcriptionApi';
+import TranscriptMetricsCards from './TranscriptMetricsCards';
+import { formatCallDate, formatDuration, TranscriptStatusBadge } from './TranscriptsTable';
 
 interface TranscriptViewerProps {
   accountId: number;
@@ -48,40 +43,12 @@ function formatMmSs(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-function getRoleMeta(role: string, isUz: boolean) {
+function getRoleLabel(role: string, isUz: boolean): string {
   const norm = (role || '').toLowerCase();
-  if (norm === 'manager') {
-    return {
-      label: isUz ? 'Menejer' : 'Менеджер',
-      badge: 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-200/80 dark:border-indigo-800/60',
-      activeRing: 'border-indigo-400 dark:border-indigo-500 bg-indigo-50/70 dark:bg-indigo-950/40',
-    };
-  }
-  if (norm === 'client') {
-    return {
-      label: isUz ? 'Mijoz' : 'Клиент',
-      badge: 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/60',
-      activeRing: 'border-emerald-400 dark:border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/35',
-    };
-  }
-  if (norm === 'ivr') {
-    return {
-      label: 'IVR',
-      badge: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/60',
-      activeRing: 'border-amber-400 dark:border-amber-500 bg-amber-50/70 dark:bg-amber-950/35',
-    };
-  }
-  return {
-    label: role || (isUz ? 'Spiker' : 'Спикер'),
-    badge: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700',
-    activeRing: 'border-indigo-400 dark:border-indigo-500 bg-slate-100 dark:bg-slate-800/80',
-  };
-}
-
-function pct(val?: number | null): string {
-  if (val === null || val === undefined || Number.isNaN(val)) return '—';
-  const normalized = val <= 1 ? val * 100 : val;
-  return `${Math.round(normalized)}%`;
+  if (norm === 'manager') return isUz ? 'Menejer' : 'Менеджер';
+  if (norm === 'client') return isUz ? 'Mijoz' : 'Клиент';
+  if (norm === 'ivr') return 'IVR';
+  return role || (isUz ? 'Spiker' : 'Спикер');
 }
 
 function renderHighlighted(text: string, needle: string) {
@@ -100,48 +67,6 @@ function renderHighlighted(text: string, needle: string) {
   );
 }
 
-function MetricsStrip({ metrics, isUz }: { metrics: SpeechMetrics; isUz: boolean }) {
-  const items: Array<{ label: string; value: string }> = [
-    {
-      label: isUz ? 'Menejer / Mijoz' : 'Менеджер / Клиент',
-      value: `${pct(metrics.talkRatioManager)} / ${pct(metrics.talkRatioClient)}`,
-    },
-    { label: isUz ? 'Jimlik' : 'Тишина', value: pct(metrics.silenceRatio) },
-    {
-      label: isUz ? 'Pauzalar (soni / maks)' : 'Паузы (кол-во / макс)',
-      value: `${metrics.pauseCount ?? '—'} / ${metrics.maxPauseSec != null ? `${metrics.maxPauseSec.toFixed(1)}с` : '—'}`,
-    },
-    {
-      label: isUz ? 'Ustma-ustlik' : 'Наложения',
-      value: `${metrics.overlapCount ?? '—'}${metrics.overlapSec != null ? ` (${metrics.overlapSec.toFixed(1)}с)` : ''}`,
-    },
-    {
-      label: isUz ? "Tezlik (so'z/sek)" : 'Темп (сл/сек)',
-      value: `${metrics.wpsManager != null ? metrics.wpsManager.toFixed(1) : '—'} / ${metrics.wpsClient != null ? metrics.wpsClient.toFixed(1) : '—'}`,
-    },
-    {
-      label: 'IVR',
-      value: metrics.ivrSec != null ? `${Math.round(metrics.ivrSec)}с` : '—',
-    },
-  ];
-
-  return (
-    <div className="px-5 py-2.5 bg-slate-50/80 dark:bg-slate-800/40 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center gap-x-5 gap-y-2">
-      {items.map((m) => (
-        <div key={m.label} className="flex items-center gap-1.5 text-[11px]">
-          <span className="text-slate-500 dark:text-slate-400">{m.label}:</span>
-          <span className="font-semibold text-slate-800 dark:text-slate-200 tabular-nums">{m.value}</span>
-        </div>
-      ))}
-      {metrics.diarizationSkipped && (
-        <span className="px-2 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 text-[10px] font-medium">
-          {isUz ? 'Diarizatsiya o‘tkazildi' : 'Без диаризации'}
-        </span>
-      )}
-    </div>
-  );
-}
-
 export default function TranscriptViewer({
   accountId,
   transcriptId,
@@ -155,6 +80,7 @@ export default function TranscriptViewer({
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pendingSeekRef = useRef<number | null>(null);
+  const segRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -182,6 +108,7 @@ export default function TranscriptViewer({
 
   useEffect(() => {
     pendingSeekRef.current = null;
+    segRefs.current.clear();
     setIsPlaying(false);
     setCurrentTime(0);
     setAudioDuration(0);
@@ -202,7 +129,7 @@ export default function TranscriptViewer({
       qc.invalidateQueries({ queryKey: ['transcription-calls', accountId] });
       setActionMsg({
         type: 'ok',
-        text: isUz ? 'Qayta transkripsiya boshlandi / yakunlandi' : 'Транскрипт обновлён',
+        text: isUz ? 'Qayta transkripsiya yakunlandi' : 'Транскрипт обновлён',
       });
       setTimeout(() => setActionMsg(null), 3500);
     },
@@ -218,9 +145,16 @@ export default function TranscriptViewer({
 
   const activeSegIndex = useMemo(() => {
     if (!segments.length) return -1;
-    const idx = segments.findIndex((s) => currentTime >= s.startSec && currentTime < s.endSec + 0.15);
-    return idx;
+    return segments.findIndex((s) => currentTime >= s.startSec && currentTime < s.endSec + 0.15);
   }, [segments, currentTime]);
+
+  useEffect(() => {
+    if (!isPlaying || activeSegIndex < 0) return;
+    const node = segRefs.current.get(activeSegIndex);
+    if (node) {
+      node.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
+  }, [isPlaying, activeSegIndex]);
 
   const filteredSegments = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -254,7 +188,7 @@ export default function TranscriptViewer({
   const handleCopyAll = async () => {
     const text = segments.length
       ? segments
-          .map((s) => `[${formatMmSs(s.startSec)}] ${getRoleMeta(s.role, isUz).label}: ${s.text}`)
+          .map((s) => `[${formatMmSs(s.startSec)}] ${getRoleLabel(s.role, isUz)}: ${s.text}`)
           .join('\n')
       : detail?.rawText || '';
     if (!text) return;
@@ -272,25 +206,27 @@ export default function TranscriptViewer({
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-hidden"
+        className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-hidden"
         onClick={onClose}
       >
         <div
-          className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-4xl h-[90vh] max-h-[860px] flex flex-col border border-slate-200/80 dark:border-slate-800 overflow-hidden"
+          className="bg-white dark:bg-slate-900 rounded-2xl shadow-2xl w-full max-w-6xl h-[92vh] max-h-[920px] flex flex-col border border-slate-200/80 dark:border-slate-800 overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
           {/* Header */}
-          <div className="px-5 py-3.5 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200/80 dark:border-slate-800 flex items-start justify-between gap-3 shrink-0">
+          <div className="px-6 py-4 bg-slate-50/70 dark:bg-slate-800/40 border-b border-slate-200/80 dark:border-slate-800 flex items-start justify-between gap-4 shrink-0">
             <div className="min-w-0 space-y-1">
               <div className="flex items-center flex-wrap gap-2">
-                <span className="font-semibold text-sm text-slate-900 dark:text-slate-100 tabular-nums">
+                <span className="font-semibold text-base text-slate-900 dark:text-slate-100 tabular-nums">
                   {detail?.phone || (isUz ? "Qo'ng'iroq" : 'Звонок')}
                 </span>
                 {detail && <TranscriptStatusBadge status={detail.status} lang={lang} />}
                 {detail?.callDirection && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
                     {detail.callDirection === 'in' ? <PhoneIncoming size={11} /> : <PhoneOutgoing size={11} />}
-                    {detail.callDirection === 'in' ? (isUz ? 'Kiruvchi' : 'Входящий') : (isUz ? 'Chiquvchi' : 'Исходящий')}
+                    {detail.callDirection === 'in'
+                      ? isUz ? 'Kiruvchi' : 'Входящий'
+                      : isUz ? 'Chiquvchi' : 'Исходящий'}
                   </span>
                 )}
                 {detail?.detectedLanguage && (
@@ -304,23 +240,23 @@ export default function TranscriptViewer({
                   </span>
                 )}
               </div>
-              <div className="flex items-center flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="flex items-center flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                 {detail?.managerName && (
                   <span className="inline-flex items-center gap-1">
-                    <User size={11} />
+                    <User size={12} />
                     {detail.managerName}
                   </span>
                 )}
                 {detail?.callDate && (
                   <span className="inline-flex items-center gap-1 tabular-nums">
-                    <Clock size={11} />
+                    <Clock size={12} />
                     {formatCallDate(detail.callDate, lang)}
                   </span>
                 )}
                 {detail?.durationSeconds != null && (
                   <span className="tabular-nums">{formatDuration(detail.durationSeconds)}</span>
                 )}
-                {detail?.leadName && <span className="truncate max-w-[240px]">{detail.leadName}</span>}
+                {detail?.leadName && <span className="truncate max-w-[320px]">{detail.leadName}</span>}
               </div>
             </div>
 
@@ -330,7 +266,7 @@ export default function TranscriptViewer({
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
               aria-label="Close"
             >
-              <X size={18} />
+              <X size={20} />
             </button>
           </div>
 
@@ -349,9 +285,9 @@ export default function TranscriptViewer({
           ) : (
             <>
               {/* Audio Player */}
-              <div className="px-5 py-3 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
+              <div className="px-6 py-3 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
                 {detail.recordingUrl ? (
-                  <div className="flex flex-wrap items-center gap-2.5">
+                  <div className="flex flex-wrap items-center gap-3">
                     <audio
                       ref={audioRef}
                       src={detail.recordingUrl}
@@ -374,33 +310,34 @@ export default function TranscriptViewer({
                     <button
                       type="button"
                       onClick={togglePlay}
-                      className="w-9 h-9 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                      className="w-10 h-10 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer shadow-sm"
                       aria-label={isPlaying ? 'Pause' : 'Play'}
                     >
-                      {isPlaying ? <Pause size={16} /> : <Play size={16} className="ml-0.5" />}
+                      {isPlaying ? <Pause size={17} /> : <Play size={17} className="ml-0.5" />}
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => seekTo(currentTime - 5)}
-                      className="h-8 px-2 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-0.5 cursor-pointer"
-                      title="-5s"
-                    >
-                      <RotateCcw size={13} />
-                      <span>5с</span>
-                    </button>
+                    <div className="inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => seekTo(currentTime - 5)}
+                        className="h-8 px-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                        title="-5s"
+                      >
+                        <RotateCcw size={13} />
+                        <span>5с</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => seekTo(currentTime + 5)}
+                        className="h-8 px-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+                        title="+5s"
+                      >
+                        <span>5с</span>
+                        <RotateCw size={13} />
+                      </button>
+                    </div>
 
-                    <button
-                      type="button"
-                      onClick={() => seekTo(currentTime + 5)}
-                      className="h-8 px-2 rounded-lg text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-0.5 cursor-pointer"
-                      title="+5s"
-                    >
-                      <span>5с</span>
-                      <RotateCw size={13} />
-                    </button>
-
-                    <span className="text-[11px] tabular-nums text-slate-600 dark:text-slate-300 w-10 text-right shrink-0">
+                    <span className="text-xs tabular-nums text-slate-600 dark:text-slate-300 w-11 text-right shrink-0">
                       {formatMmSs(currentTime)}
                     </span>
 
@@ -411,10 +348,10 @@ export default function TranscriptViewer({
                       step={0.1}
                       value={Math.min(currentTime, totalDur || 1)}
                       onChange={(e) => seekTo(Number(e.target.value))}
-                      className="flex-1 min-w-[120px] accent-indigo-600 cursor-pointer"
+                      className="flex-1 min-w-[140px] accent-indigo-600 cursor-pointer"
                     />
 
-                    <span className="text-[11px] tabular-nums text-slate-500 dark:text-slate-400 w-10 shrink-0">
+                    <span className="text-xs tabular-nums text-slate-500 dark:text-slate-400 w-11 shrink-0">
                       {formatMmSs(totalDur)}
                     </span>
 
@@ -424,7 +361,7 @@ export default function TranscriptViewer({
                           key={sp}
                           type="button"
                           onClick={() => setSpeed(sp)}
-                          className={`h-6 px-1.5 rounded text-[11px] font-medium tabular-nums cursor-pointer transition-colors ${
+                          className={`h-7 px-2 rounded-md text-xs font-medium tabular-nums cursor-pointer transition-colors ${
                             speed === sp
                               ? 'bg-indigo-600 text-white'
                               : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
@@ -443,12 +380,14 @@ export default function TranscriptViewer({
                 )}
               </div>
 
-              {/* Speech Metrics Strip */}
-              {detail.speechMetrics && <MetricsStrip metrics={detail.speechMetrics} isUz={isUz} />}
+              {/* Dedicated Speech Metrics Cards */}
+              {detail.speechMetrics && (
+                <TranscriptMetricsCards metrics={detail.speechMetrics} isUz={isUz} />
+              )}
 
-              {/* Search & Copy Toolbar */}
-              <div className="px-5 py-2.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
-                <div className="relative flex-1 min-w-[200px] max-w-md">
+              {/* Search, Copy & Legend Toolbar */}
+              <div className="px-6 py-2.5 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-3 shrink-0">
+                <div className="relative flex-1 min-w-[220px] max-w-md">
                   <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                   <input
                     type="text"
@@ -468,6 +407,17 @@ export default function TranscriptViewer({
                   )}
                 </div>
 
+                <div className="hidden md:flex items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span>← {isUz ? 'Mijoz' : 'Клиент'}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>{isUz ? 'Menejer' : 'Менеджер'} →</span>
+                    <span className="w-2 h-2 rounded-full bg-indigo-500" />
+                  </span>
+                </div>
+
                 <div className="flex items-center gap-2">
                   {searchQuery && segments.length > 0 && (
                     <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
@@ -481,75 +431,144 @@ export default function TranscriptViewer({
                     className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                   >
                     {copied ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
-                    <span>{copied ? (isUz ? 'Nusxalandi' : 'Скопировано') : (isUz ? 'Nusxa olish' : 'Копировать')}</span>
+                    <span>
+                      {copied
+                        ? isUz ? 'Nusxalandi' : 'Скопировано'
+                        : isUz ? 'Nusxa olish' : 'Копировать'}
+                    </span>
                   </button>
                 </div>
               </div>
 
-              {/* Diarized Transcript Body */}
-              <div className="flex-1 overflow-y-auto p-5 space-y-2.5 bg-slate-50/40 dark:bg-slate-950/30">
+              {/* Messenger / Chat-bubble Transcript Body */}
+              <div className="flex-1 overflow-y-auto px-5 sm:px-8 py-5 space-y-3 bg-slate-100/60 dark:bg-slate-950/50">
                 {detail.errorMessage && (
-                  <div className="p-3 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
+                  <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2">
                     <AlertCircle size={15} className="shrink-0 mt-0.5" />
                     <span>{detail.errorMessage}</span>
                   </div>
                 )}
 
                 {detail.skipReason && !detail.errorMessage && (
-                  <div className="p-3 rounded-lg bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
+                  <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300">
                     {detail.skipReason}
                   </div>
                 )}
 
                 {filteredSegments.length > 0 ? (
                   filteredSegments.map(({ seg, origIdx }) => {
-                    const meta = getRoleMeta(seg.role, isUz);
+                    const normRole = (seg.role || '').toLowerCase();
                     const isActive = origIdx === activeSegIndex;
-                    return (
-                      <div
-                        key={`${origIdx}-${seg.startSec}`}
-                        className={`p-3 rounded-xl border transition-colors ${
-                          isActive
-                            ? meta.activeRing
-                            : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2 mb-1.5">
-                          <button
-                            type="button"
-                            onClick={() => seekTo(seg.startSec, true)}
-                            disabled={!detail.recordingUrl}
-                            className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 text-[11px] font-mono tabular-nums cursor-pointer disabled:cursor-default transition-colors"
-                            title={isUz ? 'Tinglash' : 'Перейти к этому моменту'}
+                    const label = getRoleLabel(seg.role, isUz);
+                    const setRef = (el: HTMLDivElement | null) => {
+                      if (el) segRefs.current.set(origIdx, el);
+                      else segRefs.current.delete(origIdx);
+                    };
+
+                    if (normRole === 'ivr') {
+                      return (
+                        <div key={`${origIdx}-${seg.startSec}`} ref={setRef} className="flex justify-center py-1">
+                          <div
+                            className={`max-w-[85%] px-3.5 py-1.5 rounded-full border text-xs inline-flex items-center gap-2 transition-all bg-amber-50/80 dark:bg-amber-950/30 border-amber-200/80 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 ${
+                              isActive ? 'ring-2 ring-amber-400/70 shadow-xs' : ''
+                            }`}
                           >
-                            [{formatMmSs(seg.startSec)}]
-                          </button>
-                          <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold border ${meta.badge}`}>
-                            {meta.label}
-                          </span>
+                            <Bot size={13} className="text-amber-600 dark:text-amber-400 shrink-0" />
+                            <button
+                              type="button"
+                              onClick={() => seekTo(seg.startSec, true)}
+                              disabled={!detail.recordingUrl}
+                              className="font-mono text-[11px] text-amber-700 dark:text-amber-300 hover:underline cursor-pointer disabled:cursor-default tabular-nums shrink-0"
+                            >
+                              [{formatMmSs(seg.startSec)}]
+                            </button>
+                            <span className="whitespace-pre-wrap leading-snug">
+                              {renderHighlighted(seg.text, searchQuery)}
+                            </span>
+                          </div>
                         </div>
-                        <p className="text-[13px] leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
-                          {renderHighlighted(seg.text, searchQuery)}
-                        </p>
+                      );
+                    }
+
+                    if (normRole === 'manager') {
+                      return (
+                        <div key={`${origIdx}-${seg.startSec}`} ref={setRef} className="flex justify-end items-end gap-2.5">
+                          <div
+                            className={`max-w-[78%] px-4 py-2.5 rounded-2xl rounded-tr-sm border transition-all bg-indigo-50/90 dark:bg-indigo-950/45 border-indigo-200/70 dark:border-indigo-800/60 shadow-xs ${
+                              isActive ? 'ring-2 ring-indigo-500/60' : ''
+                            }`}
+                          >
+                            <div className="flex items-center justify-end gap-2 mb-1">
+                              <button
+                                type="button"
+                                onClick={() => seekTo(seg.startSec, true)}
+                                disabled={!detail.recordingUrl}
+                                className="px-1.5 py-0.5 rounded bg-indigo-100/80 dark:bg-indigo-900/60 hover:bg-indigo-200 dark:hover:bg-indigo-800 text-indigo-700 dark:text-indigo-300 text-[11px] font-mono tabular-nums cursor-pointer disabled:cursor-default transition-colors"
+                              >
+                                [{formatMmSs(seg.startSec)}]
+                              </button>
+                              <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                                {label}
+                              </span>
+                            </div>
+                            <p className="text-[13.5px] leading-relaxed text-slate-800 dark:text-slate-100 whitespace-pre-wrap">
+                              {renderHighlighted(seg.text, searchQuery)}
+                            </p>
+                          </div>
+                          <div className="w-7 h-7 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-600 dark:text-indigo-300 flex items-center justify-center shrink-0 border border-indigo-200/70 dark:border-indigo-800/60">
+                            <Headphones size={14} />
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    // Client (or fallback speaker) — LEFT bubble
+                    return (
+                      <div key={`${origIdx}-${seg.startSec}`} ref={setRef} className="flex justify-start items-end gap-2.5">
+                        <div className="w-7 h-7 rounded-full bg-emerald-100 dark:bg-emerald-950/70 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0 border border-emerald-200/70 dark:border-emerald-800/60">
+                          <User size={14} />
+                        </div>
+                        <div
+                          className={`max-w-[78%] px-4 py-2.5 rounded-2xl rounded-tl-sm border transition-all bg-white dark:bg-slate-800/90 border-slate-200/80 dark:border-slate-700/80 shadow-xs ${
+                            isActive ? 'ring-2 ring-emerald-500/60' : ''
+                          }`}
+                        >
+                          <div className="flex items-center gap-2 mb-1">
+                            <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                              {label}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => seekTo(seg.startSec, true)}
+                              disabled={!detail.recordingUrl}
+                              className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700/80 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-300 text-[11px] font-mono tabular-nums cursor-pointer disabled:cursor-default transition-colors"
+                            >
+                              [{formatMmSs(seg.startSec)}]
+                            </button>
+                          </div>
+                          <p className="text-[13.5px] leading-relaxed text-slate-800 dark:text-slate-100 whitespace-pre-wrap">
+                            {renderHighlighted(seg.text, searchQuery)}
+                          </p>
+                        </div>
                       </div>
                     );
                   })
                 ) : detail.rawText ? (
-                  <div className="p-4 rounded-xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-[13px] leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
+                  <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-[13.5px] leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap">
                     {renderHighlighted(detail.rawText, searchQuery)}
                   </div>
                 ) : (
-                  <div className="py-12 text-center text-xs text-slate-400">
+                  <div className="py-16 text-center text-xs text-slate-400">
                     {searchQuery
-                      ? (isUz ? 'Mos keladigan qism topilmadi' : 'Совпадений не найдено')
-                      : (isUz ? 'Transkript matni hali mavjud emas' : 'Текст транскрипта отсутствует')}
+                      ? isUz ? 'Mos keladigan qism topilmadi' : 'Совпадений не найдено'
+                      : isUz ? 'Transkript matni hali mavjud emas' : 'Текст транскрипта отсутствует'}
                   </div>
                 )}
               </div>
 
               {/* Admin-only Action Bar */}
               {isAdmin && (
-                <div className="px-5 py-3 border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
+                <div className="px-6 py-3 border-t border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center justify-between gap-2.5 shrink-0">
                   <div className="text-xs min-w-0">
                     {actionMsg ? (
                       <span
@@ -573,7 +592,7 @@ export default function TranscriptViewer({
                       type="button"
                       disabled={retranscribeMut.isPending}
                       onClick={() => retranscribeMut.mutate('gemini-3.8-flash')}
-                      className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="h-8 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       {retranscribeMut.isPending && retranscribeMut.variables === 'gemini-3.8-flash' ? (
                         <Loader2 size={13} className="animate-spin" />
@@ -587,7 +606,7 @@ export default function TranscriptViewer({
                       type="button"
                       disabled={retranscribeMut.isPending}
                       onClick={() => retranscribeMut.mutate('gemini-transcribe-1')}
-                      className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                      className="h-8 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                     >
                       {retranscribeMut.isPending && retranscribeMut.variables === 'gemini-transcribe-1' ? (
                         <Loader2 size={13} className="animate-spin" />
