@@ -1,5 +1,9 @@
 import { baseApi } from '../../../shared/api/base-client';
-import type { CallPinOutputLanguage, CallPinTemplateField } from '../../call_pins/api/callPins.api';
+import type {
+  CallPinInputSource,
+  CallPinOutputLanguage,
+  CallPinTemplateField,
+} from '../../call_pins/api/callPins.api';
 
 export interface CustomFieldDefinitionDto {
   id: string;
@@ -27,6 +31,7 @@ export interface AiSettingsResponse {
   qcMaxDurationSec?: number;
   qcSystemPrompt?: string | null;
   qcDisabledPipelineIds?: number[];
+  qcInputSource?: 'audio' | 'transcript';
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
   anomalyAiModel?: string;
@@ -41,6 +46,7 @@ export interface AiSettingsResponse {
   telegramBotsVisibility?: number;
   callPinsEnabled?: boolean;
   callPinsVisibility?: number;
+  callPinsInputSource?: CallPinInputSource;
   transcriptionEnabled?: boolean;
   transcriptionVisibility?: number;
   transcriptionActivatedAt?: string | null;
@@ -74,6 +80,7 @@ export interface PatchAiSettingsDto {
   qcMaxDurationSec?: number;
   qcSystemPrompt?: string | null;
   qcDisabledPipelineIds?: number[];
+  qcInputSource?: 'audio' | 'transcript';
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
   anomalyAiModel?: string;
@@ -90,6 +97,7 @@ export interface PatchAiSettingsDto {
   callPinsVisibility?: number;
   callPinsAutoPostToCrm?: boolean;
   callPinsOutputLanguage?: CallPinOutputLanguage;
+  callPinsInputSource?: CallPinInputSource;
   callPinsMinDurationSec?: number;
   callPinsAiModel?: string;
   callPinsDisabledPipelineIds?: number[];

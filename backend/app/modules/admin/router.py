@@ -16,7 +16,7 @@ from app.core.security import (
 from app.core.module_access import parse_module_settings, parse_qc_settings
 from app.modules.ai_chat.agent import normalize_thinking_level
 from app.modules.call_pins.router import apply_call_pins_settings_update
-from app.modules.call_pins.service import ensure_webhook_secret
+from app.modules.call_pins.service import ensure_webhook_secret, normalize_input_source
 from app.modules.transcription.settings import (
     apply_transcription_settings_update,
     parse_transcription_settings,
@@ -553,6 +553,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "qcMaxDurationSec": qc.max_duration_sec if qc else 600,
         "qcSystemPrompt": qc.system_prompt if qc else None,
         "qcDisabledPipelineIds": qc.disabled_pipeline_ids if (qc and qc.disabled_pipeline_ids is not None) else [],
+        "qcInputSource": (qc.input_source or "audio") if qc else "audio",
         "anomalyEnabled": anom_enabled,
         "anomalyVisibility": anom_vis,
         "anomalyAiModel": anomaly_cfg.get("ai_model") or "",
@@ -567,6 +568,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "telegramBotsVisibility": tg_vis,
         "callPinsEnabled": pins_enabled,
         "callPinsVisibility": pins_vis,
+        "callPinsInputSource": normalize_input_source(pins_cfg.get("input_source")),
         **serialize_transcription_settings_fields(acc.transcription_settings),
         "customFields": custom_fields,
     }
@@ -646,9 +648,8 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     if dto.qcEnabled is not None:
         if dto.qcEnabled:
             if not qc.is_enabled or qc.activated_at is None:
-                # Чистый старт: фиксируем точку отсчета и курсор на текущем времени
+                # Чистый старт: фиксируем точку отсчета на текущем времени (не трогаем глобальный курсор crm_sync)
                 qc.activated_at = now_utc
-                qc.last_call_synced_at = now_utc
                 # Старые звонки в очереди со статусом pending (накопившиеся до включения) переводим в skipped
                 await db.execute(
                     update(QcCallEvaluation)
@@ -688,6 +689,56 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         qc.system_prompt = dto.qcSystemPrompt.strip() if dto.qcSystemPrompt else None
     if dto.qcDisabledPipelineIds is not None:
         qc.disabled_pipeline_ids = dto.qcDisabledPipelineIds
+    tr_enabled_after = (
+        dto.transcriptionEnabled
+        if dto.transcriptionEnabled is not None
+        else bool((acc.transcription_settings or {}).get("is_enabled"))
+    )
+    if dto.qcInputSource is not None:
+        normalized_qc_input_source = dto.qcInputSource.strip().lower()
+        if normalized_qc_input_source not in ("audio", "transcript"):
+            raise HTTPException(
+                status_code=400,
+                detail="qcInputSource must be 'audio' or 'transcript'",
+            )
+        if normalized_qc_input_source == "transcript" and not tr_enabled_after:
+            raise HTTPException(
+                status_code=400,
+                detail="Transcription module must be enabled before switching input_source to 'transcript'",
+            )
+        qc.input_source = normalized_qc_input_source
+
+    normalized_pins_input_source: Optional[str] = None
+    if dto.callPinsInputSource is not None:
+        normalized_pins_input_source = dto.callPinsInputSource.strip().lower()
+        if normalized_pins_input_source not in ("audio", "transcript"):
+            raise HTTPException(
+                status_code=400,
+                detail="callPinsInputSource must be 'audio' or 'transcript'",
+            )
+        if normalized_pins_input_source == "transcript" and not tr_enabled_after:
+            raise HTTPException(
+                status_code=400,
+                detail="Transcription module must be enabled before switching input_source to 'transcript'",
+            )
+
+    effective_pins_input_source = (
+        normalized_pins_input_source
+        if normalized_pins_input_source is not None
+        else str((acc.call_pins_settings or {}).get("input_source") or "audio").strip().lower()
+    )
+
+    if dto.transcriptionEnabled is False:
+        deps: list[str] = []
+        if (qc.input_source or "audio").strip().lower() == "transcript":
+            deps.append("quality_control")
+        if effective_pins_input_source == "transcript":
+            deps.append("call_pins")
+        if deps:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Switch module input_source back to 'audio' before disabling transcription: {', '.join(deps)}",
+            )
 
     # Predictions settings
     cur_predictions = dict(acc.predictions_settings or {})
@@ -716,21 +767,6 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     acc.telegram_bots_settings = cur_tg
     flag_modified(acc, "telegram_bots_settings")
 
-    # Call Pins settings (preserve untouched keys such as webhook_secret, template_fields, etc.)
-    apply_call_pins_settings_update(
-        acc,
-        is_enabled=dto.callPinsEnabled,
-        visibility_level=dto.callPinsVisibility,
-        auto_post_to_crm=dto.callPinsAutoPostToCrm,
-        output_language=dto.callPinsOutputLanguage,
-        ai_model=dto.callPinsAiModel,
-        min_duration_sec=dto.callPinsMinDurationSec,
-        disabled_pipeline_ids=dto.callPinsDisabledPipelineIds,
-        template_fields=dto.callPinsTemplateFields,
-        system_prompt=dto.callPinsSystemPrompt,
-        now_utc=now_utc,
-    )
-
     apply_transcription_settings_update(
         acc,
         is_enabled=dto.transcriptionEnabled,
@@ -746,6 +782,22 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         auto_vocab_from_crm=dto.transcriptionAutoVocabFromCrm,
         max_diarization_sec=dto.transcriptionMaxDiarizationSec,
         mode=dto.transcriptionMode,
+        now_utc=now_utc,
+    )
+
+    # Call Pins settings (preserve untouched keys such as template_fields, etc.)
+    apply_call_pins_settings_update(
+        acc,
+        is_enabled=dto.callPinsEnabled,
+        visibility_level=dto.callPinsVisibility,
+        auto_post_to_crm=dto.callPinsAutoPostToCrm,
+        output_language=dto.callPinsOutputLanguage,
+        input_source=normalized_pins_input_source,
+        ai_model=dto.callPinsAiModel,
+        min_duration_sec=dto.callPinsMinDurationSec,
+        disabled_pipeline_ids=dto.callPinsDisabledPipelineIds,
+        template_fields=dto.callPinsTemplateFields,
+        system_prompt=dto.callPinsSystemPrompt,
         now_utc=now_utc,
     )
 
@@ -786,6 +838,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "qcMaxDurationSec": qc.max_duration_sec,
         "qcSystemPrompt": qc.system_prompt,
         "qcDisabledPipelineIds": qc.disabled_pipeline_ids or [],
+        "qcInputSource": qc.input_source or "audio",
         "anomalyEnabled": anom_enabled,
         "anomalyVisibility": anom_vis,
         "anomalyAiModel": anomaly_cfg.get("ai_model") or "",
@@ -800,6 +853,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "telegramBotsVisibility": tg_vis,
         "callPinsEnabled": pins_enabled,
         "callPinsVisibility": pins_vis,
+        "callPinsInputSource": normalize_input_source(pins_cfg.get("input_source")),
         **serialize_transcription_settings_fields(acc.transcription_settings),
     }
 

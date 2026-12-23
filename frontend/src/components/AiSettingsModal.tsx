@@ -22,7 +22,11 @@ import CallPinsSettingsSection, {
   resolveCallPinTargetLang,
   type CallPinEditableField,
 } from '../modules/call_pins/components/CallPinsSettingsSection';
-import { callPinsApi, type CallPinOutputLanguage } from '../modules/call_pins/api/callPins.api';
+import {
+  callPinsApi,
+  type CallPinInputSource,
+  type CallPinOutputLanguage,
+} from '../modules/call_pins/api/callPins.api';
 import AiSettingsSidebar from './ai_settings/AiSettingsSidebar';
 import AnomaliesSettingsTab from './ai_settings/AnomaliesSettingsTab';
 import ChatAiTab from './ai_settings/ChatAiTab';
@@ -67,6 +71,7 @@ export default function AiSettingsModal({
   const [minDuration, setMinDuration] = useState(20);
   const [maxDuration, setMaxDuration] = useState(600);
   const [qcSystemPrompt, setQcSystemPrompt] = useState('');
+  const [qcInputSource, setQcInputSource] = useState<'audio' | 'transcript'>('audio');
   const [disabledPipelineIds, setDisabledPipelineIds] = useState<number[]>([]);
 
   // Anomaly Deals settings
@@ -85,6 +90,7 @@ export default function AiSettingsModal({
   const [callPinsEnabled, setCallPinsEnabled] = useState(false);
   const [callPinsAutoPostToCrm, setCallPinsAutoPostToCrm] = useState(true);
   const [callPinsOutputLanguage, setCallPinsOutputLanguage] = useState<CallPinOutputLanguage>('auto');
+  const [callPinsInputSource, setCallPinsInputSource] = useState<CallPinInputSource>('audio');
   const [callPinsMinDurationSec, setCallPinsMinDurationSec] = useState(30);
   const [callPinsAiModel, setCallPinsAiModel] = useState('');
   const [callPinsTemplateFields, setCallPinsTemplateFields] = useState<CallPinEditableField[]>([]);
@@ -115,6 +121,7 @@ export default function AiSettingsModal({
   const [transcriptionLanguageCodes, setTranscriptionLanguageCodes] = useState<string[]>(['ru-RU', 'uz-UZ']);
   const [transcriptionAutoVocabFromCrm, setTranscriptionAutoVocabFromCrm] = useState(true);
   const [transcriptionCustomVocabText, setTranscriptionCustomVocabText] = useState('');
+  const [transcriptionAutoResetModules, setTranscriptionAutoResetModules] = useState<string[]>([]);
 
   // Status & connection test
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
@@ -161,6 +168,7 @@ export default function AiSettingsModal({
     setCallPinsAutoPostToCrm(data.autoPostToCrm);
     const loadedOutputLang = data.outputLanguage || 'auto';
     setCallPinsOutputLanguage(loadedOutputLang);
+    setCallPinsInputSource(data.inputSource === 'transcript' ? 'transcript' : 'audio');
     setCallPinsMinDurationSec(data.minDurationSec || 30);
     setCallPinsAiModel(data.aiModel || '');
     const hydratedFields: CallPinEditableField[] = (data.templateFields || []).map((f) => ({
@@ -201,6 +209,7 @@ export default function AiSettingsModal({
     setMinDuration(d.qcMinDurationSec ?? 20);
     setMaxDuration(d.qcMaxDurationSec ?? 600);
     setQcSystemPrompt(d.qcSystemPrompt || '');
+    setQcInputSource(d.qcInputSource === 'transcript' ? 'transcript' : 'audio');
     setDisabledPipelineIds(d.qcDisabledPipelineIds || []);
 
     setAnomalyEnabled(d.anomalyEnabled ?? false);
@@ -226,6 +235,9 @@ export default function AiSettingsModal({
     setCrmNodesEnabled(d.crmNodesEnabled ?? false);
     setTelegramBotsEnabled(d.telegramBotsEnabled ?? false);
     setCallPinsEnabled(d.callPinsEnabled ?? false);
+    if (d.callPinsInputSource === 'audio' || d.callPinsInputSource === 'transcript') {
+      setCallPinsInputSource(d.callPinsInputSource);
+    }
 
     setChatVisibility((d.chatVisibility as VisibilityLevel) || (d.chatEnabled ? 3 : 1));
     setQcVisibility((d.qcVisibility as VisibilityLevel) || (d.qcEnabled ? 3 : 1));
@@ -253,6 +265,7 @@ export default function AiSettingsModal({
     );
     setTranscriptionAutoVocabFromCrm(d.transcriptionAutoVocabFromCrm ?? true);
     setTranscriptionCustomVocabText((d.transcriptionCustomVocabulary || []).join('\n'));
+    setTranscriptionAutoResetModules([]);
   }, [settingsQuery.data]);
 
   const saveMut = useMutation({
@@ -273,6 +286,7 @@ export default function AiSettingsModal({
       qc.invalidateQueries({ queryKey: ['call-pins-list', accountId] });
       qc.invalidateQueries({ queryKey: ['transcription-calls', accountId] });
       setTranscriptionResetActivatedAt(false);
+      setTranscriptionAutoResetModules([]);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
     },
@@ -305,6 +319,27 @@ export default function AiSettingsModal({
     }
   };
 
+  const handleToggleTranscription = () => {
+    const nextEnabled = !transcriptionEnabled;
+    setTranscriptionEnabled(nextEnabled);
+    if (!nextEnabled) {
+      const switched: string[] = [];
+      if (qcInputSource === 'transcript') {
+        setQcInputSource('audio');
+        switched.push(isUz ? 'Sifat nazorati' : 'Контроль качества');
+      }
+      if (callPinsInputSource === 'transcript') {
+        setCallPinsInputSource('audio');
+        switched.push(isUz ? "Qo'ng'iroq xulosalari" : 'Итоги звонков');
+      }
+      if (switched.length > 0) {
+        setTranscriptionAutoResetModules(switched);
+      }
+    } else {
+      setTranscriptionAutoResetModules([]);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr('');
@@ -324,6 +359,7 @@ export default function AiSettingsModal({
         qcMinDurationSec: Number(minDuration) || 20,
         qcMaxDurationSec: Number(maxDuration) || 600,
         qcSystemPrompt: qcSystemPrompt.trim() || null,
+        qcInputSource,
         qcDisabledPipelineIds: disabledPipelineIds,
         anomalyEnabled,
         anomalyVisibility,
@@ -366,6 +402,7 @@ export default function AiSettingsModal({
 
         payload.callPinsAutoPostToCrm = callPinsAutoPostToCrm;
         payload.callPinsOutputLanguage = callPinsOutputLanguage;
+        payload.callPinsInputSource = callPinsInputSource;
         payload.callPinsMinDurationSec = sanitizedMinDuration;
         payload.callPinsAiModel = callPinsAiModel.trim();
         payload.callPinsTemplateFields = sanitizedEditableFields.map(({ _uid, ...rest }) => rest);
@@ -373,6 +410,8 @@ export default function AiSettingsModal({
 
         setCallPinsMinDurationSec(sanitizedMinDuration);
         setCallPinsTemplateFields(sanitizedEditableFields);
+      } else if (settingsQuery.data?.callPinsInputSource !== undefined) {
+        payload.callPinsInputSource = callPinsInputSource;
       }
       if (token.trim()) {
         payload.aiToken = token.trim();
@@ -483,7 +522,7 @@ export default function AiSettingsModal({
                   {activeTab === 'transcription' && (
                     <TranscriptionSettingsTab
                       enabled={transcriptionEnabled}
-                      onToggleEnabled={() => setTranscriptionEnabled(!transcriptionEnabled)}
+                      onToggleEnabled={handleToggleTranscription}
                       visibility={transcriptionVisibility}
                       onVisibilityChange={setTranscriptionVisibility}
                       activatedAt={transcriptionActivatedAt}
@@ -532,6 +571,9 @@ export default function AiSettingsModal({
                       onSystemPromptChange={setQcSystemPrompt}
                       disabledPipelineIds={disabledPipelineIds}
                       onDisabledPipelineIdsChange={setDisabledPipelineIds}
+                      inputSource={qcInputSource}
+                      onInputSourceChange={setQcInputSource}
+                      transcriptionEnabled={transcriptionEnabled}
                       pipelines={pipelines}
                       pipelinesLoading={pipelinesQuery.isLoading}
                     />
@@ -628,6 +670,9 @@ export default function AiSettingsModal({
                         onAutoPostToCrmChange={setCallPinsAutoPostToCrm}
                         outputLanguage={callPinsOutputLanguage}
                         onOutputLanguageChange={setCallPinsOutputLanguage}
+                        inputSource={callPinsInputSource}
+                        onInputSourceChange={setCallPinsInputSource}
+                        transcriptionEnabled={transcriptionEnabled}
                         minDurationSec={callPinsMinDurationSec}
                         onMinDurationSecChange={setCallPinsMinDurationSec}
                         aiModel={callPinsAiModel}
@@ -658,6 +703,15 @@ export default function AiSettingsModal({
                     <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
                       <CheckCircle2 size={14} className="shrink-0" />
                       <span>{t('ai_saved_success')}</span>
+                    </span>
+                  ) : transcriptionAutoResetModules.length > 0 ? (
+                    <span className="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400 font-medium">
+                      <AlertCircle size={14} className="shrink-0" />
+                      <span>
+                        {isUz
+                          ? `Transkribatsiya o'chirilgani sababli «${transcriptionAutoResetModules.join(', ')}» manbai «audio» ga qaytarildi.`
+                          : `Источник данных для «${transcriptionAutoResetModules.join(', ')}» автоматически переключён на «Прямое аудио» (транскрибация выключена).`}
+                      </span>
                     </span>
                   ) : showsImmediateSaveNote ? (
                     <span className="text-slate-500 dark:text-slate-400">

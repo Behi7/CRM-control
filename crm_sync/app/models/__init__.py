@@ -3,7 +3,7 @@ from app.models.models import (
     Lead, LeadStageHistory, LeadStageSkip, Tag, LeadTag,
     AmoUser, CustomFieldDefinition, ProcessedCrmEvent, Notification,
     QcSettings, QcRule, QcCallEvaluation, LeadTask,
-    CrmWebhookEvent, CrmOutbox, CallPin
+    CrmWebhookEvent, CrmOutbox, CallPin, CallTranscript, CallSyncState
 )
 
 __all__ = [
@@ -11,5 +11,5 @@ __all__ = [
     "Lead", "LeadStageHistory", "LeadStageSkip", "Tag", "LeadTag",
     "AmoUser", "CustomFieldDefinition", "ProcessedCrmEvent", "Notification",
     "QcSettings", "QcRule", "QcCallEvaluation", "LeadTask",
-    "CrmWebhookEvent", "CrmOutbox", "CallPin"
+    "CrmWebhookEvent", "CrmOutbox", "CallPin", "CallTranscript", "CallSyncState"
 ]

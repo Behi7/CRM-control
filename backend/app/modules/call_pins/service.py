@@ -2,15 +2,18 @@ import asyncio
 import base64
 import json
 import logging
+import re
 import secrets
 import time
-from datetime import datetime, timezone
+import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import asyncpg
 import httpx
 from fastapi import HTTPException
-from sqlalchemy import and_, not_, select, text
+from sqlalchemy import and_, func, not_, or_, select, text, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -22,6 +25,7 @@ from app.models import (
     Account,
     AmoUser,
     CallPin,
+    CallTranscript,
     CrmOutbox,
     Lead,
     QcCallEvaluation,
@@ -30,8 +34,37 @@ from app.models import (
 logger = logging.getLogger("CallPinsService")
 
 MAX_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MB limit for Gemini inlineData
+MAX_ATTEMPTS = 3
+STALE_PROCESSING_MINUTES = 10
+
+_RETRYABLE_STATUS_RE = re.compile(r"\b(?:429|500|502|503|504)\b")
+_RETRYABLE_KEYWORDS = (
+    "timeout",
+    "timed out",
+    "connection",
+    "connecterror",
+    "readerror",
+    "network",
+    "temporarily unavailable",
+    "overloaded",
+    "rate limit",
+    "rate_limit",
+    "resource exhausted",
+    "resource_exhausted",
+)
+
+
+def _is_retryable_error(err: Exception | str) -> bool:
+    """Returns True for transient HTTP/network/rate-limit errors safe to retry."""
+    msg = str(err or "").lower()
+    if not msg:
+        return False
+    if _RETRYABLE_STATUS_RE.search(msg):
+        return True
+    return any(k in msg for k in _RETRYABLE_KEYWORDS)
 
 VALID_OUTPUT_LANGUAGES = {"auto", "ru", "uz"}
+VALID_INPUT_SOURCES = {"audio", "transcript"}
 
 NICHE_PRESETS: List[Dict[str, Any]] = [
     {
@@ -196,54 +229,47 @@ async def close_call_pins_http_client() -> None:
         _gemini_client = None
 
 
-async def _download_audio(url: str, max_bytes: int = MAX_AUDIO_BYTES) -> Tuple[Optional[bytes], str]:
+async def _download_audio(url: str, max_bytes: int = MAX_AUDIO_BYTES) -> Tuple[bytes, str]:
     """Downloads call audio with streaming size guard and magic-byte MIME detection."""
-    try:
-        client = await _get_audio_client()
-        async with client.stream("GET", url) as resp:
-            if resp.status_code != 200:
-                logger.warning(f"Audio fetch failed ({resp.status_code}) for {url}")
-                return None, "audio/mp3"
+    client = await _get_audio_client()
+    async with client.stream("GET", url) as resp:
+        if resp.status_code != 200:
+            raise RuntimeError(f"Audio fetch HTTP {resp.status_code}")
 
-            content_len = resp.headers.get("content-length")
-            if content_len and content_len.isdigit() and int(content_len) > max_bytes:
-                logger.warning(f"Audio exceeds max size: {content_len} > {max_bytes}")
-                return None, "audio/mp3"
+        content_len = resp.headers.get("content-length")
+        if content_len and content_len.isdigit() and int(content_len) > max_bytes:
+            raise RuntimeError(f"Audio exceeds max size: {content_len} > {max_bytes}")
 
-            chunks: List[bytes] = []
-            downloaded = 0
-            async for chunk in resp.aiter_bytes(chunk_size=65536):
-                downloaded += len(chunk)
-                if downloaded > max_bytes:
-                    logger.warning(f"Audio stream exceeded max size {max_bytes}")
-                    return None, "audio/mp3"
-                chunks.append(chunk)
+        chunks: List[bytes] = []
+        downloaded = 0
+        async for chunk in resp.aiter_bytes(chunk_size=65536):
+            downloaded += len(chunk)
+            if downloaded > max_bytes:
+                raise RuntimeError(f"Audio stream exceeded max size {max_bytes}")
+            chunks.append(chunk)
 
-            data = b"".join(chunks)
-            if not data or len(data) < 12:
-                return None, "audio/mp3"
+        data = b"".join(chunks)
+        if not data or len(data) < 12:
+            raise RuntimeError("Audio file is empty or too short")
 
-            if data.startswith(b"RIFF") and len(data) > 12 and data[8:12] == b"WAVE":
-                return data, "audio/wav"
-            if data.startswith(b"ID3") or (len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
-                return data, "audio/mp3"
-            if data.startswith(b"OggS"):
-                return data, "audio/ogg"
-            if len(data) > 8 and data[4:8] == b"ftyp":
-                return data, "audio/mp4"
-
-            ct = (resp.headers.get("content-type") or "").lower()
-            clean_url = url.split("?")[0].lower()
-            if "wav" in ct or clean_url.endswith(".wav"):
-                return data, "audio/wav"
-            if "ogg" in ct or clean_url.endswith(".ogg"):
-                return data, "audio/ogg"
-            if "m4a" in ct or "mp4" in ct or clean_url.endswith(".m4a"):
-                return data, "audio/mp4"
+        if data.startswith(b"RIFF") and len(data) > 12 and data[8:12] == b"WAVE":
+            return data, "audio/wav"
+        if data.startswith(b"ID3") or (len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
             return data, "audio/mp3"
-    except Exception as e:
-        logger.warning(f"Audio download error for {url}: {e}")
-        return None, "audio/mp3"
+        if data.startswith(b"OggS"):
+            return data, "audio/ogg"
+        if len(data) > 8 and data[4:8] == b"ftyp":
+            return data, "audio/mp4"
+
+        ct = (resp.headers.get("content-type") or "").lower()
+        clean_url = url.split("?")[0].lower()
+        if "wav" in ct or clean_url.endswith(".wav"):
+            return data, "audio/wav"
+        if "ogg" in ct or clean_url.endswith(".ogg"):
+            return data, "audio/ogg"
+        if "m4a" in ct or "mp4" in ct or clean_url.endswith(".m4a"):
+            return data, "audio/mp4"
+        return data, "audio/mp3"
 
 
 def _parse_json_response(data: Dict[str, Any]) -> Optional[Dict[str, Any]]:
@@ -289,6 +315,10 @@ def normalize_output_language(raw: Any) -> str:
     return val if val in VALID_OUTPUT_LANGUAGES else "auto"
 
 
+def normalize_input_source(raw: Any) -> str:
+    return "transcript" if str(raw or "audio").strip().lower() == "transcript" else "audio"
+
+
 def _get_effective_model(account: Account, cfg: Dict[str, Any]) -> str:
     return (
         str(cfg.get("ai_model") or "").strip()
@@ -315,20 +345,15 @@ def _get_template_fields(cfg: Dict[str, Any]) -> List[Dict[str, str]]:
 
 
 def ensure_webhook_secret(account: Account, *, force_regenerate: bool = False) -> str:
-    cfg = dict(account.call_pins_settings or {})
     secret = str(account.webhook_secret or "").strip()
-    legacy_secret = str(cfg.get("webhook_secret") or "").strip()
-    migrated = False
-    if not secret and legacy_secret:
-        secret = legacy_secret
-        account.webhook_secret = secret
-        migrated = True
     if not secret or force_regenerate:
         secret = secrets.token_urlsafe(24)
         account.webhook_secret = secret
-    if (migrated or force_regenerate) and "webhook_secret" in cfg:
-        cfg.pop("webhook_secret", None)
-        account.call_pins_settings = cfg
+    cfg = account.call_pins_settings or {}
+    if "webhook_secret" in cfg:
+        cleaned = dict(cfg)
+        cleaned.pop("webhook_secret", None)
+        account.call_pins_settings = cleaned
         flag_modified(account, "call_pins_settings")
     return secret
 
@@ -502,42 +527,53 @@ RETURN STRICT JSON ONLY matching this exact schema:
 }}"""
 
 
-async def _call_gemini_audio(
+def _format_transcript_for_llm(
+    segments: Any,
+    speaker_map: Any,
+    raw_text: Optional[str],
+) -> str:
+    """Formats speaker-labeled transcript segments for LLM consumption, falling back to raw_text."""
+    if isinstance(segments, list) and segments:
+        smap = speaker_map if isinstance(speaker_map, dict) else {}
+        lines: List[str] = []
+        for seg in segments:
+            if not isinstance(seg, dict):
+                continue
+            seg_text = str(seg.get("text") or "").strip()
+            if not seg_text:
+                continue
+            raw_spk = seg.get("speakerRaw") or seg.get("speaker")
+            mapped_role = smap.get(str(raw_spk)) if raw_spk is not None else None
+            speaker_label = str(mapped_role or seg.get("role") or raw_spk or "speaker").strip()
+            prefix = ""
+            if seg.get("startSec") is not None:
+                try:
+                    start_sec = int(max(0.0, float(seg.get("startSec"))))
+                    mm, ss = divmod(start_sec, 60)
+                    prefix = f"[{mm:02d}:{ss:02d}] "
+                except (TypeError, ValueError):
+                    prefix = ""
+            lines.append(f"{prefix}{speaker_label}: {seg_text}")
+        if lines:
+            return "\n".join(lines)
+    return str(raw_text or "").strip()
+
+
+async def _execute_gemini_request(
     *,
     api_key: str,
     model_name: str,
-    system_prompt: str,
-    audio_bytes: bytes,
-    mime_type: str = "audio/mp3",
+    payload: Dict[str, Any],
     max_retries: int = 3,
 ) -> Dict[str, Any]:
     clean_model = (model_name or "gemini-2.5-flash").strip().removeprefix("models/")
     if clean_model.startswith("gemin-"):
         clean_model = "gemini-" + clean_model[6:]
 
-    gemini_mime = "audio/mp4" if mime_type == "audio/m4a" else mime_type
-    b64 = base64.b64encode(audio_bytes).decode("utf-8")
-
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
     headers = {
         "x-goog-api-key": api_key,
         "Content-Type": "application/json",
-    }
-    payload = {
-        "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": [
-            {
-                "role": "user",
-                "parts": [
-                    {"inlineData": {"mimeType": gemini_mime, "data": b64}},
-                    {"text": "Listen to this call recording and extract the structured AI Call Pin JSON strictly following the system instructions."},
-                ],
-            }
-        ],
-        "generationConfig": {
-            "temperature": 0.1,
-            "responseMimeType": "application/json",
-        },
     }
 
     client = await _get_gemini_client()
@@ -568,6 +604,81 @@ async def _call_gemini_audio(
             raise RuntimeError(f"Gemini request failed: {last_err}") from e
 
     raise RuntimeError(last_err or "Gemini request exhausted retries")
+
+
+async def _call_gemini_audio(
+    *,
+    api_key: str,
+    model_name: str,
+    system_prompt: str,
+    audio_bytes: bytes,
+    mime_type: str = "audio/mp3",
+    max_retries: int = 3,
+) -> Dict[str, Any]:
+    gemini_mime = "audio/mp4" if mime_type == "audio/m4a" else mime_type
+    b64 = base64.b64encode(audio_bytes).decode("utf-8")
+
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"inlineData": {"mimeType": gemini_mime, "data": b64}},
+                    {"text": "Listen to this call recording and extract the structured AI Call Pin JSON strictly following the system instructions."},
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    return await _execute_gemini_request(
+        api_key=api_key,
+        model_name=model_name,
+        payload=payload,
+        max_retries=max_retries,
+    )
+
+
+async def _call_gemini_transcript(
+    *,
+    api_key: str,
+    model_name: str,
+    system_prompt: str,
+    transcript_text: str,
+    max_retries: int = 3,
+) -> Dict[str, Any]:
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_prompt}]},
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "text": (
+                            "Read this call transcript carefully and extract the structured "
+                            "AI Call Pin JSON strictly following the system instructions.\n\n"
+                            f"TRANSCRIPT:\n{transcript_text}"
+                        )
+                    }
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+
+    return await _execute_gemini_request(
+        api_key=api_key,
+        model_name=model_name,
+        payload=payload,
+        max_retries=max_retries,
+    )
 
 
 async def _enqueue_pin_outbox(
@@ -703,6 +814,7 @@ async def serialize_pin(session: AsyncSession, pin: CallPin) -> Dict[str, Any]:
         "status": pin.status,
         "skipReason": pin.skip_reason,
         "sourceMode": pin.source_mode,
+        "transcriptId": pin.transcript_id,
         "language": pin_lang,
         "title": pin.title,
         "isMeaningful": pin.is_meaningful,
@@ -742,23 +854,7 @@ async def generate_pin_for_call(
         raise HTTPException(status_code=404, detail="Account not found")
 
     cfg = dict(account.call_pins_settings or {})
-    existing_pin = (
-        await session.execute(
-            select(CallPin).where(
-                CallPin.account_id == call.account_id,
-                CallPin.external_call_id == call.external_call_id,
-            )
-        )
-    ).scalar_one_or_none()
-
-    if existing_pin and not force and existing_pin.status in ("completed", "skipped", "processing"):
-        outbox = None
-        if existing_pin.outbox_id:
-            outbox = (
-                await session.execute(select(CrmOutbox).where(CrmOutbox.id == existing_pin.outbox_id))
-            ).scalar_one_or_none()
-        return existing_pin, outbox
-
+    input_source = normalize_input_source(cfg.get("input_source"))
     lead = None
     if call.lead_id:
         lead = (
@@ -766,33 +862,160 @@ async def generate_pin_for_call(
         ).scalar_one_or_none()
 
     now = datetime.now(timezone.utc)
-    if existing_pin:
-        pin = existing_pin
-        pin.status = "processing"
-        pin.skip_reason = None
-        pin.error_message = None
-        pin.lead_id = lead.id if lead else pin.lead_id
-        pin.lead_external_id = lead.external_id if lead else pin.lead_external_id
-        pin.call_id = call.id
-        pin.updated_at = now
-    else:
-        pin = CallPin(
+    stale_threshold = now - timedelta(minutes=STALE_PROCESSING_MINUTES)
+
+    # Race-free insert of CallPin row before atomic claim
+    await session.execute(
+        pg_insert(CallPin)
+        .values(
             account_id=call.account_id,
             call_id=call.id,
             external_call_id=call.external_call_id,
             lead_id=lead.id if lead else None,
             lead_external_id=lead.external_id if lead else None,
-            status="processing",
+            status="pending",
+            attempts=0,
             created_at=now,
             updated_at=now,
         )
-        session.add(pin)
+        .on_conflict_do_nothing(index_elements=["account_id", "external_call_id"])
+    )
     await session.commit()
-    await session.refresh(pin)
+
+    existing_pin = (
+        await session.execute(
+            select(CallPin).where(
+                CallPin.account_id == call.account_id,
+                CallPin.external_call_id == call.external_call_id,
+            )
+        )
+    ).scalar_one()
+
+    if force:
+        claim_where = and_(
+            CallPin.id == existing_pin.id,
+            or_(
+                CallPin.status.in_(("pending", "skipped", "error", "completed")),
+                and_(
+                    CallPin.status == "processing",
+                    or_(
+                        CallPin.processing_started_at.is_(None),
+                        CallPin.processing_started_at < stale_threshold,
+                    ),
+                ),
+            ),
+        )
+    else:
+        claim_where = and_(
+            CallPin.id == existing_pin.id,
+            CallPin.status == "pending",
+            or_(
+                CallPin.next_retry_at.is_(None),
+                CallPin.next_retry_at <= now,
+            ),
+        )
+
+    claim_res = await session.execute(
+        update(CallPin)
+        .where(claim_where)
+        .values(
+            status="processing",
+            attempts=func.coalesce(CallPin.attempts, 0) + 1,
+            processing_started_at=now,
+            next_retry_at=None,
+            skip_reason=None,
+            error_message=None,
+            lead_id=lead.id if lead else CallPin.lead_id,
+            lead_external_id=lead.external_id if lead else CallPin.lead_external_id,
+            call_id=call.id,
+            updated_at=now,
+        )
+        .returning(CallPin.id)
+    )
+    claimed_id = claim_res.scalar_one_or_none()
+    if claimed_id is None:
+        await session.rollback()
+        await session.refresh(existing_pin)
+        outbox = None
+        if existing_pin.outbox_id:
+            outbox = (
+                await session.execute(select(CrmOutbox).where(CrmOutbox.id == existing_pin.outbox_id))
+            ).scalar_one_or_none()
+        return existing_pin, outbox
+
+    await session.commit()
+    pin = (await session.execute(select(CallPin).where(CallPin.id == claimed_id))).scalar_one()
+
+    transcript_id: Optional[int] = None
+    transcript_text: Optional[str] = None
+    if input_source == "transcript":
+        ct = (
+            await session.execute(
+                select(CallTranscript).where(
+                    CallTranscript.account_id == call.account_id,
+                    CallTranscript.external_call_id == call.external_call_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if ct is None:
+            ct = (
+                await session.execute(
+                    select(CallTranscript).where(
+                        CallTranscript.account_id == call.account_id,
+                        CallTranscript.call_id == call.id,
+                    )
+                )
+            ).scalar_one_or_none()
+
+        if ct is None or ct.status in ("pending", "processing"):
+            now_wait = datetime.now(timezone.utc)
+            pin.status = "pending"
+            pin.attempts = max(0, (pin.attempts or 1) - 1)
+            pin.processing_started_at = None
+            pin.next_retry_at = now_wait + timedelta(seconds=30)
+            pin.updated_at = now_wait
+            await session.commit()
+            return pin, None
+
+        if ct.status in ("failed", "skipped"):
+            now_skip = datetime.now(timezone.utc)
+            pin.status = "skipped"
+            pin.source_mode = "transcript"
+            pin.transcript_id = ct.id
+            pin.skip_reason = f"transcript_{ct.status}: {(ct.skip_reason or ct.error_message or '')}"[:1000]
+            pin.error_message = ct.error_message
+            pin.formatted_note = None
+            pin.is_meaningful = False
+            pin.processing_started_at = None
+            pin.next_retry_at = None
+            pin.updated_at = now_skip
+            await session.commit()
+            return pin, None
+
+        transcript_text = _format_transcript_for_llm(ct.segments, ct.speaker_map, ct.raw_text)
+        transcript_id = ct.id
+        if not transcript_text:
+            now_empty = datetime.now(timezone.utc)
+            pin.status = "skipped"
+            pin.source_mode = "transcript"
+            pin.transcript_id = ct.id
+            pin.skip_reason = "transcript_completed_empty"
+            pin.error_message = None
+            pin.formatted_note = None
+            pin.is_meaningful = False
+            pin.processing_started_at = None
+            pin.next_retry_at = None
+            pin.updated_at = now_empty
+            await session.commit()
+            return pin, None
 
     if not account.ai_encrypted_token:
         pin.status = "error"
+        pin.source_mode = input_source
+        pin.transcript_id = transcript_id
         pin.error_message = "AI token not configured for account"
+        pin.processing_started_at = None
+        pin.next_retry_at = None
         pin.updated_at = datetime.now(timezone.utc)
         await session.commit()
         return pin, None
@@ -801,7 +1024,11 @@ async def generate_pin_for_call(
         api_key = decrypt_token(account.ai_encrypted_token)
     except Exception as e:
         pin.status = "error"
-        pin.error_message = f"Failed to decrypt AI token: {e}"
+        pin.source_mode = input_source
+        pin.transcript_id = transcript_id
+        pin.error_message = f"Failed to decrypt AI token: {e}"[:1000]
+        pin.processing_started_at = None
+        pin.next_retry_at = None
         pin.updated_at = datetime.now(timezone.utc)
         await session.commit()
         return pin, None
@@ -817,39 +1044,48 @@ async def generate_pin_for_call(
     )
 
     try:
-        if not call.recording_url or not call.recording_url.strip().startswith("http"):
-            pin.status = "skipped"
-            pin.skip_reason = "no_recording_url"
-            pin.updated_at = datetime.now(timezone.utc)
-            await session.commit()
-            return pin, None
+        if input_source == "transcript":
+            parsed = await _call_gemini_transcript(
+                api_key=api_key,
+                model_name=model_name,
+                system_prompt=system_prompt,
+                transcript_text=transcript_text or "",
+            )
+            pin.source_mode = "transcript"
+            pin.transcript_id = transcript_id
+        else:
+            if not call.recording_url or not call.recording_url.strip().startswith("http"):
+                pin.status = "skipped"
+                pin.skip_reason = "no_recording_url"
+                pin.processing_started_at = None
+                pin.next_retry_at = None
+                pin.updated_at = datetime.now(timezone.utc)
+                await session.commit()
+                return pin, None
 
-        audio_bytes, mime_type = await _download_audio(call.recording_url.strip())
-        if not audio_bytes:
-            pin.status = "error"
-            pin.error_message = "Failed to download call audio"
-            pin.updated_at = datetime.now(timezone.utc)
-            await session.commit()
-            return pin, None
+            audio_bytes, mime_type = await _download_audio(call.recording_url.strip())
 
-        parsed = await _call_gemini_audio(
-            api_key=api_key,
-            model_name=model_name,
-            system_prompt=system_prompt,
-            audio_bytes=audio_bytes,
-            mime_type=mime_type,
-        )
+            parsed = await _call_gemini_audio(
+                api_key=api_key,
+                model_name=model_name,
+                system_prompt=system_prompt,
+                audio_bytes=audio_bytes,
+                mime_type=mime_type,
+            )
+            pin.source_mode = "audio"
+            pin.transcript_id = None
 
         # Normalize persisted language field
         resolved_lang = _resolve_note_language(parsed, output_language)
         parsed["language"] = resolved_lang
 
         is_meaningful = bool(parsed.get("is_meaningful", True))
-        pin.source_mode = "audio"
         pin.ai_model = model_name
         pin.is_meaningful = is_meaningful
         pin.title = str(parsed.get("title") or "").strip()[:200] or None
         pin.pin_data = parsed
+        pin.processing_started_at = None
+        pin.next_retry_at = None
         pin.updated_at = datetime.now(timezone.utc)
 
         if not is_meaningful:
@@ -885,18 +1121,39 @@ async def generate_pin_for_call(
         auto_post = bool(cfg.get("auto_post_to_crm", True)) if auto_post_override is None else bool(auto_post_override)
         outbox = None
         if auto_post and lead and lead.external_id:
-            manual_suffix = f"force:{int(time.time())}" if (force and pin.outbox_id) else None
+            manual_suffix = (
+                f"force:{int(time.time() * 1000)}:{uuid.uuid4().hex[:6]}"
+                if (force and pin.outbox_id)
+                else None
+            )
             outbox = await _enqueue_pin_outbox(session, pin, lead, manual_suffix=manual_suffix)
 
         await session.commit()
         return pin, outbox
 
     except Exception as e:
-        logger.error(f"Call pin generation failed for call #{call_id} (model={model_name}): {e}")
-        pin.status = "error"
+        now_err = datetime.now(timezone.utc)
+        err_msg = str(e)[:1000]
+        attempts = pin.attempts or 0
         pin.ai_model = model_name
-        pin.error_message = str(e)[:600]
-        pin.updated_at = datetime.now(timezone.utc)
+        pin.source_mode = input_source
+        pin.transcript_id = transcript_id
+        pin.processing_started_at = None
+        pin.updated_at = now_err
+        if _is_retryable_error(e) and not force and attempts < MAX_ATTEMPTS:
+            delay_sec = 60 * (3 ** max(attempts - 1, 0))
+            pin.status = "pending"
+            pin.next_retry_at = now_err + timedelta(seconds=delay_sec)
+            pin.error_message = err_msg
+            logger.warning(
+                f"Call pin transient error for call #{call_id} "
+                f"(attempt {attempts}/{MAX_ATTEMPTS}, retry in {delay_sec}s): {err_msg}"
+            )
+        else:
+            pin.status = "error"
+            pin.next_retry_at = None
+            pin.error_message = err_msg
+            logger.error(f"Call pin generation failed for call #{call_id} (model={model_name}): {err_msg}")
         await session.commit()
         return pin, None
 
@@ -961,23 +1218,170 @@ async def push_pin_to_crm(
     return pin, outbox
 
 
+async def recover_stale_processing_pins(
+    session: AsyncSession,
+    stale_minutes: int = STALE_PROCESSING_MINUTES,
+) -> int:
+    """Recovers stale 'processing' call_pins back to 'pending' or marks them 'error' after MAX_ATTEMPTS."""
+    now_utc = datetime.now(timezone.utc)
+    stale_threshold = now_utc - timedelta(minutes=stale_minutes)
+    stale_cond = and_(
+        CallPin.status == "processing",
+        or_(
+            CallPin.processing_started_at.is_(None),
+            CallPin.processing_started_at < stale_threshold,
+        ),
+    )
+    retry_res = await session.execute(
+        update(CallPin)
+        .where(stale_cond, func.coalesce(CallPin.attempts, 0) < MAX_ATTEMPTS)
+        .values(
+            status="pending",
+            processing_started_at=None,
+            next_retry_at=None,
+            updated_at=now_utc,
+        )
+    )
+    fail_res = await session.execute(
+        update(CallPin)
+        .where(stale_cond, func.coalesce(CallPin.attempts, 0) >= MAX_ATTEMPTS)
+        .values(
+            status="error",
+            error_message="Exceeded max processing attempts",
+            processing_started_at=None,
+            next_retry_at=None,
+            updated_at=now_utc,
+        )
+    )
+    recovered = int(retry_res.rowcount or 0)
+    failed = int(fail_res.rowcount or 0)
+    if recovered > 0 or failed > 0:
+        await session.commit()
+        if recovered > 0:
+            logger.warning(f"Recovered {recovered} stale 'processing' call pin(s) back to 'pending'.")
+        if failed > 0:
+            logger.warning(f"Marked {failed} stale 'processing' call pin(s) as 'error' (max attempts exceeded).")
+    return recovered + failed
+
+
 async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
     async with AsyncSessionLocal() as session:
+        # Re-queue skipped pins whose recording_url arrived later (audio-mode accounts only)
+        requeue_res = await session.execute(
+            text("""
+                UPDATE call_pins cp
+                SET status = 'pending',
+                    skip_reason = NULL,
+                    error_message = NULL,
+                    processing_started_at = NULL,
+                    next_retry_at = NULL,
+                    updated_at = NOW()
+                FROM qc_call_evaluations q
+                JOIN accounts a ON a.id = q.account_id
+                WHERE cp.call_id = q.id
+                  AND cp.status = 'skipped'
+                  AND cp.skip_reason = 'no_recording_url'
+                  AND COALESCE(lower(btrim(a.call_pins_settings->>'input_source')), 'audio') <> 'transcript'
+                  AND q.recording_url IS NOT NULL
+                  AND btrim(q.recording_url) <> ''
+                  AND btrim(q.recording_url) ILIKE 'http%'
+            """)
+        )
+        if (requeue_res.rowcount or 0) > 0:
+            await session.commit()
+
         accs = (
-            await session.execute(select(Account).where(Account.ai_enabled == True))
+            await session.execute(
+                select(Account).where(
+                    Account.ai_enabled == True,
+                    Account.status == "connected",
+                    Account.sync_status == "active",
+                )
+            )
         ).scalars().all()
 
-        candidate_ids: List[int] = []
+        enabled_accs: List[Tuple[Account, Dict[str, Any]]] = []
         for acc in accs:
-            if len(candidate_ids) >= limit:
-                break
             cfg = acc.call_pins_settings if isinstance(acc.call_pins_settings, dict) else {}
-            if not cfg.get("is_enabled", False):
-                continue
+            if cfg.get("is_enabled", False):
+                enabled_accs.append((acc, cfg))
 
+        if not enabled_accs:
+            return []
+
+        audio_acc_ids = [
+            acc.id for acc, cfg in enabled_accs
+            if normalize_input_source(cfg.get("input_source")) == "audio"
+        ]
+        transcript_acc_ids = [
+            acc.id for acc, cfg in enabled_accs
+            if normalize_input_source(cfg.get("input_source")) == "transcript"
+        ]
+        candidate_ids: List[int] = []
+
+        # 1. Existing retryable/pending call_pins (fair per-account round-robin FIFO)
+        pending_acc_clauses = []
+        if audio_acc_ids:
+            pending_acc_clauses.append(CallPin.account_id.in_(audio_acc_ids))
+        if transcript_acc_ids:
+            transcript_ready_for_pin = (
+                select(CallTranscript.id)
+                .where(
+                    CallTranscript.account_id == CallPin.account_id,
+                    CallTranscript.external_call_id == CallPin.external_call_id,
+                    CallTranscript.status.in_(("completed", "failed", "skipped")),
+                )
+                .exists()
+            )
+            pending_acc_clauses.append(
+                and_(CallPin.account_id.in_(transcript_acc_ids), transcript_ready_for_pin)
+            )
+
+        pending_ranked = (
+            select(
+                CallPin.call_id.label("call_id"),
+                CallPin.id.label("pin_id"),
+                func.coalesce(QcCallEvaluation.call_date, CallPin.created_at).label("sort_dt"),
+                func.row_number()
+                .over(
+                    partition_by=CallPin.account_id,
+                    order_by=(func.coalesce(QcCallEvaluation.call_date, CallPin.created_at).asc(), CallPin.id.asc()),
+                )
+                .label("rn"),
+            )
+            .select_from(CallPin)
+            .outerjoin(QcCallEvaluation, QcCallEvaluation.id == CallPin.call_id)
+            .where(
+                or_(*pending_acc_clauses),
+                CallPin.call_id.is_not(None),
+                CallPin.status == "pending",
+                or_(CallPin.next_retry_at.is_(None), CallPin.next_retry_at <= func.now()),
+            )
+            .subquery("pending_ranked")
+        )
+        pending_ids = (
+            await session.execute(
+                select(pending_ranked.c.call_id)
+                .order_by(pending_ranked.c.rn.asc(), pending_ranked.c.sort_dt.asc(), pending_ranked.c.pin_id.asc())
+                .limit(limit)
+            )
+        ).scalars().all()
+        candidate_ids.extend(int(cid) for cid in pending_ids if cid is not None)
+
+        if len(candidate_ids) >= limit:
+            return candidate_ids[:limit]
+
+        # 2. Newly arrived eligible calls (fair per-account round-robin FIFO, strictly independent of QC status/settings)
+        subq = select(CallPin.id).where(
+            CallPin.account_id == QcCallEvaluation.account_id,
+            CallPin.external_call_id == QcCallEvaluation.external_call_id,
+        ).exists()
+
+        account_clauses = []
+        for acc, cfg in enabled_accs:
             min_dur = max(5, int(cfg.get("min_duration_sec") or 30))
             started_at_dt: Optional[datetime] = None
-            raw_started = cfg.get("started_at")
+            raw_started = cfg.get("activated_at") or cfg.get("started_at")
             if isinstance(raw_started, str) and raw_started.strip():
                 try:
                     started_at_dt = datetime.fromisoformat(raw_started.strip().replace("Z", "+00:00"))
@@ -991,19 +1395,32 @@ async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
                 if str(x).isdigit()
             ]
 
-            subq = select(CallPin.id).where(
-                CallPin.account_id == QcCallEvaluation.account_id,
-                CallPin.external_call_id == QcCallEvaluation.external_call_id,
-            ).exists()
-
-            # Strictly independent of qc_call_evaluations.status and qc_settings.is_enabled
+            acc_input_source = normalize_input_source(cfg.get("input_source"))
             filters = [
                 QcCallEvaluation.account_id == acc.id,
                 QcCallEvaluation.lead_id.is_not(None),
-                QcCallEvaluation.recording_url.is_not(None),
                 QcCallEvaluation.duration_seconds >= min_dur,
-                not_(subq),
+                or_(
+                    QcCallEvaluation.call_status == 4,
+                    and_(QcCallEvaluation.call_status.is_(None), QcCallEvaluation.duration_seconds > 0),
+                ),
             ]
+            if acc_input_source == "transcript":
+                transcript_ready_for_call = (
+                    select(CallTranscript.id)
+                    .where(
+                        CallTranscript.account_id == QcCallEvaluation.account_id,
+                        CallTranscript.external_call_id == QcCallEvaluation.external_call_id,
+                        CallTranscript.status.in_(("completed", "failed", "skipped")),
+                    )
+                    .exists()
+                )
+                filters.append(transcript_ready_for_call)
+            else:
+                filters.extend([
+                    QcCallEvaluation.recording_url.is_not(None),
+                    func.btrim(QcCallEvaluation.recording_url) != "",
+                ])
             if started_at_dt is not None:
                 filters.append(QcCallEvaluation.call_date >= started_at_dt)
             if disabled_pipes:
@@ -1011,17 +1428,31 @@ async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
                     (QcCallEvaluation.pipeline_id.is_(None))
                     | (QcCallEvaluation.pipeline_id.notin_(disabled_pipes))
                 )
+            account_clauses.append(and_(*filters))
 
-            remaining = limit - len(candidate_ids)
-            ids = (
-                await session.execute(
-                    select(QcCallEvaluation.id)
-                    .where(and_(*filters))
-                    .order_by(QcCallEvaluation.call_date.desc(), QcCallEvaluation.id.desc())
-                    .limit(remaining)
+        remaining = limit - len(candidate_ids)
+        ranked_new = (
+            select(
+                QcCallEvaluation.id.label("call_id"),
+                QcCallEvaluation.call_date.label("call_date"),
+                func.row_number()
+                .over(
+                    partition_by=QcCallEvaluation.account_id,
+                    order_by=(QcCallEvaluation.call_date.asc(), QcCallEvaluation.id.asc()),
                 )
-            ).scalars().all()
-            candidate_ids.extend(ids)
+                .label("rn"),
+            )
+            .where(or_(*account_clauses), not_(subq))
+            .subquery("ranked_new")
+        )
+        new_ids = (
+            await session.execute(
+                select(ranked_new.c.call_id)
+                .order_by(ranked_new.c.rn.asc(), ranked_new.c.call_date.asc(), ranked_new.c.call_id.asc())
+                .limit(remaining)
+            )
+        ).scalars().all()
+        candidate_ids.extend(int(cid) for cid in new_ids)
 
         return candidate_ids
 
@@ -1036,8 +1467,10 @@ async def _listen_call_pins_loop(wakeup: asyncio.Event) -> None:
             def _cb(_connection, _pid, _channel, _payload):
                 wakeup.set()
 
+            await conn.add_listener("call_ingested", _cb)
             await conn.add_listener("call_pin_candidate", _cb)
-            logger.info("LISTEN active on 'call_pin_candidate'")
+            await conn.add_listener("call_transcript_ready", _cb)
+            logger.info("LISTEN active on 'call_ingested', 'call_pin_candidate', 'call_transcript_ready'")
             while True:
                 await asyncio.sleep(30.0)
                 await conn.execute("SELECT 1")
@@ -1067,7 +1500,7 @@ async def _process_one_candidate(call_id: int, sem: asyncio.Semaphore) -> None:
 
 async def _reconcile_pin_external_notes() -> int:
     async with AsyncSessionLocal() as session:
-        res = await session.execute(
+        res_sent = await session.execute(
             text("""
                 UPDATE call_pins cp
                 SET external_note_id = o.external_result_id,
@@ -1080,8 +1513,22 @@ async def _reconcile_pin_external_notes() -> int:
                   AND cp.external_note_id IS DISTINCT FROM o.external_result_id
             """)
         )
+        res_err = await session.execute(
+            text("""
+                UPDATE call_pins cp
+                SET error_message = 'CRM outbox ' || o.status || ': ' || left(COALESCE(o.last_error, ''), 500),
+                    updated_at = NOW()
+                FROM crm_outbox o
+                WHERE cp.outbox_id = o.id
+                  AND o.status IN ('failed', 'ambiguous')
+                  AND cp.external_note_id IS NULL
+                  AND cp.error_message IS DISTINCT FROM (
+                      'CRM outbox ' || o.status || ': ' || left(COALESCE(o.last_error, ''), 500)
+                  )
+            """)
+        )
         await session.commit()
-        return int(res.rowcount or 0)
+        return int(res_sent.rowcount or 0) + int(res_err.rowcount or 0)
 
 
 async def call_pins_background_worker() -> None:
@@ -1093,9 +1540,17 @@ async def call_pins_background_worker() -> None:
     try:
         while True:
             try:
+                async with AsyncSessionLocal() as r_session:
+                    await recover_stale_processing_pins(r_session, stale_minutes=STALE_PROCESSING_MINUTES)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.warning(f"CallPins stale recovery error: {e}")
+
+            try:
                 reconciled = await _reconcile_pin_external_notes()
                 if reconciled > 0:
-                    logger.info(f"CallPins reconciled external_note_id for {reconciled} pin(s).")
+                    logger.info(f"CallPins reconciled external_note_id/outbox status for {reconciled} pin(s).")
             except asyncio.CancelledError:
                 break
             except Exception as e:

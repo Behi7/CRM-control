@@ -25,6 +25,7 @@ from app.modules.call_pins.service import (
     _get_template_fields,
     ensure_webhook_secret,
     generate_pin_for_call,
+    normalize_input_source,
     normalize_output_language,
     push_pin_to_crm,
     serialize_pin,
@@ -47,7 +48,7 @@ def _build_webhook_url(request: Request, account_id: int, secret: str) -> str:
 def _serialize_settings(request: Request, acc: Account, is_admin: bool) -> CallPinsSettingsDto:
     cfg = dict(acc.call_pins_settings or {})
     is_enabled, vis = parse_module_settings(cfg)
-    secret = str(acc.webhook_secret or cfg.get("webhook_secret") or "").strip()
+    secret = str(acc.webhook_secret or "").strip()
     webhook_url = _build_webhook_url(request, acc.id, secret) if (is_admin and secret) else None
     return CallPinsSettingsDto(
         accountId=acc.id,
@@ -55,6 +56,7 @@ def _serialize_settings(request: Request, acc: Account, is_admin: bool) -> CallP
         visibilityLevel=vis,
         autoPostToCrm=bool(cfg.get("auto_post_to_crm", True)),
         outputLanguage=normalize_output_language(cfg.get("output_language")),
+        inputSource=normalize_input_source(cfg.get("input_source")),
         aiModel=str(cfg.get("ai_model") or ""),
         effectiveAiModel=_get_effective_model(acc, cfg),
         minDurationSec=int(cfg.get("min_duration_sec") or 30),
@@ -62,7 +64,7 @@ def _serialize_settings(request: Request, acc: Account, is_admin: bool) -> CallP
         templateFields=_get_template_fields(cfg),
         presets=[CallPinPresetDto(**p) for p in NICHE_PRESETS],
         systemPrompt=cfg.get("system_prompt"),
-        startedAt=cfg.get("started_at"),
+        startedAt=cfg.get("activated_at") or cfg.get("started_at"),
         webhookUrl=webhook_url,
         hasWebhookSecret=bool(secret),
     )
@@ -78,7 +80,7 @@ async def get_call_pins_settings(
     check_account_access(user, account_id)
     acc, _, _ = await require_module_access_async(session, account_id, user, "call_pins")
     is_admin = user.get("role") == "admin"
-    if is_admin and not (acc.webhook_secret or (acc.call_pins_settings or {}).get("webhook_secret")):
+    if is_admin and not str(acc.webhook_secret or "").strip():
         ensure_webhook_secret(acc)
         await session.commit()
     return _serialize_settings(request, acc, is_admin)
@@ -91,6 +93,7 @@ def apply_call_pins_settings_update(
     visibility_level: Optional[int] = None,
     auto_post_to_crm: Optional[bool] = None,
     output_language: Optional[str] = None,
+    input_source: Optional[str] = None,
     ai_model: Optional[str] = None,
     min_duration_sec: Optional[int] = None,
     disabled_pipeline_ids: Optional[list[int]] = None,
@@ -105,7 +108,9 @@ def apply_call_pins_settings_update(
 
     if is_enabled is not None:
         if is_enabled and not cfg.get("is_enabled", False):
-            cfg["started_at"] = ts.isoformat()
+            ts_iso = ts.isoformat()
+            cfg["activated_at"] = ts_iso
+            cfg["started_at"] = ts_iso
         cfg["is_enabled"] = is_enabled
     if visibility_level is not None:
         cfg["visibility_level"] = max(1, min(3, visibility_level))
@@ -113,6 +118,20 @@ def apply_call_pins_settings_update(
         cfg["auto_post_to_crm"] = auto_post_to_crm
     if output_language is not None:
         cfg["output_language"] = normalize_output_language(output_language)
+    if input_source is not None:
+        norm_input_source = str(input_source).strip().lower()
+        if norm_input_source not in ("audio", "transcript"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid input_source. Allowed values: 'audio', 'transcript'",
+            )
+        if norm_input_source == "transcript":
+            if not bool((acc.transcription_settings or {}).get("is_enabled")):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Transcription module must be enabled before switching input_source to 'transcript'",
+                )
+        cfg["input_source"] = norm_input_source
     if ai_model is not None:
         cfg["ai_model"] = ai_model.strip() or None
     if min_duration_sec is not None:
@@ -148,7 +167,7 @@ def apply_call_pins_settings_update(
     acc.call_pins_settings = cfg
     flag_modified(acc, "call_pins_settings")
 
-    if regenerate_secret or (is_enabled and not (acc.webhook_secret or cfg.get("webhook_secret"))):
+    if regenerate_secret or (is_enabled and not str(acc.webhook_secret or "").strip()):
         ensure_webhook_secret(acc, force_regenerate=regenerate_secret)
 
     return dict(acc.call_pins_settings or {})
@@ -176,6 +195,7 @@ async def update_call_pins_settings(
         visibility_level=dto.visibilityLevel,
         auto_post_to_crm=dto.autoPostToCrm,
         output_language=dto.outputLanguage,
+        input_source=dto.inputSource,
         ai_model=dto.aiModel,
         min_duration_sec=dto.minDurationSec,
         disabled_pipeline_ids=dto.disabledPipelineIds,

@@ -33,6 +33,92 @@ SCALE_MIGRATION_STATEMENTS: tuple[str, ...] = (
     "ALTER TABLE tg_allowed_users ALTER COLUMN account_id DROP NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_allowed_users_global_tg_id ON tg_allowed_users (telegram_user_id) WHERE account_id IS NULL AND telegram_user_id IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_tg_allowed_users_global_username ON tg_allowed_users (LOWER(username)) WHERE account_id IS NULL AND username IS NOT NULL",
+    "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAULT 0",
+    "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS next_retry_at TIMESTAMPTZ NULL",
+    "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS source_mode TEXT NOT NULL DEFAULT 'audio'",
+    "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS transcript_id INT NULL REFERENCES call_transcripts(id) ON DELETE SET NULL",
+    "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS measured_duration_sec INT NULL",
+    "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS error_message TEXT NULL",
+    "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NULL",
+    "ALTER TABLE call_pins ADD COLUMN IF NOT EXISTS attempts INT NOT NULL DEFAULT 0",
+    "ALTER TABLE call_pins ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMPTZ NULL",
+    "ALTER TABLE call_pins ADD COLUMN IF NOT EXISTS next_retry_at TIMESTAMPTZ NULL",
+    "ALTER TABLE call_pins ADD COLUMN IF NOT EXISTS transcript_id INT NULL REFERENCES call_transcripts(id) ON DELETE SET NULL",
+    "ALTER TABLE call_pins ALTER COLUMN call_id DROP NOT NULL",
+    """DO $$
+DECLARE
+    fk_name TEXT;
+    fk_deltype "char";
+BEGIN
+    SELECT con.conname, con.confdeltype
+    INTO fk_name, fk_deltype
+    FROM pg_constraint con
+    JOIN pg_class rel ON rel.oid = con.conrelid
+    JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
+    JOIN pg_class ref ON ref.oid = con.confrelid
+    JOIN pg_attribute att ON att.attrelid = rel.oid AND att.attnum = ANY(con.conkey)
+    WHERE con.contype = 'f'
+      AND nsp.nspname = current_schema()
+      AND rel.relname = 'call_pins'
+      AND ref.relname = 'qc_call_evaluations'
+      AND att.attname = 'call_id'
+      AND array_length(con.conkey, 1) = 1
+    LIMIT 1;
+
+    IF fk_name IS NOT NULL AND fk_deltype <> 'n' THEN
+        EXECUTE format('ALTER TABLE call_pins DROP CONSTRAINT %I', fk_name);
+        EXECUTE 'ALTER TABLE call_pins ADD CONSTRAINT call_pins_call_id_fkey FOREIGN KEY (call_id) REFERENCES qc_call_evaluations(id) ON DELETE SET NULL';
+    ELSIF fk_name IS NULL THEN
+        EXECUTE 'ALTER TABLE call_pins ADD CONSTRAINT call_pins_call_id_fkey FOREIGN KEY (call_id) REFERENCES qc_call_evaluations(id) ON DELETE SET NULL';
+    END IF;
+END $$""",
+    "ALTER TABLE call_transcripts ADD COLUMN IF NOT EXISTS next_retry_at TIMESTAMPTZ NULL",
+    "UPDATE call_transcripts SET attempts = 0 WHERE attempts IS NULL",
+    "ALTER TABLE call_transcripts ALTER COLUMN attempts SET DEFAULT 0",
+    "CREATE INDEX IF NOT EXISTS idx_qc_call_eval_retry ON qc_call_evaluations (account_id, status, next_retry_at) WHERE status IN ('pending', 'processing')",
+    "CREATE INDEX IF NOT EXISTS idx_call_pins_retry ON call_pins (account_id, status, next_retry_at) WHERE status IN ('pending', 'processing')",
+    "CREATE INDEX IF NOT EXISTS idx_call_transcripts_retry ON call_transcripts (account_id, status, next_retry_at) WHERE status IN ('pending', 'processing')",
+    "ALTER TABLE qc_settings ADD COLUMN IF NOT EXISTS input_source TEXT NOT NULL DEFAULT 'audio'",
+    """CREATE TABLE IF NOT EXISTS call_sync_state (
+    account_id INT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    last_call_synced_at TIMESTAMPTZ NULL,
+    backfill_done BOOLEAN NOT NULL DEFAULT false,
+    backfill_page INT NOT NULL DEFAULT 1,
+    backfill_last_first_id BIGINT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)""",
+    """INSERT INTO call_sync_state (account_id, last_call_synced_at, backfill_done, backfill_page, backfill_last_first_id, updated_at)
+SELECT
+    a.id,
+    qs.last_call_synced_at,
+    CASE
+        WHEN jsonb_typeof(a.anomaly_settings->'calls_backfill_done') = 'boolean'
+            THEN (a.anomaly_settings->>'calls_backfill_done')::boolean
+        WHEN lower(COALESCE(a.anomaly_settings->>'calls_backfill_done', '')) = 'true'
+            THEN true
+        ELSE false
+    END,
+    CASE
+        WHEN COALESCE(a.anomaly_settings->>'calls_backfill_page', '') ~ '^[0-9]{1,9}$'
+            THEN GREATEST(1, (a.anomaly_settings->>'calls_backfill_page')::int)
+        ELSE 1
+    END,
+    CASE
+        WHEN COALESCE(a.anomaly_settings->>'calls_backfill_last_first_id', '') ~ '^[0-9]{1,18}$'
+            THEN (a.anomaly_settings->>'calls_backfill_last_first_id')::bigint
+        ELSE NULL
+    END,
+    NOW()
+FROM accounts a
+LEFT JOIN qc_settings qs ON qs.account_id = a.id
+ON CONFLICT (account_id) DO NOTHING""",
+    """UPDATE call_sync_state css
+SET last_call_synced_at = qs.last_call_synced_at,
+    updated_at = NOW()
+FROM qc_settings qs
+WHERE qs.account_id = css.account_id
+  AND css.last_call_synced_at IS NULL
+  AND qs.last_call_synced_at IS NOT NULL""",
 )
 
 

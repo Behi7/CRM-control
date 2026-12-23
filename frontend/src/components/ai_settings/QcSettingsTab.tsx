@@ -1,6 +1,7 @@
 import { FileCheck, GitBranch, Headphones, Loader2, RotateCcw } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
 import RulesSettingsTab from '@/modules/quality_control/components/RulesSettingsTab';
+import InputSourceToggle, { type InputSourceMode } from './InputSourceToggle';
 import ModuleStatusCard from './ModuleStatusCard';
 import ToggleSwitch from './ToggleSwitch';
 import { DEFAULT_QC_SYSTEM_PROMPT, type VisibilityLevel } from './types';
@@ -24,6 +25,9 @@ interface QcSettingsTabProps {
   onSystemPromptChange: (v: string) => void;
   disabledPipelineIds: number[];
   onDisabledPipelineIdsChange: (ids: number[]) => void;
+  inputSource: InputSourceMode;
+  onInputSourceChange: (v: InputSourceMode) => void;
+  transcriptionEnabled: boolean;
   pipelines: Array<{ id: number; name: string }>;
   pipelinesLoading: boolean;
 }
@@ -47,6 +51,9 @@ export default function QcSettingsTab({
   onSystemPromptChange,
   disabledPipelineIds,
   onDisabledPipelineIdsChange,
+  inputSource,
+  onInputSourceChange,
+  transcriptionEnabled,
   pipelines,
   pipelinesLoading,
 }: QcSettingsTabProps) {
@@ -126,6 +133,14 @@ export default function QcSettingsTab({
                   ? `Bo‘sh qoldirilsa, umumiy model (${baseModel || 'gemini-2.5-flash'}) ishlatiladi.`
                   : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-2.5-flash'}).`}
               </p>
+            </div>
+
+            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800">
+              <InputSourceToggle
+                value={inputSource}
+                onChange={onInputSourceChange}
+                transcriptionEnabled={transcriptionEnabled}
+              />
             </div>
 
             {enabled && (

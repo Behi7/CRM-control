@@ -10,6 +10,7 @@ class QcSettingsDto(BaseModel):
     maxDurationSec: int
     systemPrompt: Optional[str] = None
     disabledPipelineIds: Optional[List[int]] = []
+    inputSource: str = "audio"
     lastCallSyncedAt: Optional[datetime] = None
     activatedAt: Optional[datetime] = None
 
@@ -20,6 +21,7 @@ class UpdateQcSettingsDto(BaseModel):
     maxDurationSec: Optional[int] = None
     systemPrompt: Optional[str] = None
     disabledPipelineIds: Optional[List[int]] = None
+    inputSource: Optional[str] = None
 
 class QcRuleDto(BaseModel):
     id: int
@@ -70,6 +72,8 @@ class CallEvaluationItemDto(BaseModel):
     bottleneck: Optional[str] = None
     summary: Optional[str] = None
     anomalyPoints: int = 0
+    sourceMode: str = "audio"
+    transcriptId: Optional[int] = None
 
 class CallEvaluationDetailDto(CallEvaluationItemDto):
     transcript: Optional[str] = None

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 from sqlalchemy import (
-    Column, Integer, String, Float, Boolean, DateTime, Numeric, Text, ForeignKey,
+    Column, Integer, BigInteger, String, Float, Boolean, DateTime, Numeric, Text, ForeignKey,
     Index, UniqueConstraint, func, text
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -316,6 +316,7 @@ class QcSettings(Base):
     max_duration_sec = Column(Integer, nullable=False, default=600)
     disabled_pipeline_ids = Column(JSONB, nullable=True, default=list)
     system_prompt = Column(Text, nullable=True)
+    input_source = Column(Text, nullable=False, default="audio", server_default="audio")
     last_call_synced_at = Column(DateTime(timezone=True), nullable=True)
     activated_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
@@ -370,8 +371,15 @@ class QcCallEvaluation(Base):
     summary = Column(Text, nullable=True)
     recommendation = Column(Text, nullable=True)
     anomaly_points = Column(Integer, nullable=False, default=0)
+    attempts = Column(Integer, default=0, server_default="0", nullable=False)
     processing_started_at = Column(DateTime(timezone=True), nullable=True)
+    next_retry_at = Column(DateTime(timezone=True), nullable=True)
+    source_mode = Column(Text, default="audio", server_default="audio", nullable=False)
+    transcript_id = Column(Integer, ForeignKey("call_transcripts.id", ondelete="SET NULL"), nullable=True)
+    measured_duration_sec = Column(Integer, nullable=True)
+    error_message = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime(timezone=True), nullable=True, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     __table_args__ = (
         UniqueConstraint("account_id", "external_call_id", name="qc_call_evaluations_account_external_call_id_key"),
@@ -658,7 +666,7 @@ class CallPin(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
-    call_id = Column(Integer, ForeignKey("qc_call_evaluations.id", ondelete="CASCADE"), nullable=True)
+    call_id = Column(Integer, ForeignKey("qc_call_evaluations.id", ondelete="SET NULL"), nullable=True)
     external_call_id = Column(Text, nullable=False)
     lead_id = Column(Integer, ForeignKey("leads.id", ondelete="SET NULL"), nullable=True)
     lead_external_id = Column(Text, nullable=True)
@@ -667,12 +675,16 @@ class CallPin(Base):
     status = Column(Text, nullable=False, default="pending")  # pending | processing | completed | skipped | error
     skip_reason = Column(Text, nullable=True)
     source_mode = Column(Text, nullable=True)  # transcript | audio
+    transcript_id = Column(Integer, ForeignKey("call_transcripts.id", ondelete="SET NULL"), nullable=True)
     title = Column(Text, nullable=True)
     is_meaningful = Column(Boolean, nullable=True)
     pin_data = Column(JSONB, nullable=True)
     formatted_note = Column(Text, nullable=True)
     ai_model = Column(Text, nullable=True)
     error_message = Column(Text, nullable=True)
+    attempts = Column(Integer, default=0, server_default="0", nullable=False)
+    processing_started_at = Column(DateTime(timezone=True), nullable=True)
+    next_retry_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
 
@@ -704,8 +716,9 @@ class CallTranscript(Base):
     audio_duration_sec = Column(Float, nullable=True)
     audio_mime = Column(String, nullable=True)
     error_message = Column(Text, nullable=True)
-    attempts = Column(Integer, nullable=False, default=0)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
     processing_started_at = Column(DateTime(timezone=True), nullable=True)
+    next_retry_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
@@ -714,6 +727,22 @@ class CallTranscript(Base):
         Index("idx_call_transcripts_acc_status", "account_id", "status"),
         Index("idx_call_transcripts_call_id", "call_id"),
         Index("idx_call_transcripts_acc_created", "account_id", "created_at"),
+    )
+
+
+class CallSyncState(Base):
+    __tablename__ = "call_sync_state"
+
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), primary_key=True)
+    last_call_synced_at = Column(DateTime(timezone=True), nullable=True)
+    backfill_done = Column(Boolean, nullable=False, default=False, server_default="false")
+    backfill_page = Column(Integer, nullable=False, default=1, server_default="1")
+    backfill_last_first_id = Column(BigInteger, nullable=True)
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        onupdate=lambda: datetime.now(timezone.utc),
     )
 
 

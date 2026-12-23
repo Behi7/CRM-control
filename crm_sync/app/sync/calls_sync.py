@@ -8,7 +8,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.models import (
     Account, Lead, Pipeline, AmoUser,
-    QcSettings, QcCallEvaluation
+    QcSettings, QcCallEvaluation, CallSyncState
 )
 from app.core.security import decrypt_token
 from app.core.crm_client import crm_client
@@ -23,6 +23,15 @@ def _safe_int(value: Any, default: int = 0) -> int:
         return int(float(value))
     except (ValueError, TypeError, OverflowError):
         return default
+
+
+def _safe_int_or_none(value: Any) -> Optional[int]:
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 def _safe_utc_dt(ts: Any, fallback: Optional[datetime] = None) -> Optional[datetime]:
@@ -80,19 +89,26 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
         if not amo_token:
             return False
 
-        # 2. Получаем курсор последней синхронизации звонков (атомарный get_or_create QcSettings)
+        # 2. Получаем курсор и состояние бэкфилла из call_sync_state (атомарный get_or_create)
         await session.execute(
-            insert(QcSettings)
+            insert(CallSyncState)
             .values(account_id=account_id)
             .on_conflict_do_nothing(index_elements=["account_id"])
         )
-        qc_stmt = select(QcSettings).where(QcSettings.account_id == account_id)
-        qc_settings = (await session.execute(qc_stmt)).scalar_one()
+        sync_state = (
+            await session.execute(select(CallSyncState).where(CallSyncState.account_id == account_id))
+        ).scalar_one()
 
-        # 3. Фиксируем временное окно и параметры синхронизации
+        sync_last_synced_at = sync_state.last_call_synced_at
+        sync_backfill_done = bool(sync_state.backfill_done)
+        sync_backfill_page = max(1, _safe_int(sync_state.backfill_page, 1))
+        sync_last_first_id = sync_state.backfill_last_first_id
+
+        # 3. Фиксируем временное окно и параметры синхронизации (с безопасным read-fallback на legacy поля)
         job_started_at = datetime.now(timezone.utc)
         anomaly_cfg = dict(acc.anomaly_settings or {})
-        calls_backfill_done = anomaly_cfg.get("calls_backfill_done", False)
+        legacy_backfill_done = bool(anomaly_cfg.get("calls_backfill_done", False))
+        calls_backfill_done = sync_backfill_done or legacy_backfill_done
 
         filter_params: Dict[str, Any] = {
             "filter[note_type][]": ["call_in", "call_out"],
@@ -105,9 +121,16 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
         last_synced_at: Optional[datetime] = None
         window_from: Optional[datetime] = None
         if not is_backfill:
-            last_synced_at = qc_settings.last_call_synced_at
+            last_synced_at = sync_last_synced_at
             if not last_synced_at:
-                # Fallback если qc_settings только что создана, но бэкфилл уже отмечен выполненным:
+                # Legacy read-fallback на qc_settings.last_call_synced_at
+                last_synced_at = (
+                    await session.execute(
+                        select(QcSettings.last_call_synced_at).where(QcSettings.account_id == account_id)
+                    )
+                ).scalar_one_or_none()
+            if not last_synced_at:
+                # Fallback если курсор еще нигде не сохранен, но бэкфилл уже отмечен выполненным:
                 # отталкиваемся от времени последней синхронизации сделок или берем последние 2 часа
                 last_synced_at = acc.last_synced_at or (job_started_at - timedelta(hours=2))
             if last_synced_at and last_synced_at.tzinfo is None:
@@ -121,14 +144,13 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
         # 4. Постраничная выгрузка
         MAX_CALL_PAGES = 500 if is_backfill else 50
         start_page = 1
-        last_first_id = None
+        last_first_id: Optional[int] = None
         if is_backfill:
-            try:
-                saved_page = int(anomaly_cfg.get("calls_backfill_page") or 1)
-                start_page = max(1, saved_page)
-            except (ValueError, TypeError):
-                start_page = 1
-            last_first_id = anomaly_cfg.get("calls_backfill_last_first_id")
+            legacy_page = max(1, _safe_int(anomaly_cfg.get("calls_backfill_page"), 1))
+            start_page = legacy_page if (sync_backfill_page == 1 and legacy_page > 1) else sync_backfill_page
+            last_first_id = sync_last_first_id
+            if last_first_id is None and anomaly_cfg.get("calls_backfill_last_first_id") is not None:
+                last_first_id = _safe_int_or_none(anomaly_cfg.get("calls_backfill_last_first_id"))
             if start_page > 1:
                 logger.info(f"Account #{account_id}: resuming calls backfill from page {start_page}...")
 
@@ -180,7 +202,7 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                     max_seen_updated_at = n_upd
 
             # Loop detection
-            current_first_id = notes[0].get("id") if notes else None
+            current_first_id = _safe_int_or_none(notes[0].get("id")) if notes else None
             if current_first_id is not None and current_first_id == last_first_id:
                 logger.warning(
                     f"Account #{account_id}: detected calls pagination loop on page {page} "
@@ -193,13 +215,14 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
             call_notes = [n for n in notes if n.get("note_type") in ("call_in", "call_out")]
             if not call_notes:
                 if is_backfill:
-                    await _merge_anomaly_settings(
-                        session,
-                        account_id,
-                        {
-                            "calls_backfill_page": page + 1,
-                            "calls_backfill_last_first_id": current_first_id,
-                        },
+                    await session.execute(
+                        update(CallSyncState)
+                        .where(CallSyncState.account_id == account_id)
+                        .values(
+                            backfill_page=page + 1,
+                            backfill_last_first_id=current_first_id,
+                            updated_at=datetime.now(timezone.utc),
+                        )
                     )
                     await session.commit()
                 if len(notes) < 250:
@@ -226,6 +249,7 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                     existing_rows[row[0]] = row[1:]
 
             batch_calls = []
+            pending_ingested_notifications: List[Dict[str, Any]] = []
             backfilled_recordings = 0
 
             # Batch-prefetch missing leads and amo_users for this page (eliminates per-note N+1 SELECTs)
@@ -299,6 +323,7 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                         existing_amo_user_id,
                     ) = existing_rows[note_id]
                     row_updated = False
+                    url_added = False
                     if (not existing_rec_url or not existing_rec_url.strip()) and link:
                         rec_res = await session.execute(
                             text("""
@@ -311,6 +336,7 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                         )
                         if rec_res.rowcount:
                             row_updated = True
+                            url_added = True
 
                     meta_sets: List[str] = []
                     meta_params: Dict[str, Any] = {"id": existing_row_id}
@@ -354,6 +380,14 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                         )
                         if meta_res.rowcount:
                             row_updated = True
+
+                    if url_added:
+                        pending_ingested_notifications.append({
+                            "account_id": account_id,
+                            "external_call_id": note_id,
+                            "lead_id": existing_lead_id if existing_lead_id is not None else cand_lead_id,
+                            "duration_seconds": duration if duration > 0 else (existing_dur or 0),
+                        })
 
                     if row_updated:
                         backfilled_recordings += 1
@@ -400,20 +434,46 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                 })
 
             if batch_calls:
-                insert_stmt = insert(QcCallEvaluation).values(batch_calls).on_conflict_do_nothing(
-                    index_elements=["account_id", "external_call_id"]
+                insert_stmt = (
+                    insert(QcCallEvaluation)
+                    .values(batch_calls)
+                    .on_conflict_do_nothing(index_elements=["account_id", "external_call_id"])
+                    .returning(
+                        QcCallEvaluation.external_call_id,
+                        QcCallEvaluation.lead_id,
+                        QcCallEvaluation.duration_seconds,
+                    )
                 )
-                await session.execute(insert_stmt)
-                total_saved += len(batch_calls)
+                inserted_rows = (await session.execute(insert_stmt)).all()
+                total_saved += len(inserted_rows)
+                for ins_ext_id, ins_lead_id, ins_dur in inserted_rows:
+                    pending_ingested_notifications.append({
+                        "account_id": account_id,
+                        "external_call_id": str(ins_ext_id),
+                        "lead_id": ins_lead_id,
+                        "duration_seconds": ins_dur,
+                    })
+
+            if pending_ingested_notifications:
+                try:
+                    async with session.begin_nested():
+                        for payload in pending_ingested_notifications:
+                            await session.execute(
+                                text("SELECT pg_notify('call_ingested', :p)"),
+                                {"p": json.dumps(payload)},
+                            )
+                except Exception as notify_err:
+                    logger.debug(f"Account #{account_id}: call_ingested pg_notify skipped: {notify_err}")
 
             if is_backfill:
-                await _merge_anomaly_settings(
-                    session,
-                    account_id,
-                    {
-                        "calls_backfill_page": page + 1,
-                        "calls_backfill_last_first_id": current_first_id,
-                    },
+                await session.execute(
+                    update(CallSyncState)
+                    .where(CallSyncState.account_id == account_id)
+                    .values(
+                        backfill_page=page + 1,
+                        backfill_last_first_id=current_first_id,
+                        updated_at=datetime.now(timezone.utc),
+                    )
                 )
 
             if batch_calls or backfilled_recordings or is_backfill:
@@ -441,8 +501,17 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
             ):
                 safe_cursor = min(max_seen_updated_at + timedelta(minutes=5) - timedelta(seconds=1), job_started_at)
                 if safe_cursor > last_synced_at:
-                    qc_settings.last_call_synced_at = safe_cursor
-                    qc_settings.updated_at = datetime.now(timezone.utc)
+                    state_values: Dict[str, Any] = {
+                        "last_call_synced_at": safe_cursor,
+                        "updated_at": datetime.now(timezone.utc),
+                    }
+                    if legacy_backfill_done and not sync_backfill_done:
+                        state_values["backfill_done"] = True
+                    await session.execute(
+                        update(CallSyncState)
+                        .where(CallSyncState.account_id == account_id)
+                        .values(**state_values)
+                    )
                     await session.commit()
                     logger.warning(
                         f"Account #{account_id}: incremental calls sync hit MAX_CALL_PAGES ({MAX_CALL_PAGES}) "
@@ -456,21 +525,25 @@ async def run_calls_sync(session: AsyncSession, account_id: int) -> bool:
                 f"Incomplete calls sync for account #{account_id}: "
                 f"found={total_found}, saved={total_saved}, is_backfill={is_backfill}, "
                 f"had_error={had_error}, hit_limit={hit_limit}, page={page}. "
-                f"Cursor and calls_backfill_done will NOT be advanced."
+                f"Cursor and backfill_done will NOT be advanced."
             )
             return False
 
-        # Обновляем курсор и флаг завершения бэкфилла только при чистом завершении
-        if qc_settings:
-            qc_settings.last_call_synced_at = job_started_at
-            qc_settings.updated_at = job_started_at
+        # Обновляем курсор и флаг завершения бэкфилла в call_sync_state только при чистом завершении
+        final_values: Dict[str, Any] = {
+            "last_call_synced_at": job_started_at,
+            "updated_at": job_started_at,
+        }
+        if is_backfill or legacy_backfill_done:
+            final_values["backfill_done"] = True
         if is_backfill:
-            await _merge_anomaly_settings(
-                session,
-                account_id,
-                {"calls_backfill_done": True},
-                remove_keys=("calls_backfill_page", "calls_backfill_last_first_id"),
-            )
+            final_values["backfill_page"] = 1
+            final_values["backfill_last_first_id"] = None
+        await session.execute(
+            update(CallSyncState)
+            .where(CallSyncState.account_id == account_id)
+            .values(**final_values)
+        )
         await session.commit()
 
         logger.info(

@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import asyncpg
@@ -38,6 +38,40 @@ logger = logging.getLogger("TranscriptionService")
 MAX_ATTEMPTS = 3
 STALE_PROCESSING_MINUTES = 5
 WORKER_CONCURRENCY = 2
+
+
+def _is_retryable_error(exc: Exception) -> bool:
+    """Returns True for transient HTTP/network/rate-limit errors eligible for retry backoff."""
+    if isinstance(exc, (TimeoutError, asyncio.TimeoutError, ConnectionError)):
+        return True
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        resp = getattr(exc, "response", None)
+        status_code = getattr(resp, "status_code", None)
+    if status_code in (429, 500, 502, 503, 504):
+        return True
+    exc_name = exc.__class__.__name__.lower()
+    if any(k in exc_name for k in ("timeout", "connecterror", "networkerror", "transporterror", "remotedisconnected")):
+        return True
+    msg = str(exc).lower()
+    return any(
+        token in msg
+        for token in (
+            "429",
+            "500",
+            "502",
+            "503",
+            "504",
+            "timeout",
+            "timed out",
+            "connection",
+            "network",
+            "rate limit",
+            "quota",
+            "temporarily unavailable",
+            "overloaded",
+        )
+    )
 
 
 def _normalize_asyncpg_dsn() -> str:
@@ -98,7 +132,13 @@ async def build_crm_vocabulary(
 async def discover_and_queue_calls(session: AsyncSession) -> int:
     """Finds eligible calls in qc_call_evaluations (read-only) and queues pending call_transcripts."""
     accounts = (
-        await session.execute(select(Account).where(Account.ai_enabled == True))
+        await session.execute(
+            select(Account).where(
+                Account.ai_enabled == True,
+                Account.status == "connected",
+                Account.sync_status == "active",
+            )
+        )
     ).scalars().all()
 
     now_utc = datetime.now(timezone.utc)
@@ -114,14 +154,37 @@ async def discover_and_queue_calls(session: AsyncSession) -> int:
         max_dur = int(cfg["max_duration_sec"])
         disabled_pipes = list(cfg["disabled_pipeline_ids"])
 
+        requeue_res = await session.execute(
+            text("""
+                UPDATE call_transcripts ct
+                SET status = 'pending',
+                    skip_reason = NULL,
+                    error_message = NULL,
+                    attempts = 0,
+                    next_retry_at = NULL,
+                    processing_started_at = NULL,
+                    updated_at = NOW()
+                FROM qc_call_evaluations q
+                WHERE ct.account_id = :acc_id
+                  AND ct.status = 'skipped'
+                  AND ct.skip_reason = 'Missing recording URL'
+                  AND q.account_id = ct.account_id
+                  AND q.external_call_id = ct.external_call_id
+                  AND q.recording_url IS NOT NULL
+                  AND btrim(q.recording_url) <> ''
+            """),
+            {"acc_id": acc.id},
+        )
+        queued_total += int(requeue_res.rowcount or 0)
+
         if disabled_pipes:
             res = await session.execute(
                 text("""
-                    INSERT INTO call_transcripts (account_id, external_call_id, call_id, status, mode, language_codes)
-                    SELECT q.account_id, q.external_call_id, q.id, 'pending', :mode, CAST(:langs AS jsonb)
+                    INSERT INTO call_transcripts (account_id, external_call_id, call_id, status, mode, language_codes, attempts)
+                    SELECT q.account_id, q.external_call_id, q.id, 'pending', :mode, CAST(:langs AS jsonb), 0
                     FROM qc_call_evaluations q
                     WHERE q.account_id = :acc_id
-                      AND q.call_status = 4
+                      AND (q.call_status = 4 OR (q.call_status IS NULL AND q.duration_seconds > 0))
                       AND q.duration_seconds > 0
                       AND q.duration_seconds >= :min_dur
                       AND q.duration_seconds <= :max_dur
@@ -151,11 +214,11 @@ async def discover_and_queue_calls(session: AsyncSession) -> int:
         else:
             res = await session.execute(
                 text("""
-                    INSERT INTO call_transcripts (account_id, external_call_id, call_id, status, mode, language_codes)
-                    SELECT q.account_id, q.external_call_id, q.id, 'pending', :mode, CAST(:langs AS jsonb)
+                    INSERT INTO call_transcripts (account_id, external_call_id, call_id, status, mode, language_codes, attempts)
+                    SELECT q.account_id, q.external_call_id, q.id, 'pending', :mode, CAST(:langs AS jsonb), 0
                     FROM qc_call_evaluations q
                     WHERE q.account_id = :acc_id
-                      AND q.call_status = 4
+                      AND (q.call_status = 4 OR (q.call_status IS NULL AND q.duration_seconds > 0))
                       AND q.duration_seconds > 0
                       AND q.duration_seconds >= :min_dur
                       AND q.duration_seconds <= :max_dur
@@ -198,6 +261,7 @@ async def recover_stale_transcripts(session: AsyncSession) -> int:
                     ELSE COALESCE(error_message, 'Timed out while processing')
                 END,
                 processing_started_at = NULL,
+                next_retry_at = NULL,
                 updated_at = NOW()
             WHERE status = 'processing'
               AND processing_started_at < NOW() - make_interval(mins => :stale_mins)
@@ -218,6 +282,7 @@ async def claim_pending_transcripts(session: AsyncSession, limit: int = 4) -> Li
                 SELECT id, ROW_NUMBER() OVER (PARTITION BY account_id ORDER BY id ASC) AS rn
                 FROM call_transcripts
                 WHERE status = 'pending'
+                  AND (next_retry_at IS NULL OR next_retry_at <= NOW())
             ),
             picked AS (
                 SELECT ct.id
@@ -230,6 +295,7 @@ async def claim_pending_transcripts(session: AsyncSession, limit: int = 4) -> Li
             UPDATE call_transcripts ct
             SET status = 'processing',
                 processing_started_at = NOW(),
+                next_retry_at = NULL,
                 attempts = ct.attempts + 1,
                 error_message = NULL,
                 updated_at = NOW()
@@ -258,8 +324,22 @@ async def process_transcript(
         raise HTTPException(status_code=404, detail="Transcript not found")
 
     if force:
+        now_utc = datetime.now(timezone.utc)
+        started_at = tr.processing_started_at
+        if started_at is not None and started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        if (
+            tr.status == "processing"
+            and started_at is not None
+            and started_at > now_utc - timedelta(minutes=STALE_PROCESSING_MINUTES)
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Transcript is currently processing. Please try again shortly.",
+            )
         tr.status = "processing"
-        tr.processing_started_at = datetime.now(timezone.utc)
+        tr.processing_started_at = now_utc
+        tr.next_retry_at = None
         tr.attempts = int(tr.attempts or 0) + 1
         tr.error_message = None
         tr.skip_reason = None
@@ -270,6 +350,7 @@ async def process_transcript(
         tr.status = "failed"
         tr.error_message = "Account not found"
         tr.processing_started_at = None
+        tr.next_retry_at = None
         await _emit_transcript_ready(session, tr)
         await session.commit()
         return tr
@@ -306,6 +387,7 @@ async def process_transcript(
         tr.status = "skipped"
         tr.skip_reason = "Missing recording URL"
         tr.processing_started_at = None
+        tr.next_retry_at = None
         await _emit_transcript_ready(session, tr)
         await session.commit()
         return tr
@@ -314,6 +396,7 @@ async def process_transcript(
         tr.status = "failed"
         tr.error_message = "AI token is not configured for account"
         tr.processing_started_at = None
+        tr.next_retry_at = None
         await _emit_transcript_ready(session, tr)
         await session.commit()
         return tr
@@ -340,6 +423,7 @@ async def process_transcript(
                 f"Audio duration {eff_dur:.1f}s outside [{cfg['min_duration_sec']}s, {cfg['max_duration_sec']}s]"
             )
             tr.processing_started_at = None
+            tr.next_retry_at = None
             await _emit_transcript_ready(session, tr)
             await session.commit()
             return tr
@@ -391,6 +475,21 @@ async def process_transcript(
                     )
         metrics = compute_speech_metrics(segments, eff_dur, diarization_skipped=diarization_skipped)
         raw_text = format_transcript_text(segments)
+        if not raw_segments or not (raw_text or "").strip():
+            tr.provider_model = model_used
+            tr.detected_language = detected_lang
+            tr.segments = []
+            tr.speaker_map = {}
+            tr.speech_metrics = None
+            tr.raw_text = None
+            tr.status = "skipped"
+            tr.skip_reason = "empty_audio_transcript"
+            tr.error_message = None
+            tr.processing_started_at = None
+            tr.next_retry_at = None
+            await _emit_transcript_ready(session, tr)
+            await session.commit()
+            return tr
 
         tr.provider_model = model_used
         tr.detected_language = detected_lang
@@ -402,14 +501,25 @@ async def process_transcript(
         tr.skip_reason = None
         tr.error_message = None
         tr.processing_started_at = None
+        tr.next_retry_at = None
         await _emit_transcript_ready(session, tr)
         await session.commit()
         return tr
     except Exception as exc:
         logger.warning(f"Transcription #{transcript_id} failed: {exc}")
+        attempts = int(tr.attempts or 0)
+        if _is_retryable_error(exc) and attempts < MAX_ATTEMPTS:
+            delay_seconds = 60 * (3 ** max(attempts - 1, 0))
+            tr.status = "pending"
+            tr.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
+            tr.error_message = str(exc)[:1000]
+            tr.processing_started_at = None
+            await session.commit()
+            return tr
         tr.status = "failed"
         tr.error_message = str(exc)[:1000]
         tr.processing_started_at = None
+        tr.next_retry_at = None
         await _emit_transcript_ready(session, tr)
         await session.commit()
         return tr
@@ -425,8 +535,9 @@ async def _listen_loop(wakeup: asyncio.Event) -> None:
             def _cb(_connection, _pid, _channel, _payload):
                 wakeup.set()
 
+            await conn.add_listener("call_ingested", _cb)
             await conn.add_listener("call_pin_candidate", _cb)
-            logger.info("Transcription LISTEN active on 'call_pin_candidate'")
+            logger.info("Transcription LISTEN active on 'call_ingested', 'call_pin_candidate'")
             while True:
                 await asyncio.sleep(30.0)
                 await conn.execute("SELECT 1")
@@ -564,7 +675,17 @@ async def list_transcripts(
             Lead.name.label("lead_name"),
             AmoUser.name.label("manager_name"),
         )
-        .outerjoin(QcCallEvaluation, QcCallEvaluation.id == CallTranscript.call_id)
+        .outerjoin(
+            QcCallEvaluation,
+            or_(
+                QcCallEvaluation.id == CallTranscript.call_id,
+                and_(
+                    CallTranscript.call_id.is_(None),
+                    QcCallEvaluation.account_id == CallTranscript.account_id,
+                    QcCallEvaluation.external_call_id == CallTranscript.external_call_id,
+                ),
+            ),
+        )
         .outerjoin(Lead, Lead.id == QcCallEvaluation.lead_id)
         .outerjoin(AmoUser, AmoUser.id == QcCallEvaluation.amo_user_id)
         .where(where_clause)
@@ -606,7 +727,17 @@ async def get_transcript_detail(session: AsyncSession, transcript_id: int) -> Tu
             Lead.name.label("lead_name"),
             AmoUser.name.label("manager_name"),
         )
-        .outerjoin(QcCallEvaluation, QcCallEvaluation.id == CallTranscript.call_id)
+        .outerjoin(
+            QcCallEvaluation,
+            or_(
+                QcCallEvaluation.id == CallTranscript.call_id,
+                and_(
+                    CallTranscript.call_id.is_(None),
+                    QcCallEvaluation.account_id == CallTranscript.account_id,
+                    QcCallEvaluation.external_call_id == CallTranscript.external_call_id,
+                ),
+            ),
+        )
         .outerjoin(Lead, Lead.id == QcCallEvaluation.lead_id)
         .outerjoin(AmoUser, AmoUser.id == QcCallEvaluation.amo_user_id)
         .where(CallTranscript.id == transcript_id)

@@ -32,6 +32,7 @@ class UpdateAiSettingsDto(BaseModel):
     qcMaxDurationSec: Optional[int] = None
     qcSystemPrompt: Optional[str] = None
     qcDisabledPipelineIds: Optional[list[int]] = None
+    qcInputSource: Optional[str] = None
     anomalyEnabled: Optional[bool] = None
     anomalyVisibility: Optional[int] = None
     anomalyAiModel: Optional[str] = None
@@ -48,6 +49,7 @@ class UpdateAiSettingsDto(BaseModel):
     callPinsVisibility: Optional[int] = None
     callPinsAutoPostToCrm: Optional[bool] = None
     callPinsOutputLanguage: Optional[str] = None
+    callPinsInputSource: Optional[str] = None
     callPinsMinDurationSec: Optional[int] = None
     callPinsAiModel: Optional[str] = None
     callPinsDisabledPipelineIds: Optional[list[int]] = None

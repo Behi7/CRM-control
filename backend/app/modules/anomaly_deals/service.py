@@ -13,7 +13,7 @@ from app.core.database import AsyncSessionLocal
 from app.models import (
     Account, Lead, Pipeline, Stage, AmoUser, Tag, LeadTag,
     LeadStageHistory, LeadStageSkip, QcCallEvaluation, DealAnomalyAudit, LeadTask,
-    QcSettings
+    QcSettings, CallSyncState
 )
 from app.core.security import decrypt_token
 from app.modules.anomaly_deals.schemas import (
@@ -999,8 +999,12 @@ async def run_batch_audit(
 
     # 3. Вотермарка синхронизации звонков (Data Watermark):
     # Модуль берет сделку на аудит только тогда, когда воркер подтвердил выгрузку звонков в БД!
-    qc_stmt = select(QcSettings.last_call_synced_at).where(QcSettings.account_id == account_id)
-    last_call_synced_at = (await session.execute(qc_stmt)).scalar_one_or_none()
+    qc_stmt = select(QcSettings.last_call_synced_at, QcSettings.is_enabled).where(QcSettings.account_id == account_id)
+    qc_row = (await session.execute(qc_stmt)).first()
+    sync_stmt = select(CallSyncState.last_call_synced_at).where(CallSyncState.account_id == account_id)
+    css_last_synced_at = (await session.execute(sync_stmt)).scalar_one_or_none()
+    last_call_synced_at = css_last_synced_at if css_last_synced_at is not None else (qc_row[0] if qc_row else None)
+    qc_is_enabled = bool(qc_row[1]) if qc_row else False
     if not last_call_synced_at:
         logger.info(f"Account #{account_id}: Anomaly audit waiting for initial calls sync watermark.")
         return 0
@@ -1096,35 +1100,36 @@ async def run_batch_audit(
 
     for lead in leads:
         # 5. Защита синхронизации с контролем качества (QC Dependency Guard):
-        # Если у сделки есть звонки в статусах 'raw', 'pending' или 'processing',
+        # Если QC включен для аккаунта и у сделки есть звонки в статусах 'raw', 'pending' или 'processing',
         # пропускаем сделку и ждем QC (но не дольше ANOMALY_QC_WAIT_MAX_HOURS часов).
-        blocking_qc_stmt = select(
-            func.count(QcCallEvaluation.id),
-            func.min(func.coalesce(QcCallEvaluation.processing_started_at, QcCallEvaluation.created_at)),
-        ).where(
-            QcCallEvaluation.account_id == account_id,
-            QcCallEvaluation.lead_id == lead.id,
-            QcCallEvaluation.status.in_(("pending", "raw", "processing")),
-        )
-        blocking_qc_count, oldest_blocking_at = (await session.execute(blocking_qc_stmt)).one()
-        if blocking_qc_count and blocking_qc_count > 0:
-            if oldest_blocking_at is not None and oldest_blocking_at.tzinfo is None:
-                oldest_blocking_at = oldest_blocking_at.replace(tzinfo=timezone.utc)
-            wait_cutoff = now_utc - timedelta(hours=ANOMALY_QC_WAIT_MAX_HOURS)
-            if oldest_blocking_at is None or oldest_blocking_at >= wait_cutoff:
-                logger.info(
-                    f"Lead #{lead.id} has {blocking_qc_count} blocking QC call(s) "
-                    f"(raw/pending/processing). Waiting for QC worker before anomaly audit."
-                )
-                if lead.crm_closed_at:
-                    if earliest_pending_qc_time is None or lead.crm_closed_at < earliest_pending_qc_time:
-                        earliest_pending_qc_time = lead.crm_closed_at
-                continue
-            logger.warning(
-                f"Lead #{lead.id} has {blocking_qc_count} QC call(s) stuck since "
-                f"{oldest_blocking_at.isoformat()} (> {ANOMALY_QC_WAIT_MAX_HOURS}h cap). "
-                "Proceeding with anomaly audit using available data."
+        if qc_is_enabled:
+            blocking_qc_stmt = select(
+                func.count(QcCallEvaluation.id),
+                func.min(func.coalesce(QcCallEvaluation.processing_started_at, QcCallEvaluation.created_at)),
+            ).where(
+                QcCallEvaluation.account_id == account_id,
+                QcCallEvaluation.lead_id == lead.id,
+                QcCallEvaluation.status.in_(("pending", "raw", "processing")),
             )
+            blocking_qc_count, oldest_blocking_at = (await session.execute(blocking_qc_stmt)).one()
+            if blocking_qc_count and blocking_qc_count > 0:
+                if oldest_blocking_at is not None and oldest_blocking_at.tzinfo is None:
+                    oldest_blocking_at = oldest_blocking_at.replace(tzinfo=timezone.utc)
+                wait_cutoff = now_utc - timedelta(hours=ANOMALY_QC_WAIT_MAX_HOURS)
+                if oldest_blocking_at is None or oldest_blocking_at >= wait_cutoff:
+                    logger.info(
+                        f"Lead #{lead.id} has {blocking_qc_count} blocking QC call(s) "
+                        f"(raw/pending/processing). Waiting for QC worker before anomaly audit."
+                    )
+                    if lead.crm_closed_at:
+                        if earliest_pending_qc_time is None or lead.crm_closed_at < earliest_pending_qc_time:
+                            earliest_pending_qc_time = lead.crm_closed_at
+                    continue
+                logger.warning(
+                    f"Lead #{lead.id} has {blocking_qc_count} QC call(s) stuck since "
+                    f"{oldest_blocking_at.isoformat()} (> {ANOMALY_QC_WAIT_MAX_HOURS}h cap). "
+                    "Proceeding with anomaly audit using available data."
+                )
 
         p_id = lead.pipeline_id or 0
         if p_id not in benchmarks_cache:

@@ -1,6 +1,7 @@
 import { baseApi } from '../../../shared/api/base-client';
 
 export type CallPinOutputLanguage = 'auto' | 'ru' | 'uz';
+export type CallPinInputSource = 'audio' | 'transcript';
 
 export interface CallPinTemplateField {
   key: string;
@@ -30,6 +31,7 @@ export interface CallPinsSettings {
   visibilityLevel: 1 | 2 | 3;
   autoPostToCrm: boolean;
   outputLanguage: CallPinOutputLanguage;
+  inputSource?: CallPinInputSource;
   aiModel: string;
   effectiveAiModel: string;
   minDurationSec: number;
@@ -47,6 +49,7 @@ export interface UpdateCallPinsSettingsPayload {
   visibilityLevel?: 1 | 2 | 3;
   autoPostToCrm?: boolean;
   outputLanguage?: CallPinOutputLanguage;
+  inputSource?: CallPinInputSource;
   aiModel?: string;
   minDurationSec?: number;
   disabledPipelineIds?: number[];
@@ -69,6 +72,7 @@ export interface CallPinItem {
   status: 'pending' | 'processing' | 'completed' | 'skipped' | 'error' | string;
   skipReason?: string | null;
   sourceMode?: string | null;
+  transcriptId?: number | null;
   language?: 'ru' | 'uz' | null;
   title?: string | null;
   isMeaningful?: boolean | null;

@@ -98,6 +98,7 @@ async def get_qc_settings(
         maxDurationSec=qc.max_duration_sec,
         systemPrompt=qc.system_prompt,
         disabledPipelineIds=qc.disabled_pipeline_ids or [],
+        inputSource=(qc.input_source or "audio"),
         lastCallSyncedAt=qc.last_call_synced_at,
         activatedAt=qc.activated_at,
     )
@@ -150,6 +151,23 @@ async def update_qc_settings(
         qc.system_prompt = dto.systemPrompt.strip() if dto.systemPrompt else None
     if dto.disabledPipelineIds is not None:
         qc.disabled_pipeline_ids = dto.disabledPipelineIds
+    if dto.inputSource is not None:
+        normalized_input_source = dto.inputSource.strip().lower()
+        if normalized_input_source not in ("audio", "transcript"):
+            raise HTTPException(
+                status_code=400,
+                detail="inputSource must be 'audio' or 'transcript'",
+            )
+        if normalized_input_source == "transcript":
+            acc = (
+                await db.execute(select(Account).where(Account.id == account_id))
+            ).scalar_one_or_none()
+            if not acc or not (acc.transcription_settings or {}).get("is_enabled"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Transcription module must be enabled before switching input_source to 'transcript'",
+                )
+        qc.input_source = normalized_input_source
 
     qc.updated_at = datetime.now(timezone.utc)
     await db.commit()
@@ -163,6 +181,7 @@ async def update_qc_settings(
         maxDurationSec=qc.max_duration_sec,
         systemPrompt=qc.system_prompt,
         disabledPipelineIds=qc.disabled_pipeline_ids or [],
+        inputSource=(qc.input_source or "audio"),
         lastCallSyncedAt=qc.last_call_synced_at,
         activatedAt=qc.activated_at,
     )

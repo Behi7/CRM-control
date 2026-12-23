@@ -9,7 +9,9 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ToggleSwitch from '../../../components/ai_settings/ToggleSwitch';
+import InputSourceToggle from '../../../components/ai_settings/InputSourceToggle';
 import type {
+  CallPinInputSource,
   CallPinOutputLanguage,
   CallPinPreset,
   CallPinTemplateField,
@@ -67,6 +69,9 @@ interface CallPinsSettingsSectionProps {
   onAutoPostToCrmChange: (value: boolean) => void;
   outputLanguage: CallPinOutputLanguage;
   onOutputLanguageChange: (value: CallPinOutputLanguage) => void;
+  inputSource?: CallPinInputSource;
+  onInputSourceChange?: (value: CallPinInputSource) => void;
+  transcriptionEnabled?: boolean;
   minDurationSec: number;
   onMinDurationSecChange: (value: number) => void;
   aiModel: string;
@@ -86,6 +91,9 @@ export default function CallPinsSettingsSection({
   onAutoPostToCrmChange,
   outputLanguage,
   onOutputLanguageChange,
+  inputSource = 'audio',
+  onInputSourceChange,
+  transcriptionEnabled = true,
   minDurationSec,
   onMinDurationSecChange,
   aiModel,
@@ -237,6 +245,16 @@ export default function CallPinsSettingsSection({
               : 'В режиме Auto нейросеть сама выбирает доминирующий язык диалога (RU или узбекский латиницей).'}
           </p>
         </div>
+
+        {onInputSourceChange && (
+          <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4">
+            <InputSourceToggle
+              value={inputSource}
+              onChange={onInputSourceChange}
+              transcriptionEnabled={transcriptionEnabled}
+            />
+          </div>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
           <div>

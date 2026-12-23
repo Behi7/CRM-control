@@ -24,6 +24,7 @@ class CallPinsSettingsDto(BaseModel):
     visibilityLevel: int = 1
     autoPostToCrm: bool = True
     outputLanguage: str = "auto"
+    inputSource: str = "audio"
     aiModel: str = ""
     effectiveAiModel: str = "gemini-2.5-flash"
     minDurationSec: int = 30
@@ -41,6 +42,7 @@ class UpdateCallPinsSettingsDto(BaseModel):
     visibilityLevel: Optional[int] = None
     autoPostToCrm: Optional[bool] = None
     outputLanguage: Optional[str] = None
+    inputSource: Optional[str] = None
     aiModel: Optional[str] = None
     minDurationSec: Optional[int] = None
     disabledPipelineIds: Optional[List[int]] = None
@@ -63,6 +65,7 @@ class CallPinItemDto(BaseModel):
     status: str
     skipReason: Optional[str] = None
     sourceMode: Optional[str] = None
+    transcriptId: Optional[int] = None
     language: Optional[str] = None
     title: Optional[str] = None
     isMeaningful: Optional[bool] = None

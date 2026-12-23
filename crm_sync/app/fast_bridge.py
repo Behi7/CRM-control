@@ -816,11 +816,18 @@ async def _process_inbound_event(event_id: int) -> None:
                         should_notify_pin = True
 
                 if should_notify_pin:
+                    ingested_payload = json.dumps({
+                        "account_id": ev_account_id,
+                        "external_call_id": str(note_id),
+                        "lead_id": lead.id if lead else None,
+                        "duration_seconds": duration,
+                    })
                     notify_payload = json.dumps({
                         "account_id": ev_account_id,
                         "external_call_id": str(note_id),
                         "lead_id": lead.id if lead else None,
                     })
+                    await session.execute(text("SELECT pg_notify('call_ingested', :p)"), {"p": ingested_payload})
                     await session.execute(text("SELECT pg_notify('call_pin_candidate', :p)"), {"p": notify_payload})
 
                 ev.status = "processed"

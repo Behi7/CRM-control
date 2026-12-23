@@ -1,5 +1,7 @@
 import { baseApi } from '../../../shared/api/base-client';
 
+export type QcInputSource = 'audio' | 'transcript';
+
 export interface QcSettings {
   accountId: number;
   isEnabled: boolean;
@@ -7,6 +9,7 @@ export interface QcSettings {
   minDurationSec: number;
   maxDurationSec: number;
   disabledPipelineIds?: number[];
+  inputSource?: QcInputSource;
   lastCallSyncedAt?: string | null;
 }
 
@@ -53,6 +56,8 @@ export interface CallEvaluationItem {
   bottleneck?: string | null;
   summary?: string | null;
   anomalyPoints: number;
+  sourceMode?: string;
+  transcriptId?: number | null;
 }
 
 export interface CallEvaluationDetail extends CallEvaluationItem {

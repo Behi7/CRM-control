@@ -3,11 +3,13 @@ import base64
 from collections import Counter
 import json
 import logging
+import re
 from datetime import datetime, timezone, timedelta
 from typing import Optional, Dict, Any, List, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, or_, and_, func, case, text, true, column
 from sqlalchemy.dialects.postgresql import JSONB
+import asyncpg
 import httpx
 
 from app.config import settings
@@ -16,7 +18,7 @@ from app.core.cache import cache_get_json, cache_set_json
 from app.core.database import AsyncSessionLocal
 from app.models import (
     Account, Lead, Pipeline, AmoUser, LeadTag,
-    QcSettings, QcRule, QcCallEvaluation
+    QcSettings, QcRule, QcCallEvaluation, CallTranscript
 )
 from app.core.security import decrypt_token
 from app.modules.quality_control.schemas import (
@@ -28,6 +30,58 @@ from app.modules.quality_control.schemas import (
 logger = logging.getLogger("QCService")
 
 MAX_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MB limit (Gemini inlineData max is 20MB)
+MAX_ATTEMPTS = 3
+STALE_PROCESSING_MINUTES = 15
+
+_RETRYABLE_STATUS_RE = re.compile(r"\b(?:429|500|502|503|504)\b")
+_RETRYABLE_KEYWORDS = (
+    "timeout",
+    "timed out",
+    "connection",
+    "connecterror",
+    "readerror",
+    "network",
+    "temporarily unavailable",
+    "overloaded",
+    "rate limit",
+    "rate_limit",
+    "resource exhausted",
+    "resource_exhausted",
+)
+
+
+def _is_retryable_error(err: Exception | str) -> bool:
+    """Returns True for transient HTTP/network/rate-limit errors safe to retry."""
+    msg = str(err or "").lower()
+    if not msg:
+        return False
+    if _RETRYABLE_STATUS_RE.search(msg):
+        return True
+    return any(k in msg for k in _RETRYABLE_KEYWORDS)
+
+
+def _apply_qc_failure(call_eval: QcCallEvaluation, err_msg: str, *, retryable: bool, force: bool) -> None:
+    """Applies retry backoff or terminal error state to a QcCallEvaluation row."""
+    now_ts = datetime.now(timezone.utc)
+    truncated = err_msg[:1000]
+    attempts = call_eval.attempts or 0
+    if retryable and attempts < MAX_ATTEMPTS and not force:
+        delay_sec = 60 * (3 ** max(attempts - 1, 0))
+        call_eval.status = "pending"
+        call_eval.next_retry_at = now_ts + timedelta(seconds=delay_sec)
+        call_eval.error_message = truncated
+        call_eval.processing_started_at = None
+        call_eval.updated_at = now_ts
+        logger.warning(
+            f"QC call #{call_eval.id} transient error (attempt {attempts}/{MAX_ATTEMPTS}, retry in {delay_sec}s): {truncated}"
+        )
+    else:
+        call_eval.status = "error"
+        call_eval.error_message = truncated
+        call_eval.skip_reason = truncated
+        call_eval.processing_started_at = None
+        call_eval.next_retry_at = None
+        call_eval.updated_at = now_ts
 
 _http_client_lock = asyncio.Lock()
 _audio_http_client: Optional[httpx.AsyncClient] = None
@@ -114,56 +168,58 @@ async def get_active_rules(session: AsyncSession, account_id: int, pipeline_id: 
     return [dict(r) for r in DEFAULT_RULES_FALLBACK]
 
 
+async def _fetch_audio_bytes_or_raise(url: str, max_bytes: int = MAX_AUDIO_BYTES) -> Tuple[bytes, str]:
+    """Скачивает аудиопоток с защитой от OOM и валидацией сигнатур (Magic Bytes)."""
+    client = await _get_audio_http_client()
+    async with client.stream("GET", url) as resp:
+        if resp.status_code != 200:
+            raise RuntimeError(f"Audio fetch HTTP {resp.status_code}")
+
+        content_len = resp.headers.get("content-length")
+        if content_len and content_len.isdigit() and int(content_len) > max_bytes:
+            raise RuntimeError(f"Audio exceeds max size: {content_len} > {max_bytes} bytes")
+
+        chunks = []
+        downloaded = 0
+        async for chunk in resp.aiter_bytes(chunk_size=65536):
+            downloaded += len(chunk)
+            if downloaded > max_bytes:
+                raise RuntimeError(f"Audio stream exceeded max size limit {max_bytes} bytes")
+            chunks.append(chunk)
+
+        data = b"".join(chunks)
+        if not data or len(data) < 12:
+            raise RuntimeError("Audio file is empty or too short")
+
+        # 1. Определение типа по сигнатуре (Magic Bytes)
+        if data.startswith(b"RIFF") and len(data) > 12 and data[8:12] == b"WAVE":
+            return data, "audio/wav"
+        if data.startswith(b"ID3") or (len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
+            return data, "audio/mp3"
+        if data.startswith(b"OggS"):
+            return data, "audio/ogg"
+        if len(data) > 8 and data[4:8] == b"ftyp":
+            return data, "audio/mp4"
+
+        # 2. Fallback по заголовку Content-Type или URL
+        ct = resp.headers.get("content-type", "").lower()
+        clean_url = url.split("?")[0].lower()
+        if "mpeg" in ct or "mp3" in ct or clean_url.endswith(".mp3"):
+            return data, "audio/mp3"
+        if "wav" in ct or clean_url.endswith(".wav"):
+            return data, "audio/wav"
+        if "ogg" in ct or clean_url.endswith(".ogg"):
+            return data, "audio/ogg"
+        if "m4a" in ct or "mp4" in ct or clean_url.endswith(".m4a"):
+            return data, "audio/mp4"
+
+        return data, "audio/mp3"
+
+
 async def fetch_audio_bytes(url: str, max_bytes: int = MAX_AUDIO_BYTES) -> Tuple[Optional[bytes], str]:
     """Скачивает аудиопоток с защитой от OOM и валидацией сигнатур (Magic Bytes)."""
     try:
-        client = await _get_audio_http_client()
-        async with client.stream("GET", url) as resp:
-            if resp.status_code != 200:
-                logger.warning(f"Failed to fetch audio from {url}: status {resp.status_code}")
-                return None, "audio/mp3"
-
-            content_len = resp.headers.get("content-length")
-            if content_len and int(content_len) > max_bytes:
-                logger.warning(f"Audio exceeds max size: {content_len} > {max_bytes} bytes")
-                return None, "audio/mp3"
-
-            chunks = []
-            downloaded = 0
-            async for chunk in resp.aiter_bytes(chunk_size=65536):
-                downloaded += len(chunk)
-                if downloaded > max_bytes:
-                    logger.warning(f"Audio stream exceeded max size limit {max_bytes} bytes. Aborting.")
-                    return None, "audio/mp3"
-                chunks.append(chunk)
-
-            data = b"".join(chunks)
-            if not data or len(data) < 12:
-                return None, "audio/mp3"
-
-            # 1. Определение типа по сигнатуре (Magic Bytes)
-            if data.startswith(b"RIFF") and len(data) > 12 and data[8:12] == b"WAVE":
-                return data, "audio/wav"
-            if data.startswith(b"ID3") or (len(data) > 2 and data[0] == 0xFF and (data[1] & 0xE0) == 0xE0):
-                return data, "audio/mp3"
-            if data.startswith(b"OggS"):
-                return data, "audio/ogg"
-            if len(data) > 8 and data[4:8] == b"ftyp":
-                return data, "audio/mp4"
-
-            # 2. Fallback по заголовку Content-Type или URL
-            ct = resp.headers.get("content-type", "").lower()
-            clean_url = url.split("?")[0].lower()
-            if "mpeg" in ct or "mp3" in ct or clean_url.endswith(".mp3"):
-                return data, "audio/mp3"
-            if "wav" in ct or clean_url.endswith(".wav"):
-                return data, "audio/wav"
-            if "ogg" in ct or clean_url.endswith(".ogg"):
-                return data, "audio/ogg"
-            if "m4a" in ct or "mp4" in ct or clean_url.endswith(".m4a"):
-                return data, "audio/mp4"
-
-            return data, "audio/mp3"
+        return await _fetch_audio_bytes_or_raise(url, max_bytes=max_bytes)
     except Exception as e:
         logger.warning(f"Failed to fetch audio from {url}: {e}")
         return None, "audio/mp3"
@@ -322,27 +378,87 @@ def _parse_gemini_json_response(data: Dict[str, Any]) -> Optional[Dict[str, Any]
         raise
 
 
-async def evaluate_call_with_gemini(
-    audio_bytes: bytes,
-    mime_type: str,
-    rules: List[Dict[str, Any]],
-    api_key: str,
-    model_name: str,
-    custom_prompt: Optional[str] = None,
-    company_context: Optional[str] = None,
-    max_retries: int = 3,
-) -> Optional[Dict[str, Any]]:
-    """Отправляет аудио в Gemini API с защитой от Rate Limit (429/503), x-goog-api-key и чисткой JSON."""
-    b64_data = base64.b64encode(audio_bytes).decode("utf-8")
+def _format_transcript_timestamp(val: Any) -> Optional[str]:
+    """Formats numeric or protobuf-style offset values into MM:SS."""
+    if val is None or isinstance(val, bool):
+        return None
+    if isinstance(val, (int, float)):
+        sec = int(max(0.0, float(val)))
+        mm, ss = divmod(sec, 60)
+        return f"{mm:02d}:{ss:02d}"
+    s = str(val).strip().lower()
+    if not s:
+        return None
+    if s.endswith("s"):
+        s = s[:-1].strip()
+    if ":" in s:
+        parts = s.split(":")
+        try:
+            total = 0.0
+            for p in parts:
+                total = total * 60.0 + float(p)
+            sec = int(max(0.0, total))
+            mm, ss = divmod(sec, 60)
+            return f"{mm:02d}:{ss:02d}"
+        except ValueError:
+            return None
+    try:
+        sec = int(max(0.0, float(s)))
+        mm, ss = divmod(sec, 60)
+        return f"{mm:02d}:{ss:02d}"
+    except ValueError:
+        return None
+
+
+def _format_transcript_for_llm(
+    segments: Any,
+    speaker_map: Any,
+    raw_text: Optional[str],
+) -> str:
+    """Formats speaker-labeled transcript segments (with speaker_map & timestamps), falling back to raw_text."""
+    smap: Dict[str, str] = {}
+    if isinstance(speaker_map, dict):
+        for k, v in speaker_map.items():
+            label = str(v or "").strip()
+            if label:
+                smap[str(k)] = label
+
+    lines: List[str] = []
+    if isinstance(segments, list):
+        for seg in segments:
+            if not isinstance(seg, dict):
+                continue
+            seg_text = str(seg.get("text") or "").strip()
+            if not seg_text:
+                continue
+            raw_spk = seg.get("speakerRaw") if seg.get("speakerRaw") is not None else seg.get("speaker")
+            role_label = smap.get(str(raw_spk)) if raw_spk is not None else None
+            if not role_label:
+                role_label = str(seg.get("role") or raw_spk or "speaker").strip()
+            raw_ts = seg.get("startSec") if seg.get("startSec") is not None else seg.get("start")
+            ts = _format_transcript_timestamp(raw_ts)
+            if ts:
+                lines.append(f"[{ts}] {role_label}: {seg_text}")
+            else:
+                lines.append(f"{role_label}: {seg_text}")
+
+    if lines:
+        return "\n".join(lines)
+    return (raw_text or "").strip()
+
+
+def _normalize_qc_gemini_model(model_name: Optional[str]) -> str:
     clean_model = (model_name or "gemini-2.0-flash").strip().removeprefix("models/")
     if clean_model.startswith("gemin-"):
         clean_model = "gemini-" + clean_model[6:]
+    return clean_model
 
-    # Нормализуем mime-тип для Gemini API
-    gemini_mime = mime_type
-    if gemini_mime == "audio/m4a":
-        gemini_mime = "audio/mp4"
 
+def _build_qc_system_instruction(
+    rules: List[Dict[str, Any]],
+    custom_prompt: Optional[str] = None,
+    company_context: Optional[str] = None,
+) -> str:
     rules_formatted = "\n".join([
         f"- Law #{r.get('id') if r.get('id') is not None else (i+1)}: \"{r['title']}\"\n"
         f"  Verification criteria: {r.get('description') or r['title']}."
@@ -353,7 +469,7 @@ async def evaluate_call_with_gemini(
         custom_prompt.strip()
         if (custom_prompt and custom_prompt.strip())
         else """You are a fast, objective Quality Control checklist evaluator for sales calls.
-Your mission is to listen to the call audio and evaluate compliance for each provided law strictly against its verification criteria.
+Your mission is to listen to the call audio or read its transcript and evaluate compliance for each provided law strictly against its verification criteria.
 
 EVALUATION INSTRUCTIONS:
 For each law in the provided list:
@@ -368,7 +484,7 @@ CRITICAL ACCURACY:
 
     company_section = f"\nCompany Context:\n{company_context.strip()}\n" if (company_context and company_context.strip()) else ""
 
-    system_instruction = f"""{base_instruction}
+    return f"""{base_instruction}
 {company_section}
 Laws to verify:
 {rules_formatted}
@@ -386,6 +502,83 @@ Return response STRICTLY in JSON format following this schema:
 }}
 """
 
+
+async def _post_qc_gemini_or_raise(
+    payload: Dict[str, Any],
+    api_key: str,
+    model_name: str,
+    max_retries: int = 3,
+) -> Optional[Dict[str, Any]]:
+    clean_model = _normalize_qc_gemini_model(model_name)
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
+    headers = {
+        "x-goog-api-key": api_key,
+        "Content-Type": "application/json",
+    }
+
+    client = await _get_gemini_http_client()
+    last_err = ""
+    for attempt in range(1, max_retries + 1):
+        try:
+            await acquire_gemini_slot()
+            resp = await client.post(url, headers=headers, json=payload)
+
+            # Rate Limit (429) или Overloaded (503) -> exponential backoff
+            if resp.status_code in (429, 503):
+                last_err = f"Gemini HTTP {resp.status_code}: {resp.text[:300]}"
+                if attempt < max_retries:
+                    wait_sec = attempt * 3
+                    logger.warning(f"Gemini API {resp.status_code}. Retrying in {wait_sec}s (attempt {attempt}/{max_retries})...")
+                    await asyncio.sleep(wait_sec)
+                    continue
+                raise RuntimeError(last_err)
+
+            if resp.status_code != 200:
+                last_err = f"Gemini HTTP {resp.status_code}: {resp.text[:300]}"
+                logger.error(f"Gemini API error: {resp.status_code} {resp.text}")
+                raise RuntimeError(last_err)
+
+            data = resp.json()
+            return _parse_gemini_json_response(data)
+
+        except RuntimeError:
+            raise
+        except Exception as e:
+            last_err = str(e)
+            logger.error(f"Gemini attempt {attempt} error: {e}", exc_info=True)
+            if attempt < max_retries:
+                await asyncio.sleep(attempt * 2)
+                continue
+            raise RuntimeError(f"Gemini request failed: {last_err}") from e
+
+    raise RuntimeError(last_err or "Gemini request exhausted retries")
+
+
+async def _evaluate_call_with_gemini_or_raise(
+    audio_bytes: bytes,
+    mime_type: str,
+    rules: List[Dict[str, Any]],
+    api_key: str,
+    model_name: str,
+    custom_prompt: Optional[str] = None,
+    company_context: Optional[str] = None,
+    max_retries: int = 3,
+) -> Optional[Dict[str, Any]]:
+    """Отправляет аудио в Gemini API с защитой от Rate Limit (429/503), x-goog-api-key и чисткой JSON."""
+    b64_data = base64.b64encode(audio_bytes).decode("utf-8")
+    clean_model = _normalize_qc_gemini_model(model_name)
+
+    # Нормализуем mime-тип для Gemini API
+    gemini_mime = mime_type
+    if gemini_mime == "audio/m4a":
+        gemini_mime = "audio/mp4"
+
+    system_instruction = _build_qc_system_instruction(
+        rules=rules,
+        custom_prompt=custom_prompt,
+        company_context=company_context,
+    )
+
     generation_config: Dict[str, Any] = {
         "temperature": 0.1,
         "responseMimeType": "application/json",
@@ -393,11 +586,6 @@ Return response STRICTLY in JSON format following this schema:
     if clean_model.startswith(("gemini-3.8-", "gemini-4-")):
         generation_config["thinkingConfig"] = {"thinkingLevel": "low"}
 
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent"
-    headers = {
-        "x-goog-api-key": api_key,
-        "Content-Type": "application/json",
-    }
     payload = {
         "systemInstruction": {"parts": [{"text": system_instruction}]},
         "contents": [
@@ -419,32 +607,90 @@ Return response STRICTLY in JSON format following this schema:
         "generationConfig": generation_config,
     }
 
-    client = await _get_gemini_http_client()
-    for attempt in range(1, max_retries + 1):
-        try:
-            await acquire_gemini_slot()
-            resp = await client.post(url, headers=headers, json=payload)
+    return await _post_qc_gemini_or_raise(
+        payload=payload,
+        api_key=api_key,
+        model_name=clean_model,
+        max_retries=max_retries,
+    )
 
-            # Rate Limit (429) или Overloaded (503) -> exponential backoff
-            if resp.status_code in (429, 503):
-                wait_sec = attempt * 3
-                logger.warning(f"Gemini API {resp.status_code}. Retrying in {wait_sec}s (attempt {attempt}/{max_retries})...")
-                await asyncio.sleep(wait_sec)
-                continue
 
-            if resp.status_code != 200:
-                logger.error(f"Gemini API error: {resp.status_code} {resp.text}")
-                return None
+async def _evaluate_call_transcript_with_gemini_or_raise(
+    api_key: str,
+    model_name: str,
+    transcript_text: str,
+    rules: List[Dict[str, Any]],
+    system_prompt: Optional[str] = None,
+    duration_sec: Optional[float] = None,
+    company_context: Optional[str] = None,
+    max_retries: int = 3,
+) -> Optional[Dict[str, Any]]:
+    """Evaluates a call transcript via Gemini API using the same QC rules, prompt, and JSON schema."""
+    clean_model = _normalize_qc_gemini_model(model_name)
+    system_instruction = _build_qc_system_instruction(
+        rules=rules,
+        custom_prompt=system_prompt,
+        company_context=company_context,
+    )
 
-            data = resp.json()
-            return _parse_gemini_json_response(data)
+    generation_config: Dict[str, Any] = {
+        "temperature": 0.1,
+        "responseMimeType": "application/json",
+    }
+    if clean_model.startswith(("gemini-3.8-", "gemini-4-")):
+        generation_config["thinkingConfig"] = {"thinkingLevel": "low"}
 
-        except Exception as e:
-            logger.error(f"Gemini attempt {attempt} error: {e}", exc_info=True)
-            if attempt < max_retries:
-                await asyncio.sleep(attempt * 2)
+    dur_hint = f" (duration: {int(round(duration_sec))}s)" if (duration_sec and duration_sec > 0) else ""
+    user_text = (
+        f"Read the following call transcript{dur_hint} and evaluate it strictly against the provided laws. "
+        "Return response strictly in JSON.\n\n"
+        f"TRANSCRIPT:\n{transcript_text}"
+    )
 
-    return None
+    payload = {
+        "systemInstruction": {"parts": [{"text": system_instruction}]},
+        "contents": [
+            {
+                "role": "user",
+                "parts": [{"text": user_text}],
+            }
+        ],
+        "generationConfig": generation_config,
+    }
+
+    return await _post_qc_gemini_or_raise(
+        payload=payload,
+        api_key=api_key,
+        model_name=clean_model,
+        max_retries=max_retries,
+    )
+
+
+async def evaluate_call_with_gemini(
+    audio_bytes: bytes,
+    mime_type: str,
+    rules: List[Dict[str, Any]],
+    api_key: str,
+    model_name: str,
+    custom_prompt: Optional[str] = None,
+    company_context: Optional[str] = None,
+    max_retries: int = 3,
+) -> Optional[Dict[str, Any]]:
+    """Отправляет аудио в Gemini API (backwards-compatible wrapper returning None on failure)."""
+    try:
+        return await _evaluate_call_with_gemini_or_raise(
+            audio_bytes=audio_bytes,
+            mime_type=mime_type,
+            rules=rules,
+            api_key=api_key,
+            model_name=model_name,
+            custom_prompt=custom_prompt,
+            company_context=company_context,
+            max_retries=max_retries,
+        )
+    except Exception as e:
+        logger.error(f"Gemini evaluation failed: {e}")
+        return None
 
 
 def calculate_score_and_anomalies(
@@ -515,9 +761,11 @@ async def process_call_evaluation(
     session: AsyncSession,
     eval_id: int,
     force: bool = False,
-    expected_account_id: Optional[int] = None
+    expected_account_id: Optional[int] = None,
+    claimed: bool = False,
 ) -> bool:
     """Обрабатывает один звонок с защитой от BOLA, переводом в processing и retry-логикой."""
+    now_utc = datetime.now(timezone.utc)
     stmt = select(QcCallEvaluation).where(QcCallEvaluation.id == eval_id)
     if expected_account_id is not None:
         stmt = stmt.where(QcCallEvaluation.account_id == expected_account_id)
@@ -526,12 +774,15 @@ async def process_call_evaluation(
     call_eval = res.scalar_one_or_none()
     if not call_eval:
         return False
-    if not call_eval.recording_url:
-        if call_eval.status == "processing":
-            call_eval.status = "skipped_no_audio"
-            call_eval.skip_reason = "Нет ссылки на аудиозапись"
-            await session.commit()
-        return False
+
+    # Concurrency guard: never run concurrently over a fresh 'processing' row unless already claimed by caller
+    if not claimed and call_eval.status == "processing":
+        started_at = call_eval.processing_started_at
+        if started_at is not None and started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=timezone.utc)
+        if started_at is not None and (now_utc - started_at) < timedelta(minutes=STALE_PROCESSING_MINUTES):
+            logger.warning(f"QC call #{eval_id} is already processing (started_at={started_at}); skipping concurrent run.")
+            return False
 
     account_id = call_eval.account_id
     acc = (await session.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
@@ -539,7 +790,11 @@ async def process_call_evaluation(
         logger.warning(f"Account #{account_id}: no Gemini token, skipping evaluation of call #{eval_id}")
         if call_eval.status == "processing":
             call_eval.status = "error"
+            call_eval.error_message = "Не настроен API-ключ Gemini"
             call_eval.skip_reason = "Не настроен API-ключ Gemini"
+            call_eval.processing_started_at = None
+            call_eval.next_retry_at = None
+            call_eval.updated_at = now_utc
             await session.commit()
         return False
 
@@ -548,6 +803,23 @@ async def process_call_evaluation(
         if call_eval.status == "processing":
             call_eval.status = "skipped_qc_disabled"
             call_eval.skip_reason = "Контроль качества отключен"
+            call_eval.processing_started_at = None
+            call_eval.next_retry_at = None
+            call_eval.updated_at = now_utc
+            await session.commit()
+        return False
+
+    input_source = (qc_settings.input_source or "audio").strip().lower()
+    if input_source not in ("audio", "transcript"):
+        input_source = "audio"
+
+    if input_source == "audio" and not (call_eval.recording_url or "").strip():
+        if call_eval.status == "processing":
+            call_eval.status = "skipped_no_audio"
+            call_eval.skip_reason = "Нет ссылки на аудиозапись"
+            call_eval.processing_started_at = None
+            call_eval.next_retry_at = None
+            call_eval.updated_at = now_utc
             await session.commit()
         return False
 
@@ -557,6 +829,9 @@ async def process_call_evaluation(
             if call_eval.call_date < qc_settings.activated_at:
                 call_eval.status = "skipped_qc_disabled"
                 call_eval.skip_reason = "Звонок совершен до активации контроля качества"
+                call_eval.processing_started_at = None
+                call_eval.next_retry_at = None
+                call_eval.updated_at = now_utc
                 await session.commit()
                 return True
 
@@ -572,65 +847,244 @@ async def process_call_evaluation(
             if call_eval.pipeline_id in disabled_pipelines or not call_eval.pipeline_id:
                 call_eval.status = "skipped_pipeline"
                 call_eval.skip_reason = "Анализ отключён для данной воронки"
+                call_eval.processing_started_at = None
+                call_eval.next_retry_at = None
+                call_eval.updated_at = now_utc
                 await session.commit()
                 return True
 
-        min_dur = qc_settings.min_duration_sec or 20
-        max_dur = qc_settings.max_duration_sec or 600
+        min_dur = 20 if qc_settings.min_duration_sec is None else qc_settings.min_duration_sec
+        max_dur = 600 if qc_settings.max_duration_sec is None else qc_settings.max_duration_sec
         dur = call_eval.duration_seconds or 0
         if dur > 0 and (dur < min_dur or dur > max_dur):
             call_eval.status = "skipped_duration"
             call_eval.skip_reason = f"Длительность {dur} сек вне диапазона ({min_dur}-{max_dur} сек)"
+            call_eval.processing_started_at = None
+            call_eval.next_retry_at = None
+            call_eval.updated_at = now_utc
             await session.commit()
             return True
 
-    # Блокировка от состояния гонки: переводим в статус processing и фиксируем timestamp начала
-    call_eval.status = "processing"
-    if not call_eval.processing_started_at:
-        call_eval.processing_started_at = datetime.now(timezone.utc)
-    await session.commit()
+    transcript_id_val: Optional[int] = None
+    source_mode_val = "audio"
 
-    gemini_key = decrypt_token(acc.ai_encrypted_token)
-    rules = await get_active_rules(session, account_id, call_eval.pipeline_id)
+    if input_source == "transcript":
+        ct = (
+            await session.execute(
+                select(CallTranscript).where(
+                    CallTranscript.account_id == account_id,
+                    CallTranscript.external_call_id == call_eval.external_call_id,
+                )
+            )
+        ).scalar_one_or_none()
+        if ct is None and call_eval.id is not None:
+            ct = (
+                await session.execute(
+                    select(CallTranscript).where(CallTranscript.call_id == call_eval.id)
+                )
+            ).scalar_one_or_none()
 
-    # Скачивание аудиозаписи
-    audio_bytes, mime_type = await fetch_audio_bytes(call_eval.recording_url)
-    if not audio_bytes:
-        call_eval.status = "error"
-        call_eval.skip_reason = "Не удалось скачать аудиозапись по ссылке телефонии"
-        await session.commit()
-        return False
-
-    # Замер реальной длительности через тредпул
-    actual_duration = await get_audio_duration_seconds(audio_bytes, mime_type)
-    if actual_duration > 0:
-        call_eval.duration_seconds = int(round(actual_duration))
-
-    # Проверка фактической длительности звука
-    if not force:
-        min_dur = qc_settings.min_duration_sec or 20
-        max_dur = qc_settings.max_duration_sec or 600
-        dur = call_eval.duration_seconds or 0
-        if dur < min_dur or dur > max_dur:
-            call_eval.status = "skipped_duration"
-            call_eval.skip_reason = f"Реальная длительность {dur} сек вне диапазона ({min_dur}-{max_dur} сек)"
+        if ct is None or ct.status in ("pending", "processing"):
+            wait_ts = datetime.now(timezone.utc)
+            call_eval.status = "pending"
+            call_eval.processing_started_at = None
+            call_eval.next_retry_at = wait_ts + timedelta(seconds=30)
+            call_eval.updated_at = wait_ts
             await session.commit()
-            return True
+            return False
 
-    # Анализ в Gemini с retry logic
-    analysis = await evaluate_call_with_gemini(
-        audio_bytes=audio_bytes,
-        mime_type=mime_type,
-        rules=rules,
-        api_key=gemini_key,
-        model_name=qc_settings.ai_model or acc.ai_model or "gemini-2.0-flash",
-        custom_prompt=qc_settings.system_prompt,
-        company_context=acc.ai_company_context,
-    )
+        if ct.status in ("failed", "skipped"):
+            skip_ts = datetime.now(timezone.utc)
+            reason_suffix = (ct.skip_reason or ct.error_message or "").strip()
+            call_eval.status = "skipped_no_transcript"
+            call_eval.source_mode = "transcript"
+            call_eval.transcript_id = ct.id
+            call_eval.skip_reason = f"transcript_{ct.status}: {reason_suffix}"[:1000]
+            call_eval.error_message = ct.error_message
+            call_eval.processing_started_at = None
+            call_eval.next_retry_at = None
+            call_eval.updated_at = skip_ts
+            await session.commit()
+            return False
+
+        transcript_text = _format_transcript_for_llm(ct.segments, ct.speaker_map, ct.raw_text)
+        if not transcript_text:
+            skip_ts = datetime.now(timezone.utc)
+            call_eval.status = "skipped_no_transcript"
+            call_eval.source_mode = "transcript"
+            call_eval.transcript_id = ct.id
+            call_eval.skip_reason = "transcript_completed_empty"
+            call_eval.processing_started_at = None
+            call_eval.next_retry_at = None
+            call_eval.updated_at = skip_ts
+            await session.commit()
+            return False
+
+        if ct.audio_duration_sec is not None and ct.audio_duration_sec > 0:
+            call_eval.measured_duration_sec = int(round(ct.audio_duration_sec))
+
+        eff_dur = ct.audio_duration_sec or call_eval.duration_seconds or 0
+        if not force:
+            min_dur = 20 if qc_settings.min_duration_sec is None else qc_settings.min_duration_sec
+            max_dur = 600 if qc_settings.max_duration_sec is None else qc_settings.max_duration_sec
+            if eff_dur < min_dur or eff_dur > max_dur:
+                call_eval.status = "skipped_duration"
+                call_eval.source_mode = "transcript"
+                call_eval.transcript_id = ct.id
+                call_eval.skip_reason = f"Реальная длительность {int(round(eff_dur))} сек вне диапазона ({min_dur}-{max_dur} сек)"
+                call_eval.processing_started_at = None
+                call_eval.next_retry_at = None
+                call_eval.updated_at = datetime.now(timezone.utc)
+                await session.commit()
+                return True
+
+        # Блокировка от состояния гонки: переводим в processing и инкрементируем attempts (если не захвачено claim_pending_calls)
+        if not claimed:
+            stale_threshold = now_utc - timedelta(minutes=STALE_PROCESSING_MINUTES)
+            claim_res = await session.execute(
+                update(QcCallEvaluation)
+                .where(
+                    QcCallEvaluation.id == eval_id,
+                    or_(
+                        QcCallEvaluation.status != "processing",
+                        QcCallEvaluation.processing_started_at.is_(None),
+                        QcCallEvaluation.processing_started_at < stale_threshold,
+                    ),
+                )
+                .values(
+                    status="processing",
+                    attempts=func.coalesce(QcCallEvaluation.attempts, 0) + 1,
+                    processing_started_at=now_utc,
+                    next_retry_at=None,
+                    updated_at=now_utc,
+                )
+            )
+            if (claim_res.rowcount or 0) == 0:
+                await session.rollback()
+                logger.warning(f"QC call #{eval_id} could not be claimed (already processing).")
+                return False
+            await session.commit()
+            await session.refresh(call_eval)
+            if ct.audio_duration_sec is not None and ct.audio_duration_sec > 0:
+                call_eval.measured_duration_sec = int(round(ct.audio_duration_sec))
+
+        gemini_key = decrypt_token(acc.ai_encrypted_token)
+        rules = await get_active_rules(session, account_id, call_eval.pipeline_id)
+        source_mode_val = "transcript"
+        transcript_id_val = ct.id
+
+        try:
+            analysis = await _evaluate_call_transcript_with_gemini_or_raise(
+                api_key=gemini_key,
+                model_name=qc_settings.ai_model or acc.ai_model or "gemini-2.0-flash",
+                transcript_text=transcript_text,
+                rules=rules,
+                system_prompt=qc_settings.system_prompt,
+                duration_sec=eff_dur,
+                company_context=acc.ai_company_context,
+            )
+        except Exception as e:
+            _apply_qc_failure(
+                call_eval,
+                f"Ошибка ответа нейросети при анализе: {e}",
+                retryable=_is_retryable_error(e),
+                force=force,
+            )
+            await session.commit()
+            return False
+    else:
+        # Блокировка от состояния гонки: переводим в processing и инкрементируем attempts (если не захвачено claim_pending_calls)
+        if not claimed:
+            stale_threshold = now_utc - timedelta(minutes=STALE_PROCESSING_MINUTES)
+            claim_res = await session.execute(
+                update(QcCallEvaluation)
+                .where(
+                    QcCallEvaluation.id == eval_id,
+                    or_(
+                        QcCallEvaluation.status != "processing",
+                        QcCallEvaluation.processing_started_at.is_(None),
+                        QcCallEvaluation.processing_started_at < stale_threshold,
+                    ),
+                )
+                .values(
+                    status="processing",
+                    attempts=func.coalesce(QcCallEvaluation.attempts, 0) + 1,
+                    processing_started_at=now_utc,
+                    next_retry_at=None,
+                    updated_at=now_utc,
+                )
+            )
+            if (claim_res.rowcount or 0) == 0:
+                await session.rollback()
+                logger.warning(f"QC call #{eval_id} could not be claimed (already processing).")
+                return False
+            await session.commit()
+            await session.refresh(call_eval)
+
+        gemini_key = decrypt_token(acc.ai_encrypted_token)
+        rules = await get_active_rules(session, account_id, call_eval.pipeline_id)
+
+        # Скачивание аудиозаписи
+        try:
+            audio_bytes, mime_type = await _fetch_audio_bytes_or_raise(call_eval.recording_url.strip())
+        except Exception as e:
+            _apply_qc_failure(
+                call_eval,
+                f"Ошибка скачивания аудио: {e}",
+                retryable=_is_retryable_error(e),
+                force=force,
+            )
+            await session.commit()
+            return False
+
+        # Замер реальной длительности через тредпул (не мутируем исходный duration_seconds из CRM)
+        actual_duration = await get_audio_duration_seconds(audio_bytes, mime_type)
+        measured_dur = int(round(actual_duration)) if actual_duration > 0 else None
+        if measured_dur is not None:
+            call_eval.measured_duration_sec = measured_dur
+
+        # Проверка фактической длительности звука
+        if not force:
+            min_dur = 20 if qc_settings.min_duration_sec is None else qc_settings.min_duration_sec
+            max_dur = 600 if qc_settings.max_duration_sec is None else qc_settings.max_duration_sec
+            eff_dur = measured_dur or call_eval.duration_seconds or 0
+            if eff_dur < min_dur or eff_dur > max_dur:
+                call_eval.status = "skipped_duration"
+                call_eval.skip_reason = f"Реальная длительность {eff_dur} сек вне диапазона ({min_dur}-{max_dur} сек)"
+                call_eval.processing_started_at = None
+                call_eval.next_retry_at = None
+                call_eval.updated_at = datetime.now(timezone.utc)
+                await session.commit()
+                return True
+
+        # Анализ в Gemini с retry logic
+        try:
+            analysis = await _evaluate_call_with_gemini_or_raise(
+                audio_bytes=audio_bytes,
+                mime_type=mime_type,
+                rules=rules,
+                api_key=gemini_key,
+                model_name=qc_settings.ai_model or acc.ai_model or "gemini-2.0-flash",
+                custom_prompt=qc_settings.system_prompt,
+                company_context=acc.ai_company_context,
+            )
+        except Exception as e:
+            _apply_qc_failure(
+                call_eval,
+                f"Ошибка ответа нейросети при анализе: {e}",
+                retryable=_is_retryable_error(e),
+                force=force,
+            )
+            await session.commit()
+            return False
 
     if not analysis:
-        call_eval.status = "error"
-        call_eval.skip_reason = "Ошибка ответа нейросети при анализе (таймаут или превышение квоты)"
+        _apply_qc_failure(
+            call_eval,
+            "Ошибка ответа нейросети при анализе (пустой ответ или фильтр безопасности)",
+            retryable=False,
+            force=force,
+        )
         await session.commit()
         return False
 
@@ -649,21 +1103,42 @@ async def process_call_evaluation(
 
     # Сохранение результатов
     call_eval.status = "completed"
+    call_eval.source_mode = source_mode_val
+    call_eval.transcript_id = transcript_id_val
     call_eval.overall_score = score
     call_eval.rules_breakdown = enriched_breakdown
     call_eval.errors_list = errors_list
     call_eval.anomaly_points = anomaly_points
+    call_eval.error_message = None
+    call_eval.skip_reason = None
+    call_eval.processing_started_at = None
+    call_eval.next_retry_at = None
+    call_eval.updated_at = datetime.now(timezone.utc)
 
     await session.commit()
-    logger.info(f"Successfully evaluated call #{call_eval.id} (score={score}%)")
+    logger.info(f"Successfully evaluated call #{call_eval.id} (score={score}%, source_mode={source_mode_val})")
     return True
 
 
 async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = None, batch_size: int = 500) -> int:
     """
-    Квалифицирует сырые звонки из crm_sync (status='raw') и звонки skipped_no_audio,
-    у которых позже появилась непустая ссылка на аудиозапись, с устранением N+1 запросов.
+    Квалифицирует сырые звонки из crm_sync (status='raw') и звонки с поздно пришедшими метаданными
+    (skipped_no_audio, skipped_pipeline, skipped_not_answered), с устранением N+1 запросов.
     """
+    pipeline_not_disabled_sql = text("""
+        NOT EXISTS (
+            SELECT 1
+            FROM qc_settings qs
+            WHERE qs.account_id = qc_call_evaluations.account_id
+              AND (
+                  (CASE WHEN jsonb_typeof(qs.disabled_pipeline_ids) = 'array' THEN qs.disabled_pipeline_ids ELSE '[]'::jsonb END)
+                      @> to_jsonb(qc_call_evaluations.pipeline_id)
+                  OR (CASE WHEN jsonb_typeof(qs.disabled_pipeline_ids) = 'array' THEN qs.disabled_pipeline_ids ELSE '[]'::jsonb END)
+                      @> to_jsonb(qc_call_evaluations.pipeline_id::text)
+              )
+        )
+    """)
+
     stmt = select(QcCallEvaluation).where(
         or_(
             QcCallEvaluation.status == "raw",
@@ -671,6 +1146,16 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
                 QcCallEvaluation.status == "skipped_no_audio",
                 QcCallEvaluation.recording_url.is_not(None),
                 func.btrim(QcCallEvaluation.recording_url) != "",
+            ),
+            and_(
+                QcCallEvaluation.status == "skipped_pipeline",
+                QcCallEvaluation.pipeline_id.is_not(None),
+                pipeline_not_disabled_sql,
+            ),
+            and_(
+                QcCallEvaluation.status == "skipped_not_answered",
+                QcCallEvaluation.duration_seconds > 0,
+                or_(QcCallEvaluation.call_status == 4, QcCallEvaluation.call_status.is_(None)),
             ),
         )
     )
@@ -709,18 +1194,27 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
         if call.call_status is not None and call.call_status != 4:
             call.status = "skipped_not_answered"
             call.skip_reason = CALL_STATUS_DESCRIPTIONS.get(call.call_status, f"код статуса {call.call_status}")
+            call.processing_started_at = None
+            call.next_retry_at = None
+            call.updated_at = now_utc
             qualified_count += 1
             continue
         if call.duration_seconds is not None and call.duration_seconds <= 0:
             call.status = "skipped_not_answered"
             call.skip_reason = "Длительность звонка 0 сек (недозвон)"
+            call.processing_started_at = None
+            call.next_retry_at = None
+            call.updated_at = now_utc
             qualified_count += 1
             continue
 
         # 2. Проверка ссылки на аудиозапись
-        if not call.recording_url:
+        if not (call.recording_url or "").strip():
             call.status = "skipped_no_audio"
             call.skip_reason = "Нет ссылки на аудиозапись"
+            call.processing_started_at = None
+            call.next_retry_at = None
+            call.updated_at = now_utc
             qualified_count += 1
             continue
 
@@ -728,19 +1222,28 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
         if not qc_set or not qc_set.is_enabled:
             call.status = "skipped_qc_disabled"
             call.skip_reason = "Контроль качества отключен"
+            call.processing_started_at = None
+            call.next_retry_at = None
+            call.updated_at = now_utc
             qualified_count += 1
             continue
 
-        # 4. Проверка даты активации КК или архивности
-        act_time = qc_set.activated_at or qc_set.updated_at
+        # 4. Проверка даты активации КК или архивности (НИКОГДА не падаем на updated_at)
+        act_time = qc_set.activated_at
         if act_time and call.call_date < act_time:
             call.status = "skipped_historical"
             call.skip_reason = "Архивный звонок (до активации КК)"
+            call.processing_started_at = None
+            call.next_retry_at = None
+            call.updated_at = now_utc
             qualified_count += 1
             continue
         elif not act_time and call.call_date < (now_utc - timedelta(days=2)):
             call.status = "skipped_historical"
             call.skip_reason = "Архивный звонок (старше 2 дней)"
+            call.processing_started_at = None
+            call.next_retry_at = None
+            call.updated_at = now_utc
             qualified_count += 1
             continue
 
@@ -753,44 +1256,75 @@ async def qualify_raw_calls(session: AsyncSession, account_id: Optional[int] = N
             if call.pipeline_id in disabled_pipes or not call.pipeline_id:
                 call.status = "skipped_pipeline"
                 call.skip_reason = "Анализ отключён для данной воронки"
+                call.processing_started_at = None
+                call.next_retry_at = None
+                call.updated_at = now_utc
                 qualified_count += 1
                 continue
 
         # 6. Пороги длительности звонка
-        min_dur = qc_set.min_duration_sec or 20
-        max_dur = qc_set.max_duration_sec or 600
+        min_dur = 20 if qc_set.min_duration_sec is None else qc_set.min_duration_sec
+        max_dur = 600 if qc_set.max_duration_sec is None else qc_set.max_duration_sec
         dur = call.duration_seconds or 0
         if dur < min_dur or dur > max_dur:
             call.status = "skipped_duration"
             call.skip_reason = "Вне диапазона автоматического анализа"
+            call.processing_started_at = None
+            call.next_retry_at = None
+            call.updated_at = now_utc
             qualified_count += 1
             continue
 
         call.status = "pending"
         call.skip_reason = None
+        call.processing_started_at = None
+        call.next_retry_at = None
+        call.updated_at = now_utc
         qualified_count += 1
 
     await session.commit()
     return qualified_count
 
 
-async def recover_stale_processing_calls(session: AsyncSession, stale_minutes: int = 15) -> int:
-    """Возвращает зависшие в 'processing' звонки обратно в 'pending' по COALESCE(processing_started_at, created_at)."""
-    stale_threshold = datetime.now(timezone.utc) - timedelta(minutes=stale_minutes)
-    stmt = (
-        update(QcCallEvaluation)
-        .where(
-            QcCallEvaluation.status == "processing",
-            func.coalesce(QcCallEvaluation.processing_started_at, QcCallEvaluation.created_at) < stale_threshold,
-        )
-        .values(status="pending", processing_started_at=None)
+async def recover_stale_processing_calls(session: AsyncSession, stale_minutes: int = STALE_PROCESSING_MINUTES) -> int:
+    """Возвращает зависшие в 'processing' звонки в 'pending' (или 'error' при исчерпании attempts)."""
+    now_utc = datetime.now(timezone.utc)
+    stale_threshold = now_utc - timedelta(minutes=stale_minutes)
+    stale_cond = and_(
+        QcCallEvaluation.status == "processing",
+        func.coalesce(QcCallEvaluation.processing_started_at, QcCallEvaluation.created_at) < stale_threshold,
     )
-    res = await session.execute(stmt)
-    recovered = res.rowcount or 0
-    if recovered > 0:
+    retry_res = await session.execute(
+        update(QcCallEvaluation)
+        .where(stale_cond, func.coalesce(QcCallEvaluation.attempts, 0) < MAX_ATTEMPTS)
+        .values(
+            status="pending",
+            processing_started_at=None,
+            next_retry_at=None,
+            updated_at=now_utc,
+        )
+    )
+    fail_res = await session.execute(
+        update(QcCallEvaluation)
+        .where(stale_cond, func.coalesce(QcCallEvaluation.attempts, 0) >= MAX_ATTEMPTS)
+        .values(
+            status="error",
+            processing_started_at=None,
+            next_retry_at=None,
+            error_message="Exceeded max processing attempts",
+            skip_reason="max_attempts_exceeded",
+            updated_at=now_utc,
+        )
+    )
+    recovered = int(retry_res.rowcount or 0)
+    failed = int(fail_res.rowcount or 0)
+    if recovered > 0 or failed > 0:
         await session.commit()
-        logger.warning(f"Recovered {recovered} stale 'processing' QC call(s) back to 'pending'.")
-    return recovered
+        if recovered > 0:
+            logger.warning(f"Recovered {recovered} stale 'processing' QC call(s) back to 'pending'.")
+        if failed > 0:
+            logger.warning(f"Marked {failed} stale 'processing' QC call(s) as 'error' (max attempts exceeded).")
+    return recovered + failed
 
 
 async def claim_pending_calls(session: AsyncSession, limit: int) -> List[int]:
@@ -798,7 +1332,7 @@ async def claim_pending_calls(session: AsyncSession, limit: int) -> List[int]:
     Атомарно выбирает звонки в статусе 'pending' честным round-robin по аккаунтам
     (FOR UPDATE SKIP LOCKED) и сразу переводит их в 'processing'.
     """
-    await recover_stale_processing_calls(session, stale_minutes=15)
+    await recover_stale_processing_calls(session, stale_minutes=STALE_PROCESSING_MINUTES)
 
     claim_sql = text("""
         WITH ranked AS (
@@ -808,10 +1342,21 @@ async def claim_pending_calls(session: AsyncSession, limit: int) -> List[int]:
             JOIN qc_settings qs ON qs.account_id = q.account_id
             JOIN accounts a ON a.id = q.account_id
             WHERE q.status = 'pending'
+              AND (q.next_retry_at IS NULL OR q.next_retry_at <= NOW())
               AND qs.is_enabled = TRUE
               AND a.ai_enabled = TRUE
               AND a.status = 'connected'
               AND a.sync_status = 'active'
+              AND (
+                  COALESCE(qs.input_source, 'audio') <> 'transcript'
+                  OR EXISTS (
+                      SELECT 1
+                      FROM call_transcripts ct
+                      WHERE ct.account_id = q.account_id
+                        AND ct.external_call_id = q.external_call_id
+                        AND ct.status IN ('completed', 'failed', 'skipped')
+                  )
+              )
         ),
         picked AS (
             SELECT q.id
@@ -823,7 +1368,10 @@ async def claim_pending_calls(session: AsyncSession, limit: int) -> List[int]:
         )
         UPDATE qc_call_evaluations q
         SET status = 'processing',
-            processing_started_at = NOW()
+            attempts = COALESCE(q.attempts, 0) + 1,
+            processing_started_at = NOW(),
+            next_retry_at = NULL,
+            updated_at = NOW()
         FROM picked p
         WHERE q.id = p.id
           AND q.status = 'pending'
@@ -846,13 +1394,14 @@ async def _evaluate_claimed_calls(claimed_ids: List[int], concurrency: int) -> i
         async with sem:
             try:
                 async with AsyncSessionLocal() as call_session:
-                    return await process_call_evaluation(call_session, call_id)
+                    return await process_call_evaluation(call_session, call_id, claimed=True)
             except asyncio.CancelledError:
                 raise
             except Exception as e:
                 logger.error(f"Error evaluating pending call #{call_id}: {e}", exc_info=True)
                 try:
                     async with AsyncSessionLocal() as err_session:
+                        err_txt = f"Внутренняя ошибка: {str(e)[:200]}"
                         await err_session.execute(
                             update(QcCallEvaluation)
                             .where(
@@ -861,7 +1410,11 @@ async def _evaluate_claimed_calls(claimed_ids: List[int], concurrency: int) -> i
                             )
                             .values(
                                 status="error",
-                                skip_reason=f"Внутренняя ошибка: {str(e)[:200]}",
+                                error_message=err_txt,
+                                skip_reason=err_txt,
+                                processing_started_at=None,
+                                next_retry_at=None,
+                                updated_at=datetime.now(timezone.utc),
                             )
                         )
                         await err_session.commit()
@@ -883,39 +1436,84 @@ async def process_pending_calls(session: AsyncSession, limit: Optional[int] = No
     return await _evaluate_claimed_calls(claimed_ids, concurrency=concurrency)
 
 
+def _normalize_asyncpg_dsn() -> str:
+    dsn = settings.DATABASE_URL
+    if dsn.startswith("postgresql+asyncpg://"):
+        return dsn.replace("postgresql+asyncpg://", "postgresql://", 1)
+    return dsn
+
+
+async def _listen_transcript_ready_loop(wakeup: asyncio.Event) -> None:
+    dsn = _normalize_asyncpg_dsn()
+    while True:
+        conn: Optional[asyncpg.Connection] = None
+        try:
+            conn = await asyncpg.connect(dsn=dsn)
+
+            def _cb(_connection, _pid, _channel, _payload):
+                wakeup.set()
+
+            await conn.add_listener("call_transcript_ready", _cb)
+            logger.info("QC LISTEN active on 'call_transcript_ready'")
+            while True:
+                await asyncio.sleep(30.0)
+                await conn.execute("SELECT 1")
+        except asyncio.CancelledError:
+            break
+        except Exception as e:
+            logger.warning(f"QC LISTEN error: {e}; reconnecting in 3s")
+            await asyncio.sleep(3.0)
+        finally:
+            if conn is not None:
+                try:
+                    await conn.close()
+                except Exception:
+                    pass
+
+
 async def qc_background_worker():
     """Фоновый воркер бэкенда для параллельной и честной обработки очереди звонков."""
     concurrency = max(1, settings.QC_WORKER_CONCURRENCY)
     batch_limit = max(concurrency * 2, 4)
+    wakeup = asyncio.Event()
+    listener_task = asyncio.create_task(_listen_transcript_ready_loop(wakeup), name="qc_transcript_listen")
     logger.info(
         f"🚀 QC Background Worker started in Backend "
         f"(concurrency={concurrency}, batch_limit={batch_limit})."
     )
-    while True:
-        sleep_sec = 10
-        try:
-            async with AsyncSessionLocal() as q_session:
-                qualified = await qualify_raw_calls(q_session, batch_size=500)
-                if qualified > 0:
-                    logger.info(f"QC Worker qualified {qualified} raw calls.")
+    try:
+        while True:
+            wakeup.clear()
+            sleep_sec = 10
+            try:
+                async with AsyncSessionLocal() as q_session:
+                    qualified = await qualify_raw_calls(q_session, batch_size=500)
+                    if qualified > 0:
+                        logger.info(f"QC Worker qualified {qualified} raw calls.")
 
-            async with AsyncSessionLocal() as c_session:
-                claimed_ids = await claim_pending_calls(c_session, limit=batch_limit)
+                async with AsyncSessionLocal() as c_session:
+                    claimed_ids = await claim_pending_calls(c_session, limit=batch_limit)
 
-            if claimed_ids:
-                processed = await _evaluate_claimed_calls(claimed_ids, concurrency=concurrency)
-                if processed > 0:
-                    logger.info(f"QC Worker processed {processed}/{len(claimed_ids)} pending calls.")
-                if len(claimed_ids) >= batch_limit:
-                    # Backlog exists — continue immediately after a short pause
-                    sleep_sec = 1
-        except asyncio.CancelledError:
-            logger.info("QC Background Worker stopped.")
-            break
-        except Exception as e:
-            logger.error(f"QC Background Worker iteration error: {e}", exc_info=True)
+                if claimed_ids:
+                    processed = await _evaluate_claimed_calls(claimed_ids, concurrency=concurrency)
+                    if processed > 0:
+                        logger.info(f"QC Worker processed {processed}/{len(claimed_ids)} pending calls.")
+                    if len(claimed_ids) >= batch_limit:
+                        # Backlog exists — continue immediately after a short pause
+                        sleep_sec = 1
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                logger.error(f"QC Background Worker iteration error: {e}", exc_info=True)
 
-        await asyncio.sleep(sleep_sec)
+            try:
+                await asyncio.wait_for(wakeup.wait(), timeout=sleep_sec)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        listener_task.cancel()
+        await asyncio.gather(listener_task, return_exceptions=True)
+        logger.info("QC Background Worker stopped.")
 
 
 def parse_date_param(d_str: Optional[str], is_end: bool = False) -> Optional[datetime]:
@@ -1068,6 +1666,8 @@ async def fetch_qc_calls(
             bottleneck=call.bottleneck,
             summary=call.summary,
             anomalyPoints=call.anomaly_points,
+            sourceMode=call.source_mode or "audio",
+            transcriptId=call.transcript_id,
         )
         for call, lead_name, pipeline_name, manager_name in rows
     ]
@@ -1127,6 +1727,8 @@ async def fetch_qc_call_detail(
         transcript=call.transcript,
         recommendation=call.recommendation,
         anomalyPoints=call.anomaly_points,
+        sourceMode=call.source_mode or "audio",
+        transcriptId=call.transcript_id,
     )
 
 
