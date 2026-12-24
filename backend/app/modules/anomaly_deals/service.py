@@ -23,6 +23,7 @@ from app.modules.anomaly_deals.schemas import (
 from app.modules.anomaly_deals.engine import (
     calculate_stage_benchmarks, audit_lead_math, generate_ai_forensic_verdict
 )
+from app.modules.transcription.service import fetch_transcript_meta_by_call_ids
 
 logger = logging.getLogger("AnomalyService")
 
@@ -575,6 +576,9 @@ async def get_deal_forensic_detail(
         .order_by(QcCallEvaluation.call_date.asc())
     )
     calls_rows = (await session.execute(calls_stmt)).scalars().all()
+    tr_meta_map = await fetch_transcript_meta_by_call_ids(
+        session, [(c.id, c.account_id, c.external_call_id) for c in calls_rows]
+    )
 
     calls_summary = [
         CallEvaluationSummaryDto(
@@ -586,6 +590,8 @@ async def get_deal_forensic_detail(
             errorsList=c.errors_list if isinstance(c.errors_list, list) else None,
             bottleneck=c.bottleneck,
             summary=c.summary,
+            transcriptId=c.transcript_id or (tr_meta_map.get(c.id) or {}).get("transcriptId"),
+            speechMetrics=(tr_meta_map.get(c.id) or {}).get("speechMetrics"),
         )
         for c in calls_rows
     ]
@@ -843,6 +849,14 @@ async def run_single_deal_audit(
     # Загружаем звонки (только из локальной БД)
     calls_stmt = select(QcCallEvaluation).where(QcCallEvaluation.account_id == account_id, QcCallEvaluation.lead_id == lead.id)
     calls = (await session.execute(calls_stmt)).scalars().all()
+    tr_meta_map = await fetch_transcript_meta_by_call_ids(
+        session, [(c.id, c.account_id, c.external_call_id) for c in calls]
+    )
+    speech_metrics_map: Dict[int, Dict[str, Any]] = {
+        cid: m["speechMetrics"]
+        for cid, m in tr_meta_map.items()
+        if isinstance(m.get("speechMetrics"), dict)
+    }
 
     # Загружаем задачи по сделке
     tasks_stmt = (
@@ -861,6 +875,7 @@ async def run_single_deal_audit(
         stage_benchmarks=benchmarks,
         stage_names=stage_names,
         tasks=tasks,
+        speech_metrics_map=speech_metrics_map,
     )
 
     # AI-аудит через Gemini:
@@ -868,11 +883,26 @@ async def run_single_deal_audit(
     # Сделки с легкими нарушениями или чистые (< 40) оформляются фактологически без траты токенов и лимитов API.
     effective_api_key = api_key if (audit_math["anomaly_score"] >= 40 or force_ai) else None
 
-    # Извлекаем содержательные инсайты из Контроля Качества (QC)
+    def _compact_sm(sm: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not isinstance(sm, dict):
+            return None
+        out_sm: Dict[str, Any] = {
+            "silenceRatio": sm.get("silenceRatio"),
+            "pauseCount": sm.get("pauseCount"),
+            "maxPauseSec": sm.get("maxPauseSec"),
+        }
+        if not sm.get("diarizationSkipped"):
+            out_sm["talkRatioManager"] = sm.get("talkRatioManager")
+            out_sm["talkRatioClient"] = sm.get("talkRatioClient")
+            out_sm["overlapCount"] = sm.get("overlapCount")
+        return {k: v for k, v in out_sm.items() if v is not None} or None
+
+    # Извлекаем содержательные инсайты из Контроля Качества (QC) и речевых метрик
     qc_insights = []
     for c in calls:
+        compact_sm = _compact_sm(speech_metrics_map.get(c.id))
         if c.summary or c.bottleneck or c.errors_list:
-            item = {
+            item: Dict[str, Any] = {
                 "date": c.call_date.strftime("%Y-%m-%d %H:%M") if c.call_date else "",
                 "duration_sec": c.duration_seconds,
             }
@@ -882,13 +912,18 @@ async def run_single_deal_audit(
                 item["bottleneck"] = c.bottleneck
             if c.errors_list:
                 item["errors"] = c.errors_list
+            if compact_sm:
+                item["speech_metrics"] = compact_sm
             qc_insights.append(item)
         elif c.duration_seconds and c.duration_seconds >= 30:
-            qc_insights.append({
+            item = {
                 "date": c.call_date.strftime("%Y-%m-%d %H:%M") if c.call_date else "",
                 "duration_sec": c.duration_seconds,
-                "status": "Разговор состоялся, но не анализировался нейросетью в КК"
-            })
+                "status": "Разговор состоялся, но не анализировался нейросетью в КК",
+            }
+            if compact_sm:
+                item["speech_metrics"] = compact_sm
+            qc_insights.append(item)
         if len(qc_insights) >= 5:
             break
 

@@ -13,6 +13,7 @@ from app.models import (
     User, AiChatSession, AiChatMessage,
     TgBotConfig, TgAllowedUser, TgTopic, TgReportSchedule, TgDeliveryLog,
     CrmWebhookEvent, CrmOutbox, CallPin, CallTranscript,
+    SpeechTag, CallTranscriptTag,
 )
 
 # Routers
@@ -89,6 +90,8 @@ async def lifespan(app: FastAPI):
                     CrmOutbox.__table__,
                     CallPin.__table__,
                     CallTranscript.__table__,
+                    SpeechTag.__table__,
+                    CallTranscriptTag.__table__,
                 ],
             )
     except Exception as e:

@@ -2,6 +2,8 @@ from typing import Optional, List, Any, Dict
 from pydantic import BaseModel
 from datetime import datetime
 
+from app.modules.transcription.schemas import AggregatedSpeechMetricsDto, MatchedSpeechTagDto
+
 class QcSettingsDto(BaseModel):
     accountId: int
     isEnabled: bool
@@ -74,6 +76,8 @@ class CallEvaluationItemDto(BaseModel):
     anomalyPoints: int = 0
     sourceMode: str = "audio"
     transcriptId: Optional[int] = None
+    speechMetrics: Optional[Dict[str, Any]] = None
+    matchedTags: List[MatchedSpeechTagDto] = []
 
 class CallEvaluationDetailDto(CallEvaluationItemDto):
     transcript: Optional[str] = None
@@ -98,6 +102,7 @@ class QcManagerStatDto(BaseModel):
     highScoreCalls: int
     compliancePercent: float
     rulesCompliance: List[QcRuleComplianceDto] = []
+    speechMetrics: Optional[AggregatedSpeechMetricsDto] = None
 
 class QcStatsDto(BaseModel):
     totalCalls: int
@@ -108,4 +113,5 @@ class QcStatsDto(BaseModel):
     highScoreCalls: int = 0
     topMistakes: List[Dict[str, Any]]
     managersStats: List[QcManagerStatDto] = []
+    speechMetrics: Optional[AggregatedSpeechMetricsDto] = None
 

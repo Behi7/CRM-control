@@ -8,6 +8,7 @@ import {
   User,
   CheckCircle2,
   XCircle,
+  MinusCircle,
   AlertTriangle,
   Lightbulb,
   VolumeX,
@@ -17,9 +18,16 @@ import {
   Inbox,
   Play,
   Pause,
+  FileText,
+  Sparkles,
 } from 'lucide-react';
 import { qcApi } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import {
+  parseTimestampToSeconds,
+  splitLeadingTimestamp,
+} from '../../../shared/lib/timestamps';
+import TranscriptViewer from '../../transcription/components/TranscriptViewer';
 
 interface CallDetailModalProps {
   accountId: number;
@@ -29,13 +37,21 @@ interface CallDetailModalProps {
 
 const SPEED_STEPS = [1, 1.5, 2] as const;
 
+function toPctVal(val?: number | null): number | null {
+  if (val === null || val === undefined || Number.isNaN(val)) return null;
+  return Math.max(0, Math.min(100, Math.round(val <= 1 ? val * 100 : val)));
+}
+
 export default function CallDetailModal({ accountId, callId, onClose }: CallDetailModalProps) {
   const { lang, t } = useLanguage();
+  const isUz = lang === 'uz';
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const pendingSeekRef = useRef<number | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [audioDuration, setAudioDuration] = useState(0);
   const [speedIdx, setSpeedIdx] = useState(0);
+  const [transcriptOpen, setTranscriptOpen] = useState(false);
 
   const { data: call, isLoading } = useQuery({
     queryKey: ['qc-call-detail', accountId, callId],
@@ -44,13 +60,18 @@ export default function CallDetailModal({ accountId, callId, onClose }: CallDeta
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !transcriptOpen) onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  }, [onClose, transcriptOpen]);
 
   useEffect(() => {
+    setTranscriptOpen(false);
+  }, [callId]);
+
+  useEffect(() => {
+    pendingSeekRef.current = null;
     setIsPlaying(false);
     setCurrentTime(0);
     setAudioDuration(0);
@@ -142,6 +163,44 @@ export default function CallDetailModal({ accountId, callId, onClose }: CallDeta
     }
   };
 
+  const applyPendingSeek = (el: HTMLAudioElement) => {
+    if (pendingSeekRef.current === null) return;
+    const rawTarget = Math.max(0, pendingSeekRef.current);
+    const target =
+      Number.isFinite(el.duration) && el.duration > 0
+        ? Math.min(rawTarget, el.duration)
+        : rawTarget;
+    pendingSeekRef.current = null;
+    el.currentTime = target;
+    setCurrentTime(target);
+    el.play().catch(() => setIsPlaying(false));
+  };
+
+  const handleSeekToTimestamp = (targetSec: number) => {
+    if (!call?.recordingUrl || !Number.isFinite(targetSec) || targetSec < 0) return;
+    const el = audioRef.current;
+    if (!el) return;
+
+    const hasMediaDuration = Number.isFinite(el.duration) && el.duration > 0;
+    const clamped = hasMediaDuration
+      ? Math.max(0, Math.min(targetSec, el.duration))
+      : Math.max(0, targetSec);
+
+    setCurrentTime(clamped);
+
+    if (el.readyState >= 1) {
+      pendingSeekRef.current = null;
+      el.currentTime = clamped;
+      el.play().catch(() => setIsPlaying(false));
+    } else {
+      pendingSeekRef.current = clamped;
+      el.load();
+      el.play().catch(() => {
+        /* wait for metadata / canplay to apply pending seek */
+      });
+    }
+  };
+
   if (isLoading || !call) {
     return (
       <div
@@ -171,6 +230,13 @@ export default function CallDetailModal({ accountId, callId, onClose }: CallDeta
   const hasErrors = Boolean(call.errorsList && call.errorsList.length > 0);
   const statusExplanation = getStatusExplanation(call.status);
   const effectiveDuration = audioDuration > 0 ? audioDuration : call.durationSeconds || 0;
+  const sm = call.speechMetrics;
+  const mgrPct = toPctVal(sm?.talkRatioManager);
+  const cliPct = toPctVal(sm?.talkRatioClient);
+  const silencePct = toPctVal(sm?.silenceRatio);
+  const talkSum = (mgrPct ?? 0) + (cliPct ?? 0);
+  const mgrBar = talkSum > 0 ? Math.round(((mgrPct ?? 0) / talkSum) * 100) : 50;
+  const cliBar = talkSum > 0 ? 100 - mgrBar : 50;
 
   return (
     <div
@@ -262,6 +328,10 @@ export default function CallDetailModal({ accountId, callId, onClose }: CallDeta
                 const dur = e.currentTarget.duration;
                 if (Number.isFinite(dur) && dur > 0) setAudioDuration(dur);
                 e.currentTarget.playbackRate = SPEED_STEPS[speedIdx];
+                applyPendingSeek(e.currentTarget);
+              }}
+              onCanPlay={(e) => {
+                applyPendingSeek(e.currentTarget);
               }}
               onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
               onPlay={() => setIsPlaying(true)}
@@ -320,78 +390,220 @@ export default function CallDetailModal({ accountId, callId, onClose }: CallDeta
               </span>
             )}
           </div>
+          {call.transcriptId != null && (
+            <button
+              type="button"
+              onClick={() => setTranscriptOpen(true)}
+              className="h-8 px-3 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <FileText size={13} />
+              <span>{isUz ? 'Transkriptni ochish' : 'Открыть транскрипт'}</span>
+            </button>
+          )}
         </div>
+
+        {/* Inline Speech Metrics Strip */}
+        {sm && (
+          <div className="px-6 py-2 border-b border-slate-100 dark:border-slate-800/80 bg-slate-50/40 dark:bg-slate-950/20 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300 tabular-nums">
+            <div className="flex items-center gap-2">
+              <div className="w-20 h-1.5 rounded-full overflow-hidden flex bg-slate-200 dark:bg-slate-800 shrink-0">
+                <div className="h-full bg-indigo-500" style={{ width: `${mgrBar}%` }} />
+                <div className="h-full bg-emerald-500" style={{ width: `${cliBar}%` }} />
+              </div>
+              <span>
+                {isUz ? 'M' : 'М'} {mgrPct != null ? `${mgrPct}%` : '—'} ·{' '}
+                {isUz ? 'C' : 'К'} {cliPct != null ? `${cliPct}%` : '—'}
+              </span>
+            </div>
+            <span>
+              {isUz ? 'Jimlik' : 'Тишина'} {silencePct != null ? `${silencePct}%` : '—'}
+            </span>
+            {sm.pauseCount != null && (
+              <span>
+                {isUz ? 'Pauzalar' : 'Паузы'}: {sm.pauseCount}
+              </span>
+            )}
+            {sm.overlapCount != null && (
+              <span className={sm.overlapCount > 0 ? 'text-amber-700 dark:text-amber-400' : ''}>
+                {isUz ? "Bo'lishlar" : 'Перебивания'}: {sm.overlapCount}
+              </span>
+            )}
+            {sm.wpsManager != null && (
+              <span>
+                {sm.wpsManager.toFixed(1)} {isUz ? "so'z/s" : 'сл/с'}
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Body Content */}
         <div className="p-6 overflow-y-auto flex-1 space-y-3">
-          {hasRules ? (
-            call.rulesBreakdown!.map((r, i) => (
-              <div
-                key={i}
-                className="p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col gap-2.5"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <div className="mt-0.5 shrink-0">
-                      {r.passed ? (
-                        <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <XCircle size={18} className="text-rose-600 dark:text-rose-400" />
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
-                          {r.rule_title}
-                        </span>
-                        {r.timestamp && (
-                          <span className="text-xs px-2 py-0.5 rounded-md font-mono font-medium tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
-                            <Clock size={11} />
-                            <span>{r.timestamp}</span>
-                          </span>
-                        )}
-                      </div>
-                      {r.details && (
-                        <p className="text-[13px] text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-                          {r.details}
-                        </p>
-                      )}
-                    </div>
+          {(call.summary || call.bottleneck || call.recommendation) && (
+            <div className="grid grid-cols-1 gap-2.5 pb-1">
+              {call.summary && (
+                <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-4 py-3 text-[13px]">
+                  <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1 flex items-center gap-1.5">
+                    <Sparkles size={13} className="text-indigo-500" />
+                    <span>{isUz ? 'Qisqacha xulosa' : 'Резюме звонка'}</span>
                   </div>
-
-                  {!r.passed && (
-                    <span className="text-xs px-2.5 py-0.5 rounded-md font-medium bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40 shrink-0">
-                      {t('qc_rule_failed')}
-                    </span>
+                  <p className="text-slate-700 dark:text-slate-200 leading-relaxed">{call.summary}</p>
+                </div>
+              )}
+              {(call.bottleneck || call.recommendation) && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {call.bottleneck && (
+                    <div className="rounded-xl border border-amber-200/70 dark:border-amber-900/50 bg-amber-50/50 dark:bg-amber-950/20 px-4 py-3 text-[13px]">
+                      <div className="text-xs font-medium text-amber-800 dark:text-amber-300 mb-1 flex items-center gap-1.5">
+                        <AlertTriangle size={13} />
+                        <span>{isUz ? 'Muammoli nuqta' : 'Узкое место'}</span>
+                      </div>
+                      <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                        {call.bottleneck}
+                      </p>
+                    </div>
+                  )}
+                  {call.recommendation && (
+                    <div className="rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/50 dark:bg-indigo-950/20 px-4 py-3 text-[13px]">
+                      <div className="text-xs font-medium text-indigo-800 dark:text-indigo-300 mb-1 flex items-center gap-1.5">
+                        <Lightbulb size={13} />
+                        <span>{isUz ? 'Tavsiya' : 'Рекомендация'}</span>
+                      </div>
+                      <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                        {call.recommendation}
+                      </p>
+                    </div>
                   )}
                 </div>
+              )}
+            </div>
+          )}
 
-                {!r.passed && r.improvement && (
-                  <div className="ml-7 border-l-2 border-amber-400 bg-amber-50/50 dark:bg-amber-950/20 rounded-r-lg px-3.5 py-2.5 text-[13px]">
-                    <span className="font-medium text-amber-800 dark:text-amber-300 mb-1 flex items-center gap-1.5">
-                      <Lightbulb size={14} className="shrink-0" />
-                      <span>{t('qc_how_to_say')}</span>
-                    </span>
-                    <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
-                      {r.improvement}
-                    </p>
+          {hasRules ? (
+            call.rulesBreakdown!.map((r, i) => {
+              const ruleStatus =
+                r.status === 'na' || r.passed === null
+                  ? 'na'
+                  : r.status === 'passed' || r.passed === true
+                  ? 'passed'
+                  : 'failed';
+              const isNa = ruleStatus === 'na';
+              const isFailed = ruleStatus === 'failed';
+
+              return (
+                <div
+                  key={i}
+                  className="p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col gap-2.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="mt-0.5 shrink-0">
+                        {isNa ? (
+                          <MinusCircle size={18} className="text-slate-400 dark:text-slate-500" />
+                        ) : ruleStatus === 'passed' ? (
+                          <CheckCircle2 size={18} className="text-emerald-600 dark:text-emerald-400" />
+                        ) : (
+                          <XCircle size={18} className="text-rose-600 dark:text-rose-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                            {r.rule_title}
+                          </span>
+                          {r.timestamp && (() => {
+                            const tsSec = parseTimestampToSeconds(r.timestamp);
+                            return call.recordingUrl && tsSec !== null ? (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSeekToTimestamp(tsSec);
+                                }}
+                                title={`${t('qc_seek_to')} ${r.timestamp}`}
+                                aria-label={`${t('qc_seek_to')} ${r.timestamp}`}
+                                className="text-xs px-2 py-0.5 rounded-md font-mono font-medium tabular-nums inline-flex items-center gap-1 cursor-pointer transition-colors bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60 dark:border-indigo-800/60"
+                              >
+                                <Play size={10} className="fill-current shrink-0" />
+                                <span>{r.timestamp}</span>
+                              </button>
+                            ) : (
+                              <span className="text-xs px-2 py-0.5 rounded-md font-mono font-medium tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 inline-flex items-center gap-1">
+                                <Clock size={11} />
+                                <span>{r.timestamp}</span>
+                              </span>
+                            );
+                          })()}
+                        </div>
+                        {r.details && (
+                          <p className="text-[13px] text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
+                            {r.details}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {isNa ? (
+                      <span className="text-xs px-2.5 py-0.5 rounded-md font-medium bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400 border border-slate-200/70 dark:border-slate-700/70 shrink-0">
+                        {isUz ? 'Q.E.' : 'Н/П'}
+                      </span>
+                    ) : isFailed ? (
+                      <span className="text-xs px-2.5 py-0.5 rounded-md font-medium bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40 shrink-0">
+                        {t('qc_rule_failed')}
+                      </span>
+                    ) : null}
                   </div>
-                )}
-              </div>
-            ))
+
+                  {isFailed && r.improvement && (
+                    <div className="ml-7 border-l-2 border-amber-400 bg-amber-50/50 dark:bg-amber-950/20 rounded-r-lg px-3.5 py-2.5 text-[13px]">
+                      <span className="font-medium text-amber-800 dark:text-amber-300 mb-1 flex items-center gap-1.5">
+                        <Lightbulb size={14} className="shrink-0" />
+                        <span>{t('qc_how_to_say')}</span>
+                      </span>
+                      <p className="text-slate-700 dark:text-slate-200 leading-relaxed">
+                        {r.improvement}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })
           ) : hasErrors ? (
             <div className="space-y-2">
               <span className="ui-section-label block">{t('qc_errors_title')}</span>
               <div className="space-y-2">
-                {call.errorsList!.map((err, i) => (
-                  <div
-                    key={i}
-                    className="p-3 bg-rose-50/60 dark:bg-rose-950/30 rounded-xl text-[13px] text-rose-800 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40 flex items-start gap-2.5"
-                  >
-                    <XCircle size={16} className="text-rose-500 shrink-0 mt-0.5" />
-                    <span>{err}</span>
-                  </div>
-                ))}
+                {call.errorsList!.map((err, i) => {
+                  const parsed = splitLeadingTimestamp(err);
+                  return (
+                    <div
+                      key={i}
+                      className="p-3 bg-rose-50/60 dark:bg-rose-950/30 rounded-xl text-[13px] text-rose-800 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40 flex items-start gap-2.5"
+                    >
+                      <XCircle size={16} className="text-rose-500 shrink-0 mt-0.5" />
+                      <span>
+                        {parsed && call.recordingUrl ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSeekToTimestamp(parsed.seconds);
+                              }}
+                              title={`${t('qc_seek_to')} ${parsed.timestamp}`}
+                              aria-label={`${t('qc_seek_to')} ${parsed.timestamp}`}
+                              className="mr-1.5 text-xs px-1.5 py-0.5 rounded-md font-mono font-medium tabular-nums inline-flex items-center gap-1 align-middle cursor-pointer transition-colors bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60 dark:border-indigo-800/60"
+                            >
+                              <Play size={10} className="fill-current shrink-0" />
+                              <span>{parsed.timestamp}</span>
+                            </button>
+                            {parsed.rest}
+                          </>
+                        ) : (
+                          err
+                        )}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           ) : call.status !== 'completed' ? (
@@ -414,6 +626,14 @@ export default function CallDetailModal({ accountId, callId, onClose }: CallDeta
           )}
         </div>
       </div>
+
+      {transcriptOpen && call.transcriptId != null && (
+        <TranscriptViewer
+          accountId={accountId}
+          transcriptId={call.transcriptId}
+          onClose={() => setTranscriptOpen(false)}
+        />
+      )}
     </div>
   );
 }

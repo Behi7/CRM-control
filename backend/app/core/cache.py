@@ -85,6 +85,32 @@ async def cache_set_json(key: str, value: Any, ttl_seconds: int = 60) -> None:
             _memory_cache.popitem(last=False)
 
 
+async def cache_delete_prefix(prefix: str) -> int:
+    """Deletes cached keys starting with prefix from Redis and bounded memory cache."""
+    deleted = 0
+    client = await _get_redis()
+    if client is not None:
+        try:
+            pattern = f"{prefix}*"
+            keys: list[str] = []
+            async for key in client.scan_iter(match=pattern, count=100):
+                keys.append(key)
+                if len(keys) >= 200:
+                    deleted += int(await client.delete(*keys) or 0)
+                    keys.clear()
+            if keys:
+                deleted += int(await client.delete(*keys) or 0)
+        except Exception as e:
+            logger.debug(f"Redis DELETE prefix failed for {prefix}: {e}")
+
+    async with _memory_lock:
+        to_remove = [k for k in _memory_cache if k.startswith(prefix)]
+        for k in to_remove:
+            _memory_cache.pop(k, None)
+            deleted += 1
+    return deleted
+
+
 async def close_redis_cache() -> None:
     global _redis_client, _redis_init_attempted
     async with _redis_lock:

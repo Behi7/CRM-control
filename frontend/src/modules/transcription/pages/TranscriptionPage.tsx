@@ -30,7 +30,7 @@ export default function TranscriptionPage() {
   const params = useParams<{ accountId?: string }>();
   const isUz = lang === 'uz';
 
-  const { effectiveAccountId } = useFilterContext();
+  const { effectiveAccountId, managers } = useFilterContext();
   const storedAccountId = Number(localStorage.getItem('active_account_id')) || 1;
   const accountId = params.accountId
     ? parseInt(params.accountId, 10)
@@ -39,11 +39,19 @@ export default function TranscriptionPage() {
   const [statusFilter, setStatusFilter] = useState<string>('completed');
   const [searchInput, setSearchInput] = useState<string>('');
   const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const [amoUserId, setAmoUserId] = useState<string>('');
+  const [dateFrom, setDateFrom] = useState<string>('');
+  const [dateTo, setDateTo] = useState<string>('');
+  const [direction, setDirection] = useState<string>('all');
+  const [detectedLanguage, setDetectedLanguage] = useState<string>('all');
+  const [tagId, setTagId] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   useEffect(() => {
     setSelectedId(null);
+    setAmoUserId('');
+    setTagId('');
     setPage(1);
   }, [accountId]);
 
@@ -59,12 +67,38 @@ export default function TranscriptionPage() {
   const isLocked = role !== 'admin' && vis === 2;
   const isHidden = role !== 'admin' && vis === 1;
 
+  const tagsQuery = useQuery({
+    queryKey: ['speech-tags', accountId],
+    queryFn: () => transcriptionApi.listSpeechTags(accountId),
+    enabled: !!accountId && !isLocked && !isHidden,
+    staleTime: 60_000,
+  });
+  const speechTags = tagsQuery.data || [];
+
   const listQuery = useQuery({
-    queryKey: ['transcription-calls', accountId, statusFilter, appliedSearch, page],
+    queryKey: [
+      'transcription-calls',
+      accountId,
+      statusFilter,
+      appliedSearch,
+      amoUserId,
+      dateFrom,
+      dateTo,
+      direction,
+      detectedLanguage,
+      tagId,
+      page,
+    ],
     queryFn: () =>
       transcriptionApi.listTranscripts(accountId, {
         status: statusFilter,
         search: appliedSearch,
+        amoUserId: amoUserId ? Number(amoUserId) : undefined,
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        direction: direction !== 'all' ? direction : undefined,
+        detectedLanguage: detectedLanguage !== 'all' ? detectedLanguage : undefined,
+        tagId: tagId ? Number(tagId) : undefined,
         page,
         pageSize: PAGE_SIZE,
       }),
@@ -141,6 +175,12 @@ export default function TranscriptionPage() {
     setStatusFilter('completed');
     setSearchInput('');
     setAppliedSearch('');
+    setAmoUserId('');
+    setDateFrom('');
+    setDateTo('');
+    setDirection('all');
+    setDetectedLanguage('all');
+    setTagId('');
     setPage(1);
   };
 
@@ -202,6 +242,97 @@ export default function TranscriptionPage() {
           <option value="failed">{isUz ? 'Xatolik' : 'Ошибка'}</option>
           <option value="skipped">{isUz ? "O'tkazildi" : 'Пропущен'}</option>
         </select>
+
+        <select
+          value={amoUserId}
+          onChange={(e) => {
+            setAmoUserId(e.target.value);
+            setPage(1);
+          }}
+          aria-label={isUz ? 'Menejer' : 'Менеджер'}
+          className="ui-control h-9 px-3 text-[13px] max-w-[190px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+        >
+          <option value="">{isUz ? 'Barcha menejerlar' : 'Все менеджеры'}</option>
+          {managers.map((m) => (
+            <option key={m.id} value={String(m.id)}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          value={direction}
+          onChange={(e) => {
+            setDirection(e.target.value);
+            setPage(1);
+          }}
+          aria-label={isUz ? "Yo'nalish" : 'Направление'}
+          className="ui-control h-9 px-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+        >
+          <option value="all">{isUz ? "Barcha qo'ng'iroqlar" : 'Все направления'}</option>
+          <option value="in">{isUz ? 'Kiruvchi' : 'Входящие'}</option>
+          <option value="out">{isUz ? 'Chiquvchi' : 'Исходящие'}</option>
+        </select>
+
+        <select
+          value={detectedLanguage}
+          onChange={(e) => {
+            setDetectedLanguage(e.target.value);
+            setPage(1);
+          }}
+          aria-label={isUz ? 'Til' : 'Язык'}
+          className="ui-control h-9 px-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+        >
+          <option value="all">{isUz ? 'Barcha tillar' : 'Все языки'}</option>
+          <option value="ru">RU</option>
+          <option value="uz">UZ</option>
+          <option value="en">EN</option>
+        </select>
+
+        {speechTags.length > 0 && (
+          <select
+            value={tagId}
+            onChange={(e) => {
+              setTagId(e.target.value);
+              setPage(1);
+            }}
+            aria-label={isUz ? "Lug'at tegi" : 'Тег словаря'}
+            className="ui-control h-9 px-3 text-[13px] max-w-[190px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+          >
+            <option value="">{isUz ? 'Barcha teglar' : 'Все теги'}</option>
+            {speechTags.map((st) => (
+              <option key={st.id} value={String(st.id)}>
+                {st.name}
+              </option>
+            ))}
+          </select>
+        )}
+
+        <div className="flex items-center gap-1.5">
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => {
+              setDateFrom(e.target.value);
+              setPage(1);
+            }}
+            title={isUz ? 'Dan' : 'С даты'}
+            aria-label={isUz ? 'Dan' : 'С даты'}
+            className="ui-control h-9 px-2.5 text-[13px] tabular-nums focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          />
+          <span className="text-slate-400 text-xs">—</span>
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => {
+              setDateTo(e.target.value);
+              setPage(1);
+            }}
+            title={isUz ? 'Gacha' : 'По дату'}
+            aria-label={isUz ? 'Gacha' : 'По дату'}
+            className="ui-control h-9 px-2.5 text-[13px] tabular-nums focus:outline-none focus:ring-1 focus:ring-indigo-500"
+          />
+        </div>
 
         <button
           type="button"

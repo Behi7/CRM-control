@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Hexagon, Users, CheckCircle2, AlertCircle, Download } from 'lucide-react';
+import { X, Hexagon, Users, CheckCircle2, AlertCircle, Download, MinusCircle } from 'lucide-react';
 import { ManagerOverviewItem, ManagerRuleCompliance } from '../api/managersApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import type { ExportPreset } from '../utils/export/types';
@@ -87,7 +87,9 @@ export default function ManagerCallsRadarModal({
   onSelectManager,
   onExportManager,
 }: ManagerCallsRadarModalProps) {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
+  const isUz = lang === 'uz';
+  const naLabel = isUz ? 'Q.E.' : 'Н/П';
   const [selectedManagerId, setSelectedManagerId] = useState<number>(activeManagerId);
   const [hoveredRuleIdx, setHoveredRuleIdx] = useState<number | null>(null);
   const [showTeamAvg, setShowTeamAvg] = useState<boolean>(managers.length > 1);
@@ -378,14 +380,16 @@ export default function ManagerCallsRadarModal({
                         const textAnchor: 'start' | 'middle' | 'end' =
                           Math.abs(cos) < 0.2 ? 'middle' : cos > 0 ? 'start' : 'end';
 
+                        const isNa = r.totalCount === 0;
                         const wrapped = wrapRuleLabel(r.ruleTitle, 21);
                         const isHovered = hoveredRuleIdx === i;
-                        const pctColor =
-                          r.compliancePercent >= 75
-                            ? 'fill-emerald-600 dark:fill-emerald-400'
-                            : r.compliancePercent >= 50
-                            ? 'fill-amber-600 dark:fill-amber-400'
-                            : 'fill-rose-600 dark:fill-rose-400';
+                        const pctColor = isNa
+                          ? 'fill-slate-400 dark:fill-slate-500'
+                          : r.compliancePercent >= 75
+                          ? 'fill-emerald-600 dark:fill-emerald-400'
+                          : r.compliancePercent >= 50
+                          ? 'fill-amber-600 dark:fill-amber-400'
+                          : 'fill-rose-600 dark:fill-rose-400';
 
                         return (
                           <g
@@ -394,7 +398,11 @@ export default function ManagerCallsRadarModal({
                             onMouseEnter={() => setHoveredRuleIdx(i)}
                             onMouseLeave={() => setHoveredRuleIdx(null)}
                           >
-                            <title>{`${r.ruleTitle}: ${r.compliancePercent}% (${r.passedCount}/${r.totalCount})`}</title>
+                            <title>
+                              {isNa
+                                ? `${r.ruleTitle}: ${naLabel}`
+                                : `${r.ruleTitle}: ${r.compliancePercent}% (${r.passedCount}/${r.totalCount})`}
+                            </title>
 
                             <circle cx={pt.x} cy={pt.y} r={12} fill="transparent" />
 
@@ -402,7 +410,7 @@ export default function ManagerCallsRadarModal({
                               cx={pt.x}
                               cy={pt.y}
                               r={isHovered ? 6.5 : 4.5}
-                              fill={palette.dot}
+                              fill={isNa ? '#94a3b8' : palette.dot}
                               stroke="#ffffff"
                               strokeWidth={2}
                             />
@@ -427,7 +435,7 @@ export default function ManagerCallsRadarModal({
                                 dy={15}
                                 className={`text-xs font-bold tabular-nums ${pctColor}`}
                               >
-                                {r.compliancePercent}%
+                                {isNa ? naLabel : `${r.compliancePercent}%`}
                               </tspan>
                             </text>
                           </g>
@@ -475,19 +483,22 @@ export default function ManagerCallsRadarModal({
                 <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
                   {rules.map((r, i) => {
                     const isHovered = hoveredRuleIdx === i;
+                    const isNa = r.totalCount === 0;
                     const pct = r.compliancePercent;
-                    const barColor =
-                      pct >= 75
-                        ? 'bg-emerald-500'
-                        : pct >= 50
-                        ? 'bg-amber-500'
-                        : 'bg-rose-500';
-                    const textColor =
-                      pct >= 75
-                        ? 'text-emerald-600 dark:text-emerald-400'
-                        : pct >= 50
-                        ? 'text-amber-600 dark:text-amber-400'
-                        : 'text-rose-600 dark:text-rose-400';
+                    const barColor = isNa
+                      ? 'bg-slate-300 dark:bg-slate-700'
+                      : pct >= 75
+                      ? 'bg-emerald-500'
+                      : pct >= 50
+                      ? 'bg-amber-500'
+                      : 'bg-rose-500';
+                    const textColor = isNa
+                      ? 'text-slate-400 dark:text-slate-500'
+                      : pct >= 75
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : pct >= 50
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-rose-600 dark:text-rose-400';
                     const teamPct = teamAvgPercents[i];
 
                     return (
@@ -503,37 +514,46 @@ export default function ManagerCallsRadarModal({
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-start gap-2 min-w-0">
-                            <CheckCircle2
-                              size={14}
-                              className={`shrink-0 mt-0.5 ${
-                                pct >= 75
-                                  ? 'text-emerald-500'
-                                  : pct >= 50
-                                  ? 'text-amber-500'
-                                  : 'text-rose-500'
-                              }`}
-                            />
+                            {isNa ? (
+                              <MinusCircle
+                                size={14}
+                                className="shrink-0 mt-0.5 text-slate-400 dark:text-slate-500"
+                              />
+                            ) : (
+                              <CheckCircle2
+                                size={14}
+                                className={`shrink-0 mt-0.5 ${
+                                  pct >= 75
+                                    ? 'text-emerald-500'
+                                    : pct >= 50
+                                    ? 'text-amber-500'
+                                    : 'text-rose-500'
+                                }`}
+                              />
+                            )}
                             <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-snug">
                               {r.ruleTitle}
                             </span>
                           </div>
                           <span className={`text-xs font-extrabold shrink-0 ${textColor}`}>
-                            {pct}%
+                            {isNa ? naLabel : `${pct}%`}
                           </span>
                         </div>
 
                         <div className="mt-2 h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                           <div
                             className={`h-full rounded-full transition-all duration-300 ${barColor}`}
-                            style={{ width: `${Math.max(2, Math.min(100, pct))}%` }}
+                            style={{ width: `${isNa ? 0 : Math.max(2, Math.min(100, pct))}%` }}
                           />
                         </div>
 
                         <div className="mt-1.5 flex items-center justify-between text-xs text-slate-400 tabular-nums">
                           <span>
-                            {t('qc_radar_passed_of')
-                              .replace('{passed}', String(r.passedCount))
-                              .replace('{total}', String(r.totalCount))}
+                            {isNa
+                              ? naLabel
+                              : t('qc_radar_passed_of')
+                                  .replace('{passed}', String(r.passedCount))
+                                  .replace('{total}', String(r.totalCount))}
                           </span>
                           {showTeamAvg && managers.length > 1 && (
                             <span>

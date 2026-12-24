@@ -1,7 +1,7 @@
 import asyncio
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from sqlalchemy import select, text
+from sqlalchemy import desc, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import sync_engine
@@ -10,7 +10,7 @@ from app.core.module_access import (
     parse_qc_settings,
     resolve_module_access,
 )
-from app.models import Account, LeadTask, QcSettings
+from app.models import Account, CallPin, CallTranscript, LeadTask, QcCallEvaluation, QcSettings
 from app.modules.analytics.bi import get_detailed_analytics
 from app.modules.analytics.stages import (
     get_all_pipelines_stages_stats,
@@ -32,6 +32,7 @@ from app.modules.quality_control.service import (
     fetch_qc_calls,
     fetch_qc_stats,
 )
+from app.modules.transcription.service import get_transcript_detail, list_transcripts
 
 
 MAX_LIST_ITEMS = 15
@@ -49,6 +50,9 @@ TOOL_MODULE_REQUIREMENTS: Dict[str, Optional[str]] = {
     "get_anomaly_deals": "anomaly",
     "get_deal_forensic": "anomaly",
     "get_predictions": "predictions",
+    "search_transcripts": "transcription",
+    "get_call_transcript": "transcription",
+    "get_call_pins": "call_pins",
 }
 
 TOOL_BADGE_KEYS: Dict[str, str] = {
@@ -64,6 +68,9 @@ TOOL_BADGE_KEYS: Dict[str, str] = {
     "get_anomaly_deals": "anomaly_deals",
     "get_deal_forensic": "deal_forensic",
     "get_predictions": "predictions",
+    "search_transcripts": "transcripts",
+    "get_call_transcript": "call_transcript",
+    "get_call_pins": "call_pins",
 }
 
 
@@ -103,7 +110,15 @@ async def get_account_ai_capabilities(
     """Computes effective module availability flags for the user in this account."""
     acc = (await db.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
     if not acc:
-        return {"qc": False, "anomaly": False, "predictions": False, "chat": False, "crm_nodes": False}
+        return {
+            "qc": False,
+            "anomaly": False,
+            "predictions": False,
+            "chat": False,
+            "crm_nodes": False,
+            "transcription": False,
+            "call_pins": False,
+        }
 
     qc_obj = (
         await db.execute(select(QcSettings).where(QcSettings.account_id == account_id))
@@ -114,6 +129,8 @@ async def get_account_ai_capabilities(
     pred_en, pred_vis = parse_module_settings(acc.predictions_settings)
     chat_en, chat_vis = parse_module_settings(acc.chat_settings)
     nodes_en, nodes_vis = parse_module_settings(acc.crm_nodes_settings)
+    tr_en, tr_vis = parse_module_settings(acc.transcription_settings)
+    pins_en, pins_vis = parse_module_settings(acc.call_pins_settings)
 
     ai_on = bool(acc.ai_enabled)
     return {
@@ -122,6 +139,8 @@ async def get_account_ai_capabilities(
         "predictions": resolve_module_access(role, ai_on, pred_en, pred_vis, requires_ai=True)[0],
         "chat": resolve_module_access(role, ai_on, chat_en, chat_vis, requires_ai=True)[0],
         "crm_nodes": resolve_module_access(role, ai_on, nodes_en, nodes_vis, requires_ai=False)[0],
+        "transcription": resolve_module_access(role, ai_on, tr_en, tr_vis, requires_ai=True)[0],
+        "call_pins": resolve_module_access(role, ai_on, pins_en, pins_vis, requires_ai=True)[0],
     }
 
 
@@ -314,6 +333,55 @@ def get_tool_declarations(capabilities: Dict[str, bool]) -> List[Dict[str, Any]]
                 "properties": {
                     "pipeline_id": {"type": "INTEGER", "description": "Optional internal pipeline ID"},
                     "period": {"type": "STRING", "description": "Forecast horizon: month, quarter, or year"},
+                },
+            },
+        })
+
+    if capabilities.get("transcription"):
+        declarations.extend([
+            {
+                "name": "search_transcripts",
+                "description": "Search call transcripts by keyword/phrase, phone, manager, direction, language, dictionary tag ID, or date range. Returns preview text, speech metrics, and matched dictionary tags.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "search": {"type": "STRING", "description": "Optional text/phrase/phone/external call ID query"},
+                        "status": {"type": "STRING", "description": "Optional transcript status: completed, pending, failed, skipped"},
+                        "amo_user_id": {"type": "INTEGER", "description": "Optional internal manager (AmoUser) ID"},
+                        "direction": {"type": "STRING", "description": "Optional direction: in or out"},
+                        "detected_language": {"type": "STRING", "description": "Optional language code prefix (e.g. ru, uz)"},
+                        "tag_id": {"type": "INTEGER", "description": "Optional dictionary speech tag ID"},
+                        "date_from": common_props["date_from"],
+                        "date_to": common_props["date_to"],
+                        "limit": {"type": "INTEGER", "description": "Max items to return (1..15, default 10)"},
+                    },
+                },
+            },
+            {
+                "name": "get_call_transcript",
+                "description": "Fetch full call transcript text (truncated to ~5000 chars), speech metrics, speaker map, detected language, and matched dictionary tags by transcript_id or call_id.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "transcript_id": {"type": "INTEGER", "description": "Internal transcript ID"},
+                        "call_id": {"type": "INTEGER", "description": "Internal QC call evaluation ID (used if transcript_id omitted)"},
+                    },
+                },
+            },
+        ])
+
+    if capabilities.get("call_pins"):
+        declarations.append({
+            "name": "get_call_pins",
+            "description": "Fetch structured AI call summaries (call pins) filtered by lead_id, call_id, status, or text search.",
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "lead_id": {"type": "INTEGER", "description": "Optional internal lead ID"},
+                    "call_id": {"type": "INTEGER", "description": "Optional internal QC call evaluation ID"},
+                    "status": {"type": "STRING", "description": "Optional status: completed, skipped, pending, error"},
+                    "search": {"type": "STRING", "description": "Optional search text in title/note/IDs"},
+                    "limit": {"type": "INTEGER", "description": "Max items to return (1..15, default 10)"},
                 },
             },
         })
@@ -835,6 +903,8 @@ async def execute_tool(
                     "bottleneck": d.get("bottleneck"),
                     "summary": d.get("summary"),
                     "recommendation": d.get("recommendation"),
+                    "transcript_id": d.get("transcriptId"),
+                    "speech_metrics": d.get("speechMetrics"),
                     "transcript": transcript or None,
                 },
             }
@@ -886,6 +956,166 @@ async def execute_tool(
 
         if tool_name == "get_predictions":
             return await asyncio.to_thread(_sync_get_predictions, account_id, args)
+
+        if tool_name == "search_transcripts":
+            limit = _cap_limit(args.get("limit"), default=10)
+            res = await list_transcripts(
+                db,
+                account_id=account_id,
+                status=args.get("status"),
+                search=args.get("search"),
+                amo_user_id=args.get("amo_user_id"),
+                date_from=args.get("date_from"),
+                date_to=args.get("date_to"),
+                direction=args.get("direction"),
+                detected_language=args.get("detected_language"),
+                tag_id=args.get("tag_id"),
+                page=1,
+                page_size=limit,
+            )
+            return {
+                "status": "ok",
+                "total": res.get("total", 0),
+                "transcripts": [
+                    {
+                        "id": it.get("id"),
+                        "call_id": it.get("callId"),
+                        "external_call_id": it.get("externalCallId"),
+                        "lead_id": it.get("leadId"),
+                        "lead_name": it.get("leadName"),
+                        "manager_name": it.get("managerName"),
+                        "direction": it.get("callDirection"),
+                        "call_date": it.get("callDate"),
+                        "duration_sec": it.get("durationSeconds"),
+                        "detected_language": it.get("detectedLanguage"),
+                        "status": it.get("status"),
+                        "preview": it.get("previewText"),
+                        "speech_metrics": it.get("speechMetrics"),
+                        "matched_tags": it.get("matchedTags") or [],
+                    }
+                    for it in (res.get("items") or [])[:limit]
+                ],
+            }
+
+        if tool_name == "get_call_transcript":
+            tr_id = args.get("transcript_id")
+            c_id = args.get("call_id")
+            if tr_id is None and c_id is None:
+                return {"status": "error", "error": "transcript_id or call_id is required"}
+
+            if tr_id is not None:
+                target_tid = int(tr_id)
+                owner_acc = (
+                    await db.execute(
+                        select(CallTranscript.account_id).where(CallTranscript.id == target_tid)
+                    )
+                ).scalar_one_or_none()
+                if owner_acc is None or owner_acc != account_id:
+                    return {"status": "not_found", "transcript_id": target_tid}
+            else:
+                target_tid = (
+                    await db.execute(
+                        select(CallTranscript.id)
+                        .where(CallTranscript.account_id == account_id, CallTranscript.call_id == int(c_id))
+                        .order_by(CallTranscript.id.desc())
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+                if target_tid is None:
+                    ext_call_id = (
+                        await db.execute(
+                            select(QcCallEvaluation.external_call_id).where(
+                                QcCallEvaluation.id == int(c_id),
+                                QcCallEvaluation.account_id == account_id,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if ext_call_id:
+                        target_tid = (
+                            await db.execute(
+                                select(CallTranscript.id)
+                                .where(
+                                    CallTranscript.account_id == account_id,
+                                    CallTranscript.external_call_id == ext_call_id,
+                                )
+                                .order_by(CallTranscript.id.desc())
+                                .limit(1)
+                            )
+                        ).scalar_one_or_none()
+                if target_tid is None:
+                    return {"status": "not_found", "call_id": int(c_id)}
+
+            _, detail = await get_transcript_detail(db, int(target_tid))
+            raw_text = detail.get("rawText") or ""
+            if len(raw_text) > 5000:
+                raw_text = raw_text[:5000] + "... [truncated]"
+            return {
+                "status": "ok",
+                "transcript": {
+                    "id": detail.get("id"),
+                    "call_id": detail.get("callId"),
+                    "external_call_id": detail.get("externalCallId"),
+                    "lead_id": detail.get("leadId"),
+                    "lead_name": detail.get("leadName"),
+                    "manager_name": detail.get("managerName"),
+                    "direction": detail.get("callDirection"),
+                    "call_date": detail.get("callDate"),
+                    "duration_sec": detail.get("durationSeconds"),
+                    "detected_language": detail.get("detectedLanguage"),
+                    "speaker_map": detail.get("speakerMap"),
+                    "speech_metrics": detail.get("speechMetrics"),
+                    "matched_tags": detail.get("matchedTags") or [],
+                    "raw_text": raw_text or None,
+                },
+            }
+
+        if tool_name == "get_call_pins":
+            limit = _cap_limit(args.get("limit"), default=10)
+            filters = [CallPin.account_id == account_id]
+            if args.get("lead_id") is not None:
+                filters.append(CallPin.lead_id == int(args["lead_id"]))
+            if args.get("call_id") is not None:
+                filters.append(CallPin.call_id == int(args["call_id"]))
+            if args.get("status") and args.get("status") != "all":
+                filters.append(CallPin.status == str(args["status"]).strip())
+            if args.get("search") and str(args["search"]).strip():
+                q = f"%{str(args['search']).strip()}%"
+                filters.append(
+                    or_(
+                        CallPin.title.ilike(q),
+                        CallPin.lead_external_id.ilike(q),
+                        CallPin.external_call_id.ilike(q),
+                        CallPin.formatted_note.ilike(q),
+                    )
+                )
+            rows = (
+                await db.execute(
+                    select(CallPin)
+                    .where(*filters)
+                    .order_by(desc(CallPin.created_at), desc(CallPin.id))
+                    .limit(limit)
+                )
+            ).scalars().all()
+            return {
+                "status": "ok",
+                "count": len(rows),
+                "pins": [
+                    {
+                        "id": p.id,
+                        "call_id": p.call_id,
+                        "lead_id": p.lead_id,
+                        "external_call_id": p.external_call_id,
+                        "status": p.status,
+                        "skip_reason": p.skip_reason,
+                        "title": p.title,
+                        "is_meaningful": p.is_meaningful,
+                        "pin_data": p.pin_data,
+                        "formatted_note": (p.formatted_note[:1000] + "…") if (p.formatted_note and len(p.formatted_note) > 1000) else p.formatted_note,
+                        "created_at": _iso(p.created_at),
+                    }
+                    for p in rows
+                ],
+            }
 
         return {"status": "error", "error": f"Unhandled tool: {tool_name}"}
     except Exception as exc:

@@ -40,6 +40,7 @@ class ManagerCallsStatsDto(BaseModel):
     compliancePercent: float = 0.0
     rulesCompliance: List[ManagerRuleComplianceDto] = []
     topMistakes: List[ManagerMistakeCountDto] = []
+    speechMetrics: Optional[Dict[str, Any]] = None
 
 
 class ManagerAnomalyStatsDto(BaseModel):
@@ -174,6 +175,8 @@ class ManagerCallItemDto(BaseModel):
     bottleneck: Optional[str] = None
     summary: Optional[str] = None
     crmUrl: Optional[str] = None
+    transcriptId: Optional[int] = None
+    speechMetrics: Optional[Dict[str, Any]] = None
 
 
 class ManagerCallDetailDto(ManagerCallItemDto):

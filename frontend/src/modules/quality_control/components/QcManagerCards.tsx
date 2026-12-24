@@ -17,7 +17,13 @@ export default function QcManagerCards({
   onOpenRadar,
   isLoading = false,
 }: QcManagerCardsProps) {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
+  const isUz = lang === 'uz';
+
+  const toPct = (val?: number | null): number | null => {
+    if (val === null || val === undefined || Number.isNaN(val)) return null;
+    return Math.max(0, Math.min(100, Math.round(val <= 1 ? val * 100 : val)));
+  };
 
   const formatDuration = (seconds: number): string => {
     if (!seconds || seconds <= 0) return t('qc_dur_zero');
@@ -160,6 +166,36 @@ export default function QcManagerCards({
                   style={{ width: `${score > 0 ? Math.max(4, Math.min(100, score)) : 0}%` }}
                 />
               </div>
+
+              {/* Compact Speech Metrics Row */}
+              {m.speechMetrics && m.speechMetrics.sampleCount > 0 && (() => {
+                const sm = m.speechMetrics!;
+                const mgrPct = toPct(sm.avgTalkRatioManager);
+                const cliPct = toPct(sm.avgTalkRatioClient);
+                const silPct = toPct(sm.avgSilenceRatio);
+                const total = (mgrPct ?? 0) + (cliPct ?? 0);
+                const mgrBar = total > 0 ? Math.round(((mgrPct ?? 0) / total) * 100) : 50;
+                const cliBar = total > 0 ? 100 - mgrBar : 50;
+                return (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <div className="w-10 h-1 rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800 shrink-0">
+                        <div className="h-full bg-indigo-500" style={{ width: `${mgrBar}%` }} />
+                        <div className="h-full bg-emerald-500" style={{ width: `${cliBar}%` }} />
+                      </div>
+                      <span className="truncate">
+                        {isUz ? 'M' : 'М'} {mgrPct ?? '—'}% / {isUz ? 'C' : 'К'} {cliPct ?? '—'}%
+                      </span>
+                    </div>
+                    <span className="shrink-0">
+                      {isUz ? 'jim.' : 'тиш.'} {silPct ?? '—'}%
+                      {sm.avgOverlapCount != null && sm.avgOverlapCount > 0
+                        ? ` · ${sm.avgOverlapCount.toFixed(1)} ${isUz ? "bo'l." : 'пер.'}`
+                        : ''}
+                    </span>
+                  </div>
+                );
+              })()}
 
               {/* Footer Row */}
               <div className="mt-4 pt-3.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2 text-[13px] tabular-nums">

@@ -439,6 +439,62 @@ export default function ManagerProfileKpis({
             />
           </div>
 
+          {(m.calls.speechMetrics?.sampleCount ?? 0) > 0 && (() => {
+            const sm = m.calls.speechMetrics!;
+            const isUz = lang === 'uz';
+            const toPct = (v?: number | null) =>
+              v == null || Number.isNaN(v)
+                ? null
+                : Math.max(0, Math.min(100, Math.round(v <= 1 ? v * 100 : v)));
+            const mgrPct = toPct(sm.avgTalkRatioManager);
+            const cliPct = toPct(sm.avgTalkRatioClient);
+            const silPct = toPct(sm.avgSilenceRatio);
+            const tot = (mgrPct ?? 0) + (cliPct ?? 0);
+            const mgrBar = tot > 0 ? Math.round(((mgrPct ?? 0) / tot) * 100) : 50;
+            const cliBar = tot > 0 ? 100 - mgrBar : 50;
+
+            return (
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800/80 space-y-2 text-xs tabular-nums">
+                <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="w-16 h-1.5 rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800 shrink-0">
+                      <div className="h-full bg-indigo-500" style={{ width: `${mgrBar}%` }} />
+                      <div className="h-full bg-emerald-500" style={{ width: `${cliBar}%` }} />
+                    </div>
+                    <span className="truncate">
+                      {isUz ? 'M' : 'М'} {mgrPct != null ? `${mgrPct}%` : '—'} ·{' '}
+                      {isUz ? 'C' : 'К'} {cliPct != null ? `${cliPct}%` : '—'}
+                    </span>
+                  </div>
+                  <span className="text-slate-400 shrink-0">
+                    n={sm.sampleCount}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>
+                    {isUz ? 'Jimlik' : 'Тишина'}: {silPct != null ? `${silPct}%` : '—'}
+                  </span>
+                  {sm.avgPauseCount != null && (
+                    <span>
+                      {isUz ? 'Pauzalar' : 'Паузы'}: {sm.avgPauseCount.toFixed(1)}
+                      {sm.avgMaxPauseSec != null ? ` (${isUz ? 'maks.' : 'макс.'} ${sm.avgMaxPauseSec.toFixed(1)}s)` : ''}
+                    </span>
+                  )}
+                  {sm.avgOverlapCount != null && (
+                    <span className={sm.avgOverlapCount > 0 ? 'text-amber-700 dark:text-amber-400' : ''}>
+                      {isUz ? "Bo'lishlar" : 'Перебивания'}: {sm.avgOverlapCount.toFixed(1)}
+                    </span>
+                  )}
+                  {sm.avgWpsManager != null && (
+                    <span>
+                      {isUz ? 'Tezlik' : 'Темп'}: {sm.avgWpsManager.toFixed(1)} {isUz ? "so'z/s" : 'сл/с'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
+
           {(qcAvailable || effQcVis === 2) && (
             <div className="mt-auto pt-3 border-t border-slate-100 dark:border-slate-800/80">
               {qcAvailable ? (

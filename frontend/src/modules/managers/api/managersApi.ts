@@ -1,4 +1,10 @@
 import { baseApi } from '../../../shared/api/base-client';
+import type {
+  AggregatedSpeechMetrics,
+  SpeechMetrics,
+} from '../../transcription/api/transcriptionApi';
+
+export type { AggregatedSpeechMetrics, SpeechMetrics };
 
 export interface ManagerLossReason {
   reason: string;
@@ -36,6 +42,7 @@ export interface ManagerCallsStats {
   compliancePercent: number;
   rulesCompliance: ManagerRuleCompliance[];
   topMistakes: ManagerMistakeCount[];
+  speechMetrics?: AggregatedSpeechMetrics | null;
 }
 
 export interface ManagerAnomalyStats {
@@ -166,12 +173,15 @@ export interface ManagerCallItem {
   errorsList?: string[] | null;
   bottleneck?: string | null;
   crmUrl?: string | null;
+  transcriptId?: number | null;
+  speechMetrics?: SpeechMetrics | null;
 }
 
 export interface ManagerCallRuleBreakdownItem {
   rule_id?: number | null;
   rule_title?: string;
-  passed?: boolean;
+  status?: 'passed' | 'failed' | 'na';
+  passed?: boolean | null;
   penalty?: number;
   details?: string;
   timestamp?: string | null;

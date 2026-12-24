@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, update, delete, func, desc, and_, or_, case
 from sqlalchemy.orm import selectinload
 
+from app.core.cache import cache_delete_prefix
 from app.core.database import AsyncSessionLocal
 from app.core.security import get_current_user
 from app.core.module_access import require_module_access_async
@@ -461,6 +462,20 @@ async def delete_qc_rule(
 # 3. CALLS FEED & EVALUATIONS
 # ==========================================
 
+def _flatten_ids_csv(values: Optional[List[str]]) -> Optional[str]:
+    if not values:
+        return None
+    parts: List[str] = []
+    for v in values:
+        if not v:
+            continue
+        for token in str(v).split(","):
+            t = token.strip()
+            if t.isdigit():
+                parts.append(t)
+    return ",".join(parts) if parts else None
+
+
 @router.get("/accounts/{account_id}/qc/calls")
 async def list_qc_calls(
     account_id: int,
@@ -473,6 +488,8 @@ async def list_qc_calls(
     status: Optional[str] = Query(default=None),
     dealStatus: Optional[str] = Query(default=None),
     tags: Optional[str] = Query(default=None),
+    dict_tag_ids: Optional[List[str]] = Query(default=None),
+    dictTagIds: Optional[List[str]] = Query(default=None),
     search: Optional[str] = Query(default=None),
     dateFrom: Optional[str] = Query(default=None),
     dateTo: Optional[str] = Query(default=None),
@@ -481,6 +498,8 @@ async def list_qc_calls(
 ):
     check_account_access(user, account_id)
     await require_module_access_async(db, account_id, user, "qc")
+
+    eff_dict_tags = _flatten_ids_csv((dict_tag_ids or []) + (dictTagIds or []))
 
     # Свежие звонки автоматически квалифицируются фоновым воркером qc_background_worker
     return await fetch_qc_calls(
@@ -495,6 +514,7 @@ async def list_qc_calls(
         status=status,
         deal_status=dealStatus,
         tags=tags,
+        dict_tag_ids=eff_dict_tags,
         search=search,
         date_from=dateFrom,
         date_to=dateTo,
@@ -603,7 +623,11 @@ async def recalculate_scores(
     acc = (await db.execute(acc_stmt)).scalar_one_or_none()
     if not acc or not acc.ai_enabled or not qc or not qc.is_enabled:
         raise HTTPException(status_code=403, detail="Модуль Контроль качества отключен")
-    from app.modules.quality_control.service import calculate_score_and_anomalies, get_active_rules
+    from app.modules.quality_control.service import (
+        build_errors_list_from_breakdown,
+        calculate_score_and_anomalies,
+        get_active_rules,
+    )
 
     stmt = select(QcCallEvaluation).where(
         QcCallEvaluation.account_id == account_id,
@@ -628,8 +652,10 @@ async def recalculate_scores(
         c.overall_score = new_score
         c.anomaly_points = new_anomalies
         c.rules_breakdown = enriched
+        c.errors_list = build_errors_list_from_breakdown(enriched)
         updated += 1
 
     await db.commit()
+    await cache_delete_prefix(f"qc_stats:{account_id}:")
     return {"ok": True, "updatedCount": updated}
 

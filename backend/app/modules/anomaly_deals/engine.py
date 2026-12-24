@@ -214,6 +214,7 @@ def audit_lead_math(
     stage_benchmarks: Dict[int, float],
     stage_names: Dict[int, str],
     tasks: Optional[List[Any]] = None,
+    speech_metrics_map: Optional[Dict[int, Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """
     Выполняет строгий математический аудит слитой сделки.
@@ -414,28 +415,69 @@ def audit_lead_math(
 
     main_factor = "; ".join(key_factors[:2]) if key_factors else "Нарушений регламента не зафиксировано"
 
+    # Опциональная сводка по речевым метрикам (НЕ влияет на штрафы и скоринг)
+    speech_summary: Optional[Dict[str, Any]] = None
+    if speech_metrics_map:
+        sm_list = [
+            sm for c in calls
+            for sm in (speech_metrics_map.get(c.id),)
+            if isinstance(sm, dict)
+        ]
+        if sm_list:
+            talk_mgr_vals = [
+                float(sm["talkRatioManager"])
+                for sm in sm_list
+                if not sm.get("diarizationSkipped") and sm.get("talkRatioManager") is not None
+            ]
+            silence_vals = [
+                float(sm["silenceRatio"])
+                for sm in sm_list
+                if sm.get("silenceRatio") is not None
+            ]
+            overlap_vals = [
+                int(sm["overlapCount"])
+                for sm in sm_list
+                if not sm.get("diarizationSkipped") and sm.get("overlapCount") is not None
+            ]
+            pause_vals = [
+                float(sm["maxPauseSec"])
+                for sm in sm_list
+                if sm.get("maxPauseSec") is not None
+            ]
+            speech_summary = {
+                "sampleCount": len(sm_list),
+                "avgTalkRatioManager": round(sum(talk_mgr_vals) / len(talk_mgr_vals), 4) if talk_mgr_vals else None,
+                "avgSilenceRatio": round(sum(silence_vals) / len(silence_vals), 4) if silence_vals else None,
+                "totalOverlaps": sum(overlap_vals) if overlap_vals else 0,
+                "maxPauseSec": round(max(pause_vals), 2) if pause_vals else None,
+            }
+
+    breakdown: Dict[str, Any] = {
+        "time_penalty": time_penalty,
+        "calls_penalty": calls_penalty,
+        "skips_penalty": skips_penalty,
+        "tasks_penalty": tasks_penalty,
+        "neglect_penalty": neglect_penalty,
+        "speed_penalty": speed_penalty,
+        "tasks_metrics": tasks_metrics,
+        "total_calls": total_calls,
+        "completed_calls": total_completed,
+        "unique_call_days": unique_call_days,
+        "avg_qc_score": avg_qc_score,
+        "stagnant_stages": stagnant_stages_info,
+        "critical_qc_errors": critical_qc_errors[:5],
+        "skipped_stages_count": len(skips),
+    }
+    if speech_summary is not None:
+        breakdown["speech_summary"] = speech_summary
+
     return {
         "anomaly_score": anomaly_score,
         "anomaly_level": anomaly_level,
         "manager_fault": manager_fault,
         "key_factor": main_factor,
         "effort_shield_active": effort_shield_active,
-        "breakdown": {
-            "time_penalty": time_penalty,
-            "calls_penalty": calls_penalty,
-            "skips_penalty": skips_penalty,
-            "tasks_penalty": tasks_penalty,
-            "neglect_penalty": neglect_penalty,
-            "speed_penalty": speed_penalty,
-            "tasks_metrics": tasks_metrics,
-            "total_calls": total_calls,
-            "completed_calls": total_completed,
-            "unique_call_days": unique_call_days,
-            "avg_qc_score": avg_qc_score,
-            "stagnant_stages": stagnant_stages_info,
-            "critical_qc_errors": critical_qc_errors[:5],
-            "skipped_stages_count": len(skips),
-        }
+        "breakdown": breakdown,
     }
 
 

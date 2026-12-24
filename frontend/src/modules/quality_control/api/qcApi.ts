@@ -1,4 +1,11 @@
 import { baseApi } from '../../../shared/api/base-client';
+import type {
+  AggregatedSpeechMetrics,
+  MatchedSpeechTag,
+  SpeechMetrics,
+} from '../../transcription/api/transcriptionApi';
+
+export type { AggregatedSpeechMetrics, MatchedSpeechTag, SpeechMetrics };
 
 export type QcInputSource = 'audio' | 'transcript';
 
@@ -46,7 +53,8 @@ export interface CallEvaluationItem {
   rulesBreakdown?: Array<{
     rule_id?: number | null;
     rule_title?: string;
-    passed?: boolean;
+    status?: 'passed' | 'failed' | 'na';
+    passed?: boolean | null;
     penalty?: number;
     details?: string;
     timestamp?: string | null;
@@ -58,6 +66,8 @@ export interface CallEvaluationItem {
   anomalyPoints: number;
   sourceMode?: string;
   transcriptId?: number | null;
+  speechMetrics?: SpeechMetrics | null;
+  matchedTags?: MatchedSpeechTag[] | null;
 }
 
 export interface CallEvaluationDetail extends CallEvaluationItem {
@@ -85,6 +95,7 @@ export interface QcManagerStat {
   highScoreCalls: number;
   compliancePercent: number;
   rulesCompliance?: QcRuleCompliance[];
+  speechMetrics?: AggregatedSpeechMetrics | null;
 }
 
 export interface QcStats {
@@ -96,6 +107,7 @@ export interface QcStats {
   highScoreCalls?: number;
   topMistakes: Array<{ mistake: string; count: number }>;
   managersStats?: QcManagerStat[];
+  speechMetrics?: AggregatedSpeechMetrics | null;
 }
 
 export const qcApi = {
@@ -175,6 +187,7 @@ export const qcApi = {
       status?: string;
       dealStatus?: string;
       tags?: number[];
+      dictTagIds?: number[];
       search?: string;
       dateFrom?: string;
       dateTo?: string;
@@ -190,6 +203,9 @@ export const qcApi = {
     if (params.status && params.status !== 'all') qs.set('status', params.status);
     if (params.dealStatus && params.dealStatus !== 'all') qs.set('dealStatus', params.dealStatus);
     if (params.tags && params.tags.length > 0) qs.set('tags', params.tags.join(','));
+    if (params.dictTagIds && params.dictTagIds.length > 0) {
+      qs.set('dict_tag_ids', params.dictTagIds.join(','));
+    }
     if (params.search) qs.set('search', params.search);
     if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
     if (params.dateTo) qs.set('dateTo', params.dateTo);

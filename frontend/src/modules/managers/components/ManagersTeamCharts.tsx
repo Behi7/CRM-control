@@ -10,7 +10,8 @@ export default function ManagersTeamCharts({
   managers,
   onSelectManager,
 }: ManagersTeamChartsProps) {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
+  const isUz = lang === 'uz';
 
   if (managers.length === 0) return null;
 
@@ -19,9 +20,15 @@ export default function ManagersTeamCharts({
     1
   );
   const openManagers = managers.filter((m) => m.openLeads > 0);
+  const speechManagers = managers.filter((m) => (m.calls?.speechMetrics?.sampleCount ?? 0) > 0);
+  const toPct = (v?: number | null): number | null => {
+    if (v == null || Number.isNaN(v)) return null;
+    return Math.max(0, Math.min(100, Math.round(v <= 1 ? v * 100 : v)));
+  };
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
       {/* 1. Revenue, open value & department share */}
       <div className="ui-card p-5 sm:p-6 space-y-4">
         <div>
@@ -146,6 +153,88 @@ export default function ManagersTeamCharts({
           )}
         </div>
       </div>
+      </div>
+
+      {/* 3. Speech Talk Balance (shown when at least one manager has speech metrics) */}
+      {speechManagers.length > 0 && (
+        <div className="ui-card p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                {isUz ? 'Nutq balansi va jimlik' : 'Баланс речи и тишина'}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                {isUz
+                  ? "Menejer va mijoz gapirish ulushi hamda o'rtacha jimlik"
+                  : 'Соотношение речи менеджера и клиента и средняя доля тишины'}
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-indigo-500" />
+                {isUz ? 'Menejer' : 'Менеджер'}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-emerald-500" />
+                {isUz ? 'Mijoz' : 'Клиент'}
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-xs bg-slate-300 dark:bg-slate-600" />
+                {isUz ? 'Jimlik' : 'Тишина'}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-2.5">
+            {speechManagers.map((m) => {
+              const sm = m.calls.speechMetrics!;
+              const mgrPct = toPct(sm.avgTalkRatioManager) ?? 0;
+              const cliPct = toPct(sm.avgTalkRatioClient) ?? 0;
+              const silPct = toPct(sm.avgSilenceRatio) ?? 0;
+              const sum = Math.max(mgrPct + cliPct + silPct, 1);
+              const mgrW = Math.round((mgrPct / sum) * 100);
+              const cliW = Math.round((cliPct / sum) * 100);
+              const silW = Math.max(0, 100 - mgrW - cliW);
+
+              return (
+                <div
+                  key={`speech-${m.managerId}`}
+                  onClick={() => onSelectManager?.(m.managerId)}
+                  className="space-y-1.5 p-2 -mx-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/40 cursor-pointer group transition-colors"
+                >
+                  <div className="flex items-center justify-between text-[13px] gap-3">
+                    <span className="font-medium text-slate-800 dark:text-slate-200 truncate group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors">
+                      {m.managerName}{' '}
+                      <span className="text-slate-400 font-normal text-xs tabular-nums">
+                        ({sm.sampleCount})
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-2 text-xs shrink-0 tabular-nums">
+                      <span className="text-indigo-600 dark:text-indigo-400 font-medium">
+                        {isUz ? 'M' : 'М'} {mgrPct}%
+                      </span>
+                      <span className="text-emerald-600 dark:text-emerald-400 font-medium">
+                        {isUz ? 'C' : 'К'} {cliPct}%
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400">
+                        {isUz ? 'jim.' : 'тиш.'} {silPct}%
+                      </span>
+                    </div>
+                  </div>
+                  <div className="w-full h-2 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden flex">
+                    <div style={{ width: `${mgrW}%` }} className="bg-indigo-500 h-full transition-all" />
+                    <div style={{ width: `${cliW}%` }} className="bg-emerald-500 h-full transition-all" />
+                    <div
+                      style={{ width: `${silW}%` }}
+                      className="bg-slate-300 dark:bg-slate-600 h-full transition-all"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

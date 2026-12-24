@@ -292,6 +292,21 @@ export default function ManagersTeamTable({
                     <div className="text-xs text-slate-400">
                       {fmtDuration(m.calls.totalDurationSec, lang)}
                     </div>
+                    {m.calls.speechMetrics && m.calls.speechMetrics.sampleCount > 0 && (() => {
+                      const sm = m.calls.speechMetrics!;
+                      const toPct = (v?: number | null) =>
+                        v == null || Number.isNaN(v)
+                          ? null
+                          : Math.max(0, Math.min(100, Math.round(v <= 1 ? v * 100 : v)));
+                      const mgrP = toPct(sm.avgTalkRatioManager);
+                      const cliP = toPct(sm.avgTalkRatioClient);
+                      if (mgrP == null && cliP == null) return null;
+                      return (
+                        <div className="text-[11px] text-indigo-600/80 dark:text-indigo-400/80 leading-tight mt-0.5">
+                          {lang === 'uz' ? 'M' : 'М'} {mgrP ?? '—'}% / {lang === 'uz' ? 'C' : 'К'} {cliP ?? '—'}%
+                        </div>
+                      );
+                    })()}
                   </td>
 
                   {/* Call Score (only if qcAvailable) */}

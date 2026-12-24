@@ -19,7 +19,7 @@ from app.core.cache import cache_get_json, cache_set_json
 from app.core.database import AsyncSessionLocal
 from app.models import (
     Account, Lead, Pipeline, AmoUser, LeadTag,
-    QcSettings, QcRule, QcCallEvaluation, CallTranscript
+    QcSettings, QcRule, QcCallEvaluation, CallTranscript, CallTranscriptTag,
 )
 from app.core.security import decrypt_token
 from app.modules.quality_control.schemas import (
@@ -27,7 +27,13 @@ from app.modules.quality_control.schemas import (
     CallEvaluationDetailDto,
     QcStatsDto,
 )
+from app.modules.transcription.service import (
+    build_call_transcript_join,
+    fetch_aggregated_speech_metrics_by_manager,
+    fetch_transcript_meta_by_call_ids,
+)
 from app.modules.transcription.settings import parse_transcription_settings
+from app.modules.transcription.tagging import fetch_matched_tags_by_transcript_ids
 
 logger = logging.getLogger("QCService")
 
@@ -432,13 +438,15 @@ Your mission is to listen to the call audio or read its transcript and evaluate 
 
 EVALUATION INSTRUCTIONS:
 For each law in the provided list:
-- passed: true if the manager complied with the criteria, false if violated.
+- passed: true if the manager complied with the criteria, false if violated, or null if NOT APPLICABLE (the rule's situation did not arise in the call, e.g. objection handling when the client had no objections).
+- status: "passed" | "failed" | "na" (must match passed: true->"passed", false->"failed", null->"na").
 - timestamp: exact "MM:SS" of the occurrence (or null).
 - details: a short factual quote or note from the dialogue explaining the result.
 
 CRITICAL ACCURACY:
 - Do NOT invent extra requirements. If the manager satisfied the core criterion, mark passed: true.
-- Only mark passed: false if the manager clearly failed, avoided answering, or violated the criterion."""
+- Only mark passed: false if the manager clearly failed, avoided answering, or violated the criterion.
+- Use passed: null / status: "na" ONLY when the rule's situation genuinely did not occur during the call."""
     )
 
     if is_transcript:
@@ -461,12 +469,16 @@ CRITICAL ACCURACY:
 Laws to verify:
 {rules_formatted}
 
-Return response STRICTLY in JSON format following this schema:
+Return response STRICTLY in JSON format following this schema (respond in the same language as your instructions/rules):
 {{
+  "summary": "Brief 1-3 sentence summary of the call outcome",
+  "bottleneck": "Main problem/missed opportunity in the call, or null if none",
+  "recommendation": "Concrete 1-2 sentence coaching tip for the manager, or null if none",
   "rules_evaluation": [
     {{
       "rule_id": 1,
       "passed": true,
+      "status": "passed",
       "timestamp": "00:04",
       "details": "..."
     }}
@@ -666,6 +678,26 @@ async def evaluate_call_with_gemini(
         return None
 
 
+def _clean_optional_ai_text(val: Any, max_len: int = 2000) -> Optional[str]:
+    if val is None or isinstance(val, bool):
+        return None
+    s = str(val).strip()
+    if not s or s.lower() in ("null", "none", "n/a", "na", "-"):
+        return None
+    return s[:max_len]
+
+
+def build_errors_list_from_breakdown(enriched_breakdown: List[Dict[str, Any]]) -> List[str]:
+    errors_list: List[str] = []
+    for r in enriched_breakdown or []:
+        if r.get("passed") is False:
+            ts = f"[{r.get('timestamp')}] " if r.get("timestamp") else ""
+            title = r.get("rule_title") or f"Qoida #{r.get('rule_id')}"
+            details = r.get("details")
+            errors_list.append(f"{ts}{title}: {details}" if details else f"{ts}{title}")
+    return errors_list
+
+
 def calculate_score_and_anomalies(
     rules_evaluation: List[Dict[str, Any]],
     active_rules: List[Dict[str, Any]]
@@ -673,6 +705,7 @@ def calculate_score_and_anomalies(
     """
     Математически строгий расчёт оценки (0-100%) на стороне Python.
     Исключает галлюцинации баллов и дублирование правил.
+    Правила со статусом N/A ('na' / passed=None) исключаются из знаменателя и штрафов.
     """
     rules_map: Dict[Any, Dict[str, Any]] = {}
     for i, r in enumerate(active_rules):
@@ -698,27 +731,47 @@ def calculate_score_and_anomalies(
 
     for i, (eff_id, rule) in enumerate(rules_map.items()):
         penalty = int(rule.get("penalty") or rule.get("penalty_points") or 10)
-        total_weight += penalty
 
         # Сопоставляем ответ нейросети
         eval_item = eval_by_id.get(eff_id) or (eval_by_index[i] if i < len(eval_by_index) else None)
-        
-        # Строгая булева проверка (строка "false" не должна считаться True)
-        raw_passed = eval_item.get("passed") if eval_item else False
-        is_passed = raw_passed is True or str(raw_passed).strip().lower() in ("true", "1", "yes")
 
-        if is_passed:
+        if eval_item is None:
+            # Отсутствующий ответ по правилу не считается N/A — фиксируем как невыполненное
+            is_na = False
+            is_passed: Optional[bool] = False
+        else:
+            raw_status = str(eval_item.get("status") or "").strip().lower()
+            raw_passed = eval_item.get("passed")
+            raw_passed_str = str(raw_passed).strip().lower() if raw_passed is not None else ""
+            is_na = (
+                raw_status in ("na", "n/a", "not_applicable")
+                or ("passed" in eval_item and raw_passed is None)
+                or raw_passed_str in ("na", "n/a", "null", "none", "not_applicable")
+            )
+            if is_na:
+                is_passed = None
+            else:
+                is_passed = raw_passed is True or raw_passed_str in ("true", "1", "yes")
+
+        if is_na:
+            status_val = "na"
+        elif is_passed:
+            status_val = "passed"
+            total_weight += penalty
             earned_weight += penalty
         else:
+            status_val = "failed"
+            total_weight += penalty
             anomaly_points += penalty
 
         enriched_breakdown.append({
             "rule_id": eff_id,
             "rule_title": rule.get("title", ""),
             "passed": is_passed,
+            "status": status_val,
             "penalty": penalty,
             "timestamp": eval_item.get("timestamp") if eval_item else None,
-            "details": eval_item.get("details") if eval_item else "Qoida tekshirilmadi"
+            "details": eval_item.get("details") if eval_item else "Qoida tekshirilmadi",
         })
 
     score = int(round((earned_weight / total_weight) * 100)) if total_weight > 0 else 100
@@ -1053,14 +1106,8 @@ async def process_call_evaluation(
     rules_eval = analysis.get("rules_evaluation") or []
     score, anomaly_points, enriched_breakdown = calculate_score_and_anomalies(rules_eval, rules)
 
-    # Формирование списка ошибок
-    errors_list = []
-    for r in enriched_breakdown:
-        if not r.get("passed"):
-            ts = f"[{r.get('timestamp')}] " if r.get('timestamp') else ""
-            title = r.get("rule_title") or f"Qoida #{r.get('rule_id')}"
-            details = r.get("details")
-            errors_list.append(f"{ts}{title}: {details}" if details else f"{ts}{title}")
+    # Формирование списка ошибок (N/A исключается: passed is False)
+    errors_list = build_errors_list_from_breakdown(enriched_breakdown)
 
     # Сохранение результатов
     call_eval.status = "completed"
@@ -1069,6 +1116,9 @@ async def process_call_evaluation(
     call_eval.overall_score = score
     call_eval.rules_breakdown = enriched_breakdown
     call_eval.errors_list = errors_list
+    call_eval.summary = _clean_optional_ai_text(analysis.get("summary"))
+    call_eval.bottleneck = _clean_optional_ai_text(analysis.get("bottleneck"))
+    call_eval.recommendation = _clean_optional_ai_text(analysis.get("recommendation"))
     call_eval.anomaly_points = anomaly_points
     call_eval.error_message = None
     call_eval.skip_reason = None
@@ -1599,6 +1649,7 @@ async def fetch_qc_calls(
     status: Optional[str] = None,
     deal_status: Optional[str] = None,
     tags: Optional[str] = None,
+    dict_tag_ids: Optional[str] = None,
     search: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
@@ -1663,6 +1714,22 @@ async def fetch_qc_calls(
         stmt = stmt.where(Lead.id.in_(tag_subq))
         count_stmt = count_stmt.where(Lead.id.in_(tag_subq))
 
+    dt_ids = parse_ids_list(dict_tag_ids)
+    if dt_ids:
+        dict_tag_exists = (
+            select(1)
+            .select_from(CallTranscript)
+            .join(CallTranscriptTag, CallTranscriptTag.transcript_id == CallTranscript.id)
+            .where(
+                build_call_transcript_join(),
+                CallTranscriptTag.account_id == account_id,
+                CallTranscriptTag.tag_id.in_(dt_ids),
+            )
+            .exists()
+        )
+        stmt = stmt.where(dict_tag_exists)
+        count_stmt = count_stmt.where(dict_tag_exists)
+
     if search and search.strip():
         s_term = f"%{search.strip()}%"
         stmt = stmt.where(or_(QcCallEvaluation.phone.ilike(s_term), Lead.name.ilike(s_term)))
@@ -1683,34 +1750,44 @@ async def fetch_qc_calls(
     stmt = stmt.order_by(QcCallEvaluation.call_date.desc()).offset((page - 1) * limit).limit(limit)
     rows = (await db.execute(stmt)).all()
 
-    items = [
-        CallEvaluationItemDto(
-            id=call.id,
-            externalCallId=call.external_call_id,
-            leadId=call.lead_id,
-            leadName=lead_name,
-            pipelineId=call.pipeline_id,
-            pipelineName=pipeline_name,
-            managerId=call.amo_user_id,
-            managerName=manager_name,
-            phone=call.phone,
-            callDirection=call.call_direction,
-            callDate=call.call_date,
-            durationSeconds=call.duration_seconds,
-            recordingUrl=call.recording_url,
-            status=call.status,
-            skipReason=call.skip_reason,
-            overallScore=call.overall_score,
-            rulesBreakdown=call.rules_breakdown,
-            errorsList=call.errors_list,
-            bottleneck=call.bottleneck,
-            summary=call.summary,
-            anomalyPoints=call.anomaly_points,
-            sourceMode=call.source_mode or "audio",
-            transcriptId=call.transcript_id,
+    call_refs = [(call.id, call.account_id, call.external_call_id) for call, _, _, _ in rows]
+    tr_meta_map = await fetch_transcript_meta_by_call_ids(db, call_refs)
+    tr_ids = [m["transcriptId"] for m in tr_meta_map.values() if m.get("transcriptId") is not None]
+    tags_map = await fetch_matched_tags_by_transcript_ids(db, tr_ids)
+
+    items = []
+    for call, lead_name, pipeline_name, manager_name in rows:
+        tr_meta = tr_meta_map.get(call.id) or {}
+        eff_tr_id = call.transcript_id or tr_meta.get("transcriptId")
+        items.append(
+            CallEvaluationItemDto(
+                id=call.id,
+                externalCallId=call.external_call_id,
+                leadId=call.lead_id,
+                leadName=lead_name,
+                pipelineId=call.pipeline_id,
+                pipelineName=pipeline_name,
+                managerId=call.amo_user_id,
+                managerName=manager_name,
+                phone=call.phone,
+                callDirection=call.call_direction,
+                callDate=call.call_date,
+                durationSeconds=call.duration_seconds,
+                recordingUrl=call.recording_url,
+                status=call.status,
+                skipReason=call.skip_reason,
+                overallScore=call.overall_score,
+                rulesBreakdown=call.rules_breakdown,
+                errorsList=call.errors_list,
+                bottleneck=call.bottleneck,
+                summary=call.summary,
+                anomalyPoints=call.anomaly_points,
+                sourceMode=call.source_mode or "audio",
+                transcriptId=eff_tr_id,
+                speechMetrics=tr_meta.get("speechMetrics"),
+                matchedTags=tags_map.get(eff_tr_id, []) if eff_tr_id is not None else [],
+            )
         )
-        for call, lead_name, pipeline_name, manager_name in rows
-    ]
 
     return {
         "items": items,
@@ -1743,6 +1820,16 @@ async def fetch_qc_call_detail(
         return None
 
     call, lead_name, pipeline_name, manager_name = row
+    tr_meta_map = await fetch_transcript_meta_by_call_ids(
+        db, [(call.id, call.account_id, call.external_call_id)]
+    )
+    tr_meta = tr_meta_map.get(call.id) or {}
+    eff_tr_id = call.transcript_id or tr_meta.get("transcriptId")
+    tags_map = (
+        await fetch_matched_tags_by_transcript_ids(db, [eff_tr_id])
+        if eff_tr_id is not None
+        else {}
+    )
     return CallEvaluationDetailDto(
         id=call.id,
         externalCallId=call.external_call_id,
@@ -1768,7 +1855,9 @@ async def fetch_qc_call_detail(
         recommendation=call.recommendation,
         anomalyPoints=call.anomaly_points,
         sourceMode=call.source_mode or "audio",
-        transcriptId=call.transcript_id,
+        transcriptId=eff_tr_id,
+        speechMetrics=tr_meta.get("speechMetrics"),
+        matchedTags=tags_map.get(eff_tr_id, []) if eff_tr_id is not None else [],
     )
 
 
@@ -1928,6 +2017,7 @@ async def fetch_qc_stats(
     rb_raw_id = rb_elem.c.value["rule_id"].astext
     rb_raw_title = func.btrim(func.coalesce(rb_elem.c.value["rule_title"].astext, ""))
     rb_raw_passed = func.lower(func.btrim(func.coalesce(rb_elem.c.value["passed"].astext, "")))
+    rb_raw_status = func.lower(func.btrim(func.coalesce(rb_elem.c.value["status"].astext, "")))
     rb_stmt = (
         select(
             rb_src.c.amo_user_id,
@@ -1937,10 +2027,18 @@ async def fetch_qc_stats(
             func.count(case((rb_raw_passed.in_(("true", "1", "yes")), 1))).label("passed_cnt"),
         )
         .select_from(rb_src.join(rb_elem, true()))
-        .where(func.jsonb_typeof(rb_elem.c.value) == "object")
+        .where(
+            func.jsonb_typeof(rb_elem.c.value) == "object",
+            rb_raw_passed.in_(("true", "1", "yes", "false", "0", "no")),
+            rb_raw_status != "na",
+        )
         .group_by(rb_src.c.amo_user_id, rb_raw_id, rb_raw_title)
     )
     rb_rows = (await db.execute(rb_stmt)).all()
+
+    speech_by_mgr, overall_speech = await fetch_aggregated_speech_metrics_by_manager(
+        db, base_conditions, include_overall=True
+    )
 
     mgr_rules_agg: Dict[Optional[int], Dict[str, Dict[str, Any]]] = {}
     for amo_uid, raw_id, raw_title, total_cnt, passed_cnt in rb_rows:
@@ -2008,6 +2106,7 @@ async def fetch_qc_stats(
             "highScoreCalls": m_high,
             "compliancePercent": comp_pct,
             "rulesCompliance": rules_compliance,
+            "speechMetrics": speech_by_mgr.get(row.amo_user_id),
         })
 
     dto = QcStatsDto(
@@ -2019,6 +2118,7 @@ async def fetch_qc_stats(
         highScoreCalls=high_score_calls,
         topMistakes=top_mistakes,
         managersStats=managers_stats,
+        speechMetrics=overall_speech,
     )
     await cache_set_json(cache_key, dto.model_dump(mode="json"), ttl_seconds=60)
     return dto

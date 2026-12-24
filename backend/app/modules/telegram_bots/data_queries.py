@@ -392,6 +392,7 @@ async def fetch_managers_report_data(
         rb_raw_id = rb_elem.c.value["rule_id"].astext
         rb_raw_title = func.btrim(func.coalesce(rb_elem.c.value["rule_title"].astext, ""))
         rb_raw_passed = func.lower(func.btrim(func.coalesce(rb_elem.c.value["passed"].astext, "")))
+        rb_raw_status = func.lower(func.btrim(func.coalesce(rb_elem.c.value["status"].astext, "")))
         rb_stmt = (
             select(
                 rb_src.c.amo_user_id,
@@ -401,7 +402,11 @@ async def fetch_managers_report_data(
                 func.count(case((rb_raw_passed.in_(("true", "1", "yes")), 1))).label("passed_cnt"),
             )
             .select_from(rb_src.join(rb_elem, true()))
-            .where(func.jsonb_typeof(rb_elem.c.value) == "object")
+            .where(
+                func.jsonb_typeof(rb_elem.c.value) == "object",
+                rb_raw_passed.in_(("true", "1", "yes", "false", "0", "no")),
+                rb_raw_status != "na",
+            )
             .group_by(rb_src.c.amo_user_id, rb_raw_id, rb_raw_title)
         )
 

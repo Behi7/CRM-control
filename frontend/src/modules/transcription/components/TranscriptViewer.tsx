@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  ArrowLeftRight,
   Check,
   Copy,
   Info,
@@ -17,7 +18,11 @@ import {
 import { useAuth } from '../../../auth/AuthContext';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ModalPortal from '../../../shared/components/ModalPortal';
-import { transcriptionApi, type TranscriptSegment } from '../api/transcriptionApi';
+import {
+  transcriptionApi,
+  type MatchedSpeechTag,
+  type TranscriptSegment,
+} from '../api/transcriptionApi';
 import TranscriptMetricsCards from './TranscriptMetricsCards';
 import { formatCallDate, formatDuration, formatSkipReason } from './TranscriptsTable';
 
@@ -49,20 +54,62 @@ function getRoleLabel(role: string, isUz: boolean): string {
   return role || (isUz ? 'Spiker' : 'Спикер');
 }
 
-function renderHighlighted(text: string, needle: string) {
+interface PhraseHighlight {
+  phrase: string;
+  color: string;
+  tagName: string;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function renderHighlighted(text: string, needle: string, tagPhrases: PhraseHighlight[] = []) {
   const q = needle.trim();
-  if (!q) return text;
-  const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
-  return parts.map((part, idx) =>
-    part.toLowerCase() === q.toLowerCase() ? (
-      <mark key={idx} className="bg-amber-200/80 dark:bg-amber-500/40 text-inherit rounded px-0.5">
-        {part}
-      </mark>
-    ) : (
-      <span key={idx}>{part}</span>
-    )
-  );
+  const validPhrases = tagPhrases.filter((p) => p.phrase.trim().length > 0);
+  if (!q && validPhrases.length === 0) return text;
+
+  const uniquePatterns: string[] = [];
+  if (q) uniquePatterns.push(escapeRegExp(q));
+  const sortedPhrases = [...validPhrases].sort((a, b) => b.phrase.length - a.phrase.length);
+  for (const p of sortedPhrases) {
+    const escaped = escapeRegExp(p.phrase.trim());
+    if (!uniquePatterns.includes(escaped)) uniquePatterns.push(escaped);
+  }
+  if (uniquePatterns.length === 0) return text;
+
+  const regex = new RegExp(`(${uniquePatterns.join('|')})`, 'gi');
+  const qLower = q.toLowerCase();
+  const parts = text.split(regex);
+
+  return parts.map((part, idx) => {
+    const partLower = part.toLowerCase();
+    if (q && partLower === qLower) {
+      return (
+        <mark key={idx} className="bg-amber-200/80 dark:bg-amber-500/40 text-inherit rounded px-0.5">
+          {part}
+        </mark>
+      );
+    }
+    const matchedTag = sortedPhrases.find((p) => p.phrase.trim().toLowerCase() === partLower);
+    if (matchedTag) {
+      const hex = matchedTag.color || '#6366f1';
+      return (
+        <mark
+          key={idx}
+          title={matchedTag.tagName}
+          style={{
+            backgroundColor: `${hex}22`,
+            borderBottom: `1.5px solid ${hex}`,
+          }}
+          className="text-inherit rounded px-0.5"
+        >
+          {part}
+        </mark>
+      );
+    }
+    return <span key={idx}>{part}</span>;
+  });
 }
 
 export default function TranscriptViewer({
@@ -90,6 +137,7 @@ export default function TranscriptViewer({
   const [showInfo, setShowInfo] = useState(false);
   const [copied, setCopied] = useState(false);
   const [actionMsg, setActionMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [selectedManagerSpeaker, setSelectedManagerSpeaker] = useState<string>('');
 
   const speed = SPEED_OPTIONS[speedIdx];
 
@@ -150,7 +198,77 @@ export default function TranscriptViewer({
     },
   });
 
+  const reassignMut = useMutation({
+    mutationFn: (managerSpeaker: string) =>
+      transcriptionApi.reassignTranscriptRoles(accountId, transcriptId, managerSpeaker),
+    onSuccess: (updated) => {
+      qc.setQueryData(['transcript-detail', accountId, transcriptId], updated);
+      qc.invalidateQueries({ queryKey: ['transcription-calls', accountId] });
+      qc.invalidateQueries({ queryKey: ['qc-calls', accountId] });
+      qc.invalidateQueries({ queryKey: ['qc-stats', accountId] });
+      setActionMsg({
+        type: 'ok',
+        text: isUz ? 'Rollar yangilandi' : 'Роли переназначены',
+      });
+      setTimeout(() => setActionMsg(null), 3500);
+    },
+    onError: (err: any) => {
+      setActionMsg({
+        type: 'err',
+        text: err?.message || (isUz ? 'Rollarni almashtirishda xatolik' : 'Ошибка смены ролей'),
+      });
+    },
+  });
+
   const segments: TranscriptSegment[] = useMemo(() => detail?.segments || [], [detail?.segments]);
+
+  const matchedTags: MatchedSpeechTag[] = useMemo(
+    () => detail?.matchedTags || [],
+    [detail?.matchedTags]
+  );
+
+  const tagHighlights: PhraseHighlight[] = useMemo(() => {
+    const list: PhraseHighlight[] = [];
+    for (const tag of matchedTags) {
+      for (const phrase of tag.matchedPhrases || []) {
+        if (phrase && phrase.trim()) {
+          list.push({
+            phrase: phrase.trim(),
+            color: tag.color || '#6366f1',
+            tagName: tag.name,
+          });
+        }
+      }
+    }
+    return list;
+  }, [matchedTags]);
+
+  const speakerOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const seg of segments) {
+      const raw = (seg.speakerRaw || '').trim();
+      const normRole = (seg.role || '').toLowerCase();
+      if (!raw || normRole === 'ivr') continue;
+      if (!seen.has(raw)) {
+        seen.set(raw, normRole);
+      }
+    }
+    return Array.from(seen.entries()).map(([speakerRaw, roleName]) => ({
+      speakerRaw,
+      roleName,
+    }));
+  }, [segments]);
+
+  useEffect(() => {
+    const currentMgr = speakerOptions.find((o) => o.roleName === 'manager');
+    if (currentMgr) {
+      setSelectedManagerSpeaker(currentMgr.speakerRaw);
+    } else if (speakerOptions.length > 0) {
+      setSelectedManagerSpeaker(speakerOptions[0].speakerRaw);
+    } else {
+      setSelectedManagerSpeaker('');
+    }
+  }, [speakerOptions, transcriptId]);
 
   const activeSegIndex = useMemo(() => {
     if (!segments.length) return -1;
@@ -226,7 +344,7 @@ export default function TranscriptViewer({
   return (
     <ModalPortal>
       <div
-        className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-hidden"
+        className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4 overflow-hidden"
         onClick={onClose}
       >
         <div
@@ -433,30 +551,68 @@ export default function TranscriptViewer({
               </div>
 
               {/* Quiet Inline Stats Strip */}
-              {metrics && (
+              {(metrics || matchedTags.length > 0) && (
                 <div className="px-5 py-2 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-slate-600 dark:text-slate-300 shrink-0 tabular-nums">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-24 h-1.5 rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800 shrink-0">
-                      <div className="h-full bg-indigo-500" style={{ width: `${mgrBar}%` }} />
-                      <div className="h-full bg-emerald-500" style={{ width: `${cliBar}%` }} />
-                    </div>
-                    <span>
-                      {isUz ? 'Menejer' : 'Менеджер'} {mgrPct != null ? `${mgrPct}%` : '—'} ·{' '}
-                      {isUz ? 'Mijoz' : 'Клиент'} {cliPct != null ? `${cliPct}%` : '—'}
-                    </span>
-                  </div>
-                  <span>
-                    {isUz ? 'Jimlik' : 'Тишина'} {silencePct != null ? `${silencePct}%` : '—'}
-                  </span>
-                  {metrics.pauseCount != null && (
-                    <span>
-                      {isUz ? 'Pauzalar' : 'Паузы'}: {metrics.pauseCount}
-                    </span>
+                  {metrics && (
+                    <>
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-24 h-1.5 rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800 shrink-0">
+                          <div className="h-full bg-indigo-500" style={{ width: `${mgrBar}%` }} />
+                          <div className="h-full bg-emerald-500" style={{ width: `${cliBar}%` }} />
+                        </div>
+                        <span>
+                          {isUz ? 'Menejer' : 'Менеджер'} {mgrPct != null ? `${mgrPct}%` : '—'} ·{' '}
+                          {isUz ? 'Mijoz' : 'Клиент'} {cliPct != null ? `${cliPct}%` : '—'}
+                        </span>
+                      </div>
+                      <span>
+                        {isUz ? 'Jimlik' : 'Тишина'} {silencePct != null ? `${silencePct}%` : '—'}
+                      </span>
+                      {metrics.pauseCount != null && (
+                        <span>
+                          {isUz ? 'Pauzalar' : 'Паузы'}: {metrics.pauseCount}
+                        </span>
+                      )}
+                      {(metrics.overlapCount ?? 0) > 0 && (
+                        <span className="text-amber-700 dark:text-amber-400">
+                          {isUz ? "Bo'lishlar" : 'Перебивания'}: {metrics.overlapCount}
+                        </span>
+                      )}
+                    </>
                   )}
-                  {(metrics.overlapCount ?? 0) > 0 && (
-                    <span className="text-amber-700 dark:text-amber-400">
-                      {isUz ? "Bo'lishlar" : 'Перебивания'}: {metrics.overlapCount}
-                    </span>
+                  {matchedTags.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {matchedTags.map((tag) => (
+                        <button
+                          key={tag.tagId}
+                          type="button"
+                          onClick={() => {
+                            if (tag.firstHitSec != null && detail.recordingUrl) {
+                              seekTo(tag.firstHitSec, true);
+                            }
+                          }}
+                          title={
+                            tag.matchedPhrases?.length
+                              ? `${tag.name}: ${tag.matchedPhrases.join(', ')}`
+                              : tag.name
+                          }
+                          className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium border border-slate-200/80 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 ${
+                            tag.firstHitSec != null && detail.recordingUrl
+                              ? 'cursor-pointer hover:border-slate-300 dark:hover:border-slate-600'
+                              : 'cursor-default'
+                          }`}
+                        >
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: tag.color || '#6366f1' }}
+                          />
+                          <span>{tag.name}</span>
+                          {tag.hitCount > 1 && (
+                            <span className="text-slate-400 tabular-nums">×{tag.hitCount}</span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
                   )}
                 </div>
               )}
@@ -523,6 +679,57 @@ export default function TranscriptViewer({
                         )}
                         <span>Повторить (transcribe-1)</span>
                       </button>
+
+                      {speakerOptions.length > 0 && (
+                        <div className="flex items-center gap-1.5 pl-1 border-l border-slate-200 dark:border-slate-700/80">
+                          <select
+                            value={selectedManagerSpeaker}
+                            onChange={(e) => setSelectedManagerSpeaker(e.target.value)}
+                            aria-label={isUz ? 'Menejer spikeri' : 'Спикер-менеджер'}
+                            className="h-8 px-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 text-xs outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+                          >
+                            {speakerOptions.map((opt) => (
+                              <option key={opt.speakerRaw} value={opt.speakerRaw}>
+                                {opt.speakerRaw} ({getRoleLabel(opt.roleName, isUz)})
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={reassignMut.isPending || !selectedManagerSpeaker}
+                            onClick={() => reassignMut.mutate(selectedManagerSpeaker)}
+                            className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                            title={
+                              isUz
+                                ? "Tanlangan spikerni menejer qilib belgilash"
+                                : 'Назначить выбранного спикера менеджером'
+                            }
+                          >
+                            {reassignMut.isPending ? (
+                              <Loader2 size={13} className="animate-spin" />
+                            ) : (
+                              <ArrowLeftRight size={13} />
+                            )}
+                            <span>{isUz ? 'Menejer' : 'Назначить менеджером'}</span>
+                          </button>
+                          {speakerOptions.length === 2 && (
+                            <button
+                              type="button"
+                              disabled={reassignMut.isPending}
+                              onClick={() => {
+                                const other = speakerOptions.find((o) => o.roleName !== 'manager');
+                                const target = other?.speakerRaw || speakerOptions[0].speakerRaw;
+                                setSelectedManagerSpeaker(target);
+                                reassignMut.mutate(target);
+                              }}
+                              className="h-8 px-2.5 rounded-lg border border-indigo-200/80 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-950/40 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 text-xs font-medium inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              <ArrowLeftRight size={12} />
+                              <span>{isUz ? 'Almashtirish' : 'Поменять роли'}</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {actionMsg && (
@@ -582,7 +789,7 @@ export default function TranscriptViewer({
                               {formatMmSs(seg.startSec)}
                             </button>
                             <span className="whitespace-pre-wrap leading-relaxed">
-                              {renderHighlighted(seg.text, searchQuery)}
+                              {renderHighlighted(seg.text, searchQuery, tagHighlights)}
                             </span>
                           </div>
                         </div>
@@ -611,7 +818,7 @@ export default function TranscriptViewer({
                               </span>
                             </div>
                             <p className="text-[15px] leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-wrap">
-                              {renderHighlighted(seg.text, searchQuery)}
+                              {renderHighlighted(seg.text, searchQuery, tagHighlights)}
                             </p>
                           </div>
                         </div>
@@ -639,7 +846,7 @@ export default function TranscriptViewer({
                             </button>
                           </div>
                           <p className="text-[15px] leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-wrap">
-                            {renderHighlighted(seg.text, searchQuery)}
+                            {renderHighlighted(seg.text, searchQuery, tagHighlights)}
                           </p>
                         </div>
                       </div>
@@ -647,7 +854,7 @@ export default function TranscriptViewer({
                   })
                 ) : detail.rawText ? (
                   <div className="p-5 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 text-[15px] leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-wrap">
-                    {renderHighlighted(detail.rawText, searchQuery)}
+                    {renderHighlighted(detail.rawText, searchQuery, tagHighlights)}
                   </div>
                 ) : (
                   <div className="py-16 text-center text-sm text-slate-400">

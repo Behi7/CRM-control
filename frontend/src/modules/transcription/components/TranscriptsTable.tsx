@@ -242,14 +242,42 @@ export default function TranscriptsTable({
 
                 {/* 4. Snippet / Talk Ratio */}
                 <td className="px-4 py-3.5 align-middle max-w-[380px]">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-[13px] text-slate-600 dark:text-slate-300 truncate min-w-0">
-                      {snippet || '—'}
-                    </span>
-                    {mgrPct != null && (
-                      <span className="shrink-0 inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                        {isUz ? 'M' : 'М'} {mgrPct}% · {isUz ? 'C' : 'К'} {cliPct ?? 0}%
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[13px] text-slate-600 dark:text-slate-300 truncate min-w-0">
+                        {snippet || '—'}
                       </span>
+                      {mgrPct != null && (
+                        <span className="shrink-0 inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {isUz ? 'M' : 'М'} {mgrPct}% · {isUz ? 'C' : 'К'} {cliPct ?? 0}%
+                        </span>
+                      )}
+                    </div>
+                    {item.matchedTags && item.matchedTags.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {item.matchedTags.slice(0, 3).map((tag) => (
+                          <span
+                            key={tag.tagId}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 max-w-[140px]"
+                            title={
+                              tag.matchedPhrases?.length
+                                ? `${tag.name}: ${tag.matchedPhrases.join(', ')}`
+                                : tag.name
+                            }
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: tag.color || '#6366f1' }}
+                            />
+                            <span className="truncate">{tag.name}</span>
+                          </span>
+                        ))}
+                        {item.matchedTags.length > 3 && (
+                          <span className="text-[11px] font-medium text-slate-400 tabular-nums">
+                            +{item.matchedTags.length - 3}
+                          </span>
+                        )}
+                      </div>
                     )}
                   </div>
                 </td>

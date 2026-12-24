@@ -11,14 +11,17 @@ import {
   PhoneCall,
   ArrowLeft,
   Hexagon,
+  Bookmark,
 } from 'lucide-react';
 import { qcApi } from '../api/qcApi';
+import { transcriptionApi } from '../../transcription/api/transcriptionApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
+import MultiSelectDropdown from '../../../shared/components/MultiSelectDropdown';
 import QcManagerCards from '../components/QcManagerCards';
 import CallsTable from '../components/CallsTable';
 import CallDetailModal from '../components/CallDetailModal';
@@ -26,7 +29,8 @@ import ManagerRulesRadarModal from '../components/ManagerRulesRadarModal';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 
 export default function QualityControlPage() {
-  const { t } = useLanguage();
+  const { lang, t } = useLanguage();
+  const isUz = lang === 'uz';
   const params = useParams<{ accountId?: string }>();
 
   const {
@@ -62,6 +66,9 @@ export default function QualityControlPage() {
   const [draftSearch, setDraftSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
 
+  const [draftDictTagIds, setDraftDictTagIds] = useState<number[]>([]);
+  const [appliedDictTagIds, setAppliedDictTagIds] = useState<number[]>([]);
+
   const [page, setPage] = useState(1);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
   const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
@@ -75,18 +82,37 @@ export default function QualityControlPage() {
       setSelectedCallId(null);
       setSelectedManagerId(null);
       setRadarManagerIndex(null);
+      setDraftDictTagIds([]);
+      setAppliedDictTagIds([]);
     }
   }, [accountId]);
+
+  const dictTagsQuery = useQuery({
+    queryKey: ['speech-tags', accountId],
+    queryFn: () => transcriptionApi.listSpeechTags(accountId),
+    enabled: !!accountId && !isQcDisabled,
+    staleTime: 60_000,
+  });
+  const dictTagOptions = (dictTagsQuery.data || []).map((st) => ({
+    id: st.id,
+    name: st.name,
+  }));
+
+  const isDictTagsDirty =
+    draftDictTagIds.length !== appliedDictTagIds.length ||
+    draftDictTagIds.some((id, idx) => id !== appliedDictTagIds[idx]);
 
   const isExtraDirty =
     draftScoreFilter !== appliedScoreFilter ||
     draftStatusFilter !== appliedStatusFilter ||
-    draftSearch !== appliedSearch;
+    draftSearch !== appliedSearch ||
+    isDictTagsDirty;
 
   const handleApplyExtra = () => {
     setAppliedScoreFilter(draftScoreFilter);
     setAppliedStatusFilter(draftStatusFilter);
     setAppliedSearch(draftSearch);
+    setAppliedDictTagIds(draftDictTagIds);
     setPage(1);
   };
 
@@ -97,6 +123,8 @@ export default function QualityControlPage() {
     setAppliedStatusFilter('completed');
     setDraftSearch('');
     setAppliedSearch('');
+    setDraftDictTagIds([]);
+    setAppliedDictTagIds([]);
     setSelectedManagerId(null);
     setPage(1);
   };
@@ -146,6 +174,7 @@ export default function QualityControlPage() {
       applied.pipelineId,
       applied.managerIds,
       applied.tagIds,
+      appliedDictTagIds,
       applied.status,
       applied.dateFrom,
       applied.dateTo,
@@ -160,6 +189,7 @@ export default function QualityControlPage() {
         pipelineId: applied.pipelineId || undefined,
         managers: effectiveManagerIds,
         tags: applied.tagIds.length > 0 ? applied.tagIds : undefined,
+        dictTagIds: appliedDictTagIds.length > 0 ? appliedDictTagIds : undefined,
         dealStatus: applied.status !== 'all' ? applied.status : undefined,
         dateFrom: applied.dateFrom || undefined,
         dateTo: applied.dateTo || undefined,
@@ -277,6 +307,18 @@ export default function QualityControlPage() {
           <option value="pending">{t('qc_call_status_pending')}</option>
           <option value="all">{t('qc_call_status_all')}</option>
         </select>
+
+        {/* Dictionary speech tags multi-select */}
+        {dictTagOptions.length > 0 && (
+          <MultiSelectDropdown
+            label={isUz ? "Lug'at" : 'Словарь'}
+            placeholder={isUz ? "Lug'at teglari" : 'Теги словаря'}
+            options={dictTagOptions}
+            selectedIds={draftDictTagIds}
+            icon={<Bookmark size={14} />}
+            onChange={(nextIds) => setDraftDictTagIds(nextIds)}
+          />
+        )}
 
         {/* Search input by phone or lead */}
         <div className="relative min-w-[220px] max-w-xs">

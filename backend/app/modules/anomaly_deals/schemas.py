@@ -75,6 +75,8 @@ class CallEvaluationSummaryDto(BaseModel):
     errorsList: Optional[List[str]] = None
     bottleneck: Optional[str] = None
     summary: Optional[str] = None
+    transcriptId: Optional[int] = None
+    speechMetrics: Optional[Dict[str, Any]] = None
 
 class LeadTaskSummaryDto(BaseModel):
     id: int

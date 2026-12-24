@@ -7,13 +7,13 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import asyncpg
 from fastapi import HTTPException
-from sqlalchemy import and_, desc, func, or_, select, text
+from sqlalchemy import Boolean, Float, and_, case, cast, delete, desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.core.database import AsyncSessionLocal
 from app.core.security import decrypt_token
-from app.models import Account, AmoUser, CallTranscript, Lead, QcCallEvaluation
+from app.models import Account, AmoUser, CallTranscript, CallTranscriptTag, Lead, QcCallEvaluation, SpeechTag
 from app.modules.transcription.client import (
     close_transcription_http_client,
     fetch_audio_bytes,
@@ -27,11 +27,18 @@ from app.modules.transcription.metrics import (
     compute_speech_metrics,
     format_transcript_text,
     map_speakers_to_roles,
+    reassign_roles_and_metrics,
 )
 from app.modules.transcription.settings import (
     MAX_CUSTOM_VOCAB_ITEMS,
     normalize_vocab_list,
     parse_transcription_settings,
+)
+from app.modules.transcription.tagging import (
+    fetch_matched_tags_by_transcript_ids,
+    normalize_phrase_list,
+    retag_account_transcripts,
+    sync_transcript_tags,
 )
 
 logger = logging.getLogger("TranscriptionService")
@@ -540,6 +547,11 @@ async def process_transcript(
         tr.error_message = None
         tr.processing_started_at = None
         tr.next_retry_at = None
+        try:
+            async with session.begin_nested():
+                await sync_transcript_tags(session, tr.account_id, tr.id, segments, raw_text)
+        except Exception as tag_exc:
+            logger.warning(f"Dictionary tagging failed for transcript #{tr.id}: {tag_exc}")
         await _emit_transcript_ready(session, tr)
         await session.commit()
         return tr
@@ -649,7 +661,180 @@ async def transcription_background_worker() -> None:
         logger.info("Transcription Background Worker stopped.")
 
 
-def _serialize_item(tr: CallTranscript, call_meta: Any, lead_name: Optional[str], mgr_name: Optional[str]) -> Dict[str, Any]:
+def _parse_date_param(d_str: Optional[str], is_end: bool = False) -> Optional[datetime]:
+    if not d_str:
+        return None
+    d_clean = d_str.strip()
+    if not d_clean:
+        return None
+    try:
+        if "T" in d_clean:
+            dt = datetime.fromisoformat(d_clean.replace("Z", "+00:00"))
+        else:
+            time_part = "23:59:59.999999+00:00" if is_end else "00:00:00+00:00"
+            dt = datetime.fromisoformat(f"{d_clean}T{time_part}")
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except Exception:
+        return None
+
+
+def build_call_transcript_join():
+    """SQL join predicate linking CallTranscript to QcCallEvaluation (handles call_id IS NULL)."""
+    return or_(
+        CallTranscript.call_id == QcCallEvaluation.id,
+        and_(
+            CallTranscript.call_id.is_(None),
+            CallTranscript.account_id == QcCallEvaluation.account_id,
+            CallTranscript.external_call_id == QcCallEvaluation.external_call_id,
+        ),
+    )
+
+
+def _round_or_none(val: Any, digits: int = 4) -> Optional[float]:
+    if val is None:
+        return None
+    return round(float(val), digits)
+
+
+def _serialize_agg_speech_row(row: Any) -> Optional[Dict[str, Any]]:
+    sample = int(row.sample_count or 0) if row is not None else 0
+    if sample <= 0:
+        return None
+    return {
+        "sampleCount": sample,
+        "avgTalkRatioManager": _round_or_none(row.avg_talk_mgr, 4),
+        "avgTalkRatioClient": _round_or_none(row.avg_talk_cli, 4),
+        "avgSilenceRatio": _round_or_none(row.avg_silence, 4),
+        "avgPauseCount": _round_or_none(row.avg_pause_cnt, 2),
+        "avgMaxPauseSec": _round_or_none(row.avg_max_pause, 2),
+        "avgOverlapCount": _round_or_none(row.avg_overlap_cnt, 2),
+        "avgWpsManager": _round_or_none(row.avg_wps_mgr, 2),
+    }
+
+
+async def fetch_aggregated_speech_metrics_by_manager(
+    session: AsyncSession,
+    base_conditions: List[Any],
+    *,
+    include_overall: bool = False,
+) -> Tuple[Dict[Optional[int], Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """
+    Aggregates CallTranscript.speech_metrics grouped by QcCallEvaluation.amo_user_id
+    reusing caller's base_conditions (which may reference QcCallEvaluation and Lead).
+    Speaker-specific averages guard against diarizationSkipped = true.
+    """
+    sm = CallTranscript.speech_metrics
+    diar_ok = func.coalesce(cast(sm["diarizationSkipped"].astext, Boolean), False) == False
+
+    def _agg_cols():
+        return (
+            func.count(CallTranscript.id).label("sample_count"),
+            func.avg(case((diar_ok, cast(sm["talkRatioManager"].astext, Float)))).label("avg_talk_mgr"),
+            func.avg(case((diar_ok, cast(sm["talkRatioClient"].astext, Float)))).label("avg_talk_cli"),
+            func.avg(cast(sm["silenceRatio"].astext, Float)).label("avg_silence"),
+            func.avg(cast(sm["pauseCount"].astext, Float)).label("avg_pause_cnt"),
+            func.avg(cast(sm["maxPauseSec"].astext, Float)).label("avg_max_pause"),
+            func.avg(case((diar_ok, cast(sm["overlapCount"].astext, Float)))).label("avg_overlap_cnt"),
+            func.avg(case((diar_ok, cast(sm["wpsManager"].astext, Float)))).label("avg_wps_mgr"),
+        )
+
+    common_where = [
+        *base_conditions,
+        CallTranscript.status == "completed",
+        CallTranscript.speech_metrics.isnot(None),
+    ]
+
+    mgr_stmt = (
+        select(QcCallEvaluation.amo_user_id, *_agg_cols())
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .join(CallTranscript, build_call_transcript_join())
+        .where(*common_where)
+        .group_by(QcCallEvaluation.amo_user_id)
+    )
+    by_manager: Dict[Optional[int], Dict[str, Any]] = {}
+    for row in (await session.execute(mgr_stmt)).all():
+        serialized = _serialize_agg_speech_row(row)
+        if serialized is not None:
+            by_manager[row.amo_user_id] = serialized
+
+    overall: Optional[Dict[str, Any]] = None
+    if include_overall:
+        overall_stmt = (
+            select(*_agg_cols())
+            .select_from(QcCallEvaluation)
+            .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+            .join(CallTranscript, build_call_transcript_join())
+            .where(*common_where)
+        )
+        o_row = (await session.execute(overall_stmt)).first()
+        overall = _serialize_agg_speech_row(o_row)
+
+    return by_manager, overall
+
+
+async def fetch_transcript_meta_by_call_ids(
+    session: AsyncSession,
+    call_refs: List[Tuple[int, int, str]],
+) -> Dict[int, Dict[str, Any]]:
+    """
+    Batch-loads CallTranscript id & speech_metrics for a list of (call_id, account_id, external_call_id).
+    Returns { call_id: { "transcriptId": int, "speechMetrics": dict | None } }.
+    """
+    if not call_refs:
+        return {}
+    call_ids = [r[0] for r in call_refs]
+    acc_ids = list({r[1] for r in call_refs})
+    ext_ids = list({r[2] for r in call_refs if r[2]})
+    ext_to_call_id = {(r[1], r[2]): r[0] for r in call_refs if r[2]}
+
+    conds = [CallTranscript.call_id.in_(call_ids)]
+    if ext_ids:
+        conds.append(
+            and_(
+                CallTranscript.account_id.in_(acc_ids),
+                CallTranscript.external_call_id.in_(ext_ids),
+            )
+        )
+
+    rows = (
+        await session.execute(
+            select(
+                CallTranscript.id,
+                CallTranscript.call_id,
+                CallTranscript.account_id,
+                CallTranscript.external_call_id,
+                CallTranscript.speech_metrics,
+                CallTranscript.status,
+            ).where(or_(*conds))
+        )
+    ).all()
+
+    out: Dict[int, Dict[str, Any]] = {}
+    for tr_id, tr_call_id, tr_acc_id, tr_ext_id, sm, tr_status in rows:
+        target_call_id = tr_call_id if (tr_call_id in call_ids) else ext_to_call_id.get((tr_acc_id, tr_ext_id))
+        if target_call_id is None:
+            continue
+        existing = out.get(target_call_id)
+        if existing is not None and existing.get("_status") == "completed" and tr_status != "completed":
+            continue
+        out[target_call_id] = {
+            "transcriptId": int(tr_id),
+            "speechMetrics": sm if isinstance(sm, dict) else None,
+            "_status": tr_status,
+        }
+    return out
+
+
+def _serialize_item(
+    tr: CallTranscript,
+    call_meta: Any,
+    lead_name: Optional[str],
+    mgr_name: Optional[str],
+    matched_tags: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
     segs = tr.segments if isinstance(tr.segments, list) else []
     raw_text = tr.raw_text or ""
     preview = (raw_text[:220] + "…") if len(raw_text) > 220 else (raw_text or None)
@@ -674,6 +859,7 @@ def _serialize_item(tr: CallTranscript, call_meta: Any, lead_name: Optional[str]
         "segmentCount": len(segs),
         "previewText": preview,
         "speechMetrics": tr.speech_metrics,
+        "matchedTags": matched_tags or [],
         "errorMessage": tr.error_message,
         "createdAt": tr.created_at.isoformat() if tr.created_at else None,
         "updatedAt": tr.updated_at.isoformat() if tr.updated_at else None,
@@ -686,29 +872,66 @@ async def list_transcripts(
     account_id: Optional[int] = None,
     status: Optional[str] = None,
     search: Optional[str] = None,
+    amo_user_id: Optional[int] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    direction: Optional[str] = None,
+    detected_language: Optional[str] = None,
+    tag_id: Optional[int] = None,
     page: int = 1,
     page_size: int = 20,
 ) -> Dict[str, Any]:
+    join_cond = build_call_transcript_join()
     filters = []
     if account_id is not None:
         filters.append(CallTranscript.account_id == account_id)
     if status and status != "all":
         filters.append(CallTranscript.status == status)
+    if amo_user_id is not None:
+        filters.append(QcCallEvaluation.amo_user_id == amo_user_id)
+    d_from = _parse_date_param(date_from, is_end=False)
+    if d_from:
+        filters.append(func.coalesce(QcCallEvaluation.call_date, CallTranscript.created_at) >= d_from)
+    d_to = _parse_date_param(date_to, is_end=True)
+    if d_to:
+        filters.append(func.coalesce(QcCallEvaluation.call_date, CallTranscript.created_at) <= d_to)
+    if direction and direction.strip().lower() not in ("all", ""):
+        dir_norm = direction.strip().lower()
+        if dir_norm in ("in", "inbound"):
+            filters.append(func.lower(QcCallEvaluation.call_direction).in_(("in", "inbound")))
+        elif dir_norm in ("out", "outbound"):
+            filters.append(func.lower(QcCallEvaluation.call_direction).in_(("out", "outbound")))
+        else:
+            filters.append(func.lower(QcCallEvaluation.call_direction) == dir_norm)
+    if detected_language and detected_language.strip().lower() not in ("all", ""):
+        lang_norm = detected_language.strip().lower()
+        filters.append(func.lower(CallTranscript.detected_language).like(f"{lang_norm}%"))
+    if tag_id is not None:
+        tag_subq = select(CallTranscriptTag.transcript_id).where(CallTranscriptTag.tag_id == tag_id)
+        if account_id is not None:
+            tag_subq = tag_subq.where(CallTranscriptTag.account_id == account_id)
+        filters.append(CallTranscript.id.in_(tag_subq))
     if search and search.strip():
         q = f"%{search.strip()}%"
         filters.append(
             or_(
                 CallTranscript.external_call_id.ilike(q),
                 CallTranscript.raw_text.ilike(q),
-                CallTranscript.call_id.in_(
-                    select(QcCallEvaluation.id).where(QcCallEvaluation.phone.ilike(q))
-                ),
+                QcCallEvaluation.phone.ilike(q),
             )
         )
 
     where_clause = and_(*filters) if filters else True
     total = int(
-        (await session.execute(select(func.count(CallTranscript.id)).where(where_clause))).scalar() or 0
+        (
+            await session.execute(
+                select(func.count(CallTranscript.id))
+                .select_from(CallTranscript)
+                .outerjoin(QcCallEvaluation, join_cond)
+                .where(where_clause)
+            )
+        ).scalar()
+        or 0
     )
 
     stmt = (
@@ -723,17 +946,8 @@ async def list_transcripts(
             Lead.name.label("lead_name"),
             AmoUser.name.label("manager_name"),
         )
-        .outerjoin(
-            QcCallEvaluation,
-            or_(
-                QcCallEvaluation.id == CallTranscript.call_id,
-                and_(
-                    CallTranscript.call_id.is_(None),
-                    QcCallEvaluation.account_id == CallTranscript.account_id,
-                    QcCallEvaluation.external_call_id == CallTranscript.external_call_id,
-                ),
-            ),
-        )
+        .select_from(CallTranscript)
+        .outerjoin(QcCallEvaluation, join_cond)
         .outerjoin(Lead, Lead.id == QcCallEvaluation.lead_id)
         .outerjoin(AmoUser, AmoUser.id == QcCallEvaluation.amo_user_id)
         .where(where_clause)
@@ -742,6 +956,7 @@ async def list_transcripts(
         .limit(page_size)
     )
     rows = (await session.execute(stmt)).all()
+    tags_map = await fetch_matched_tags_by_transcript_ids(session, [row[0].id for row in rows])
     items = [
         _serialize_item(
             row[0],
@@ -755,6 +970,7 @@ async def list_transcripts(
             },
             row[7],
             row[8],
+            matched_tags=tags_map.get(row[0].id, []),
         )
         for row in rows
     ]
@@ -775,17 +991,8 @@ async def get_transcript_detail(session: AsyncSession, transcript_id: int) -> Tu
             Lead.name.label("lead_name"),
             AmoUser.name.label("manager_name"),
         )
-        .outerjoin(
-            QcCallEvaluation,
-            or_(
-                QcCallEvaluation.id == CallTranscript.call_id,
-                and_(
-                    CallTranscript.call_id.is_(None),
-                    QcCallEvaluation.account_id == CallTranscript.account_id,
-                    QcCallEvaluation.external_call_id == CallTranscript.external_call_id,
-                ),
-            ),
-        )
+        .select_from(CallTranscript)
+        .outerjoin(QcCallEvaluation, build_call_transcript_join())
         .outerjoin(Lead, Lead.id == QcCallEvaluation.lead_id)
         .outerjoin(AmoUser, AmoUser.id == QcCallEvaluation.amo_user_id)
         .where(CallTranscript.id == transcript_id)
@@ -795,6 +1002,7 @@ async def get_transcript_detail(session: AsyncSession, transcript_id: int) -> Tu
         raise HTTPException(status_code=404, detail="Transcript not found")
 
     tr = row[0]
+    tags_map = await fetch_matched_tags_by_transcript_ids(session, [tr.id])
     data = _serialize_item(
         tr,
         {
@@ -807,6 +1015,7 @@ async def get_transcript_detail(session: AsyncSession, transcript_id: int) -> Tu
         },
         row[8],
         row[9],
+        matched_tags=tags_map.get(tr.id, []),
     )
     data.update({
         "recordingUrl": row[7],
@@ -820,6 +1029,215 @@ async def get_transcript_detail(session: AsyncSession, transcript_id: int) -> Tu
         "attempts": int(tr.attempts or 0),
     })
     return tr, data
+
+
+async def reassign_transcript_roles(
+    session: AsyncSession,
+    account_id: Optional[int],
+    transcript_id: int,
+    manager_speaker: str,
+) -> Dict[str, Any]:
+    """Reassigns manager/client speaker roles without re-calling Gemini and re-runs dictionary tagging."""
+    tr = (
+        await session.execute(select(CallTranscript).where(CallTranscript.id == transcript_id))
+    ).scalar_one_or_none()
+    if not tr:
+        raise HTTPException(status_code=404, detail="Transcript not found")
+    if account_id is not None and tr.account_id != account_id:
+        raise HTTPException(status_code=403, detail="Access denied to this transcript")
+
+    segs = tr.segments if isinstance(tr.segments, list) else []
+    if not segs:
+        raise HTTPException(status_code=400, detail="Transcript has no diarized segments")
+
+    target_spk = (manager_speaker or "").strip()
+    valid_non_ivr = {
+        str(s.get("speakerRaw") or "").strip()
+        for s in segs
+        if isinstance(s, dict) and str(s.get("role") or "").strip().lower() != "ivr" and str(s.get("speakerRaw") or "").strip()
+    }
+    if not target_spk or target_spk not in valid_non_ivr:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid managerSpeaker '{target_spk}'. Valid options: {sorted(valid_non_ivr)}",
+        )
+
+    existing_metrics = tr.speech_metrics if isinstance(tr.speech_metrics, dict) else {}
+    diar_skipped = bool(existing_metrics.get("diarizationSkipped", False))
+
+    updated_segments, speaker_map, raw_text, speech_metrics = reassign_roles_and_metrics(
+        segs,
+        manager_spk=target_spk,
+        total_duration_sec=tr.audio_duration_sec,
+        diarization_skipped=diar_skipped,
+    )
+    tr.segments = updated_segments
+    tr.speaker_map = speaker_map
+    tr.raw_text = raw_text
+    tr.speech_metrics = speech_metrics
+    tr.updated_at = datetime.now(timezone.utc)
+
+    try:
+        async with session.begin_nested():
+            await sync_transcript_tags(session, tr.account_id, tr.id, updated_segments, raw_text)
+    except Exception as tag_exc:
+        logger.warning(f"Dictionary tagging failed during reassign_roles for transcript #{tr.id}: {tag_exc}")
+
+    await session.commit()
+    _, detail = await get_transcript_detail(session, transcript_id)
+    return detail
+
+
+def _serialize_speech_tag(tag: SpeechTag, hit_calls_count: int = 0) -> Dict[str, Any]:
+    return {
+        "id": tag.id,
+        "accountId": tag.account_id,
+        "name": tag.name,
+        "color": tag.color or "indigo",
+        "category": tag.category or "custom",
+        "speakerRole": tag.speaker_role or "any",
+        "includePhrases": list(tag.include_phrases or []),
+        "excludePhrases": list(tag.exclude_phrases or []),
+        "isActive": bool(tag.is_active),
+        "hitCallsCount": int(hit_calls_count or 0),
+        "createdAt": tag.created_at.isoformat() if tag.created_at else None,
+        "updatedAt": tag.updated_at.isoformat() if tag.updated_at else None,
+    }
+
+
+async def list_speech_tags(session: AsyncSession, account_id: int) -> List[Dict[str, Any]]:
+    rows = (
+        await session.execute(
+            select(
+                SpeechTag,
+                func.count(CallTranscriptTag.transcript_id).label("hit_calls_count"),
+            )
+            .outerjoin(
+                CallTranscriptTag,
+                and_(
+                    CallTranscriptTag.tag_id == SpeechTag.id,
+                    CallTranscriptTag.account_id == account_id,
+                ),
+            )
+            .where(SpeechTag.account_id == account_id)
+            .group_by(SpeechTag.id)
+            .order_by(SpeechTag.is_active.desc(), SpeechTag.name.asc(), SpeechTag.id.asc())
+        )
+    ).all()
+    return [_serialize_speech_tag(tag, int(cnt or 0)) for tag, cnt in rows]
+
+
+async def create_speech_tag(
+    session: AsyncSession,
+    account_id: int,
+    *,
+    name: str,
+    color: str = "indigo",
+    category: str = "custom",
+    speaker_role: str = "any",
+    include_phrases: List[str],
+    exclude_phrases: List[str],
+    is_active: bool = True,
+) -> Dict[str, Any]:
+    clean_name = (name or "").strip()
+    if not clean_name:
+        raise HTTPException(status_code=400, detail="Tag name is required")
+    inc = normalize_phrase_list(include_phrases)
+    if not inc:
+        raise HTTPException(status_code=400, detail="At least one include phrase is required")
+    exc = normalize_phrase_list(exclude_phrases)
+    role_norm = (speaker_role or "any").strip().lower()
+    if role_norm not in ("any", "manager", "client"):
+        raise HTTPException(status_code=400, detail="speakerRole must be 'any', 'manager', or 'client'")
+
+    tag = SpeechTag(
+        account_id=account_id,
+        name=clean_name,
+        color=(color or "indigo").strip() or "indigo",
+        category=(category or "custom").strip() or "custom",
+        speaker_role=role_norm,
+        include_phrases=inc,
+        exclude_phrases=exc,
+        is_active=bool(is_active),
+    )
+    session.add(tag)
+    await session.commit()
+    await session.refresh(tag)
+    return _serialize_speech_tag(tag, 0)
+
+
+async def update_speech_tag(
+    session: AsyncSession,
+    account_id: int,
+    tag_id: int,
+    *,
+    name: Optional[str] = None,
+    color: Optional[str] = None,
+    category: Optional[str] = None,
+    speaker_role: Optional[str] = None,
+    include_phrases: Optional[List[str]] = None,
+    exclude_phrases: Optional[List[str]] = None,
+    is_active: Optional[bool] = None,
+) -> Dict[str, Any]:
+    tag = (
+        await session.execute(
+            select(SpeechTag).where(SpeechTag.id == tag_id, SpeechTag.account_id == account_id)
+        )
+    ).scalar_one_or_none()
+    if not tag:
+        raise HTTPException(status_code=404, detail="Speech tag not found")
+
+    if name is not None:
+        clean_name = name.strip()
+        if not clean_name:
+            raise HTTPException(status_code=400, detail="Tag name cannot be empty")
+        tag.name = clean_name
+    if color is not None:
+        tag.color = color.strip() or "indigo"
+    if category is not None:
+        tag.category = category.strip() or "custom"
+    if speaker_role is not None:
+        role_norm = speaker_role.strip().lower()
+        if role_norm not in ("any", "manager", "client"):
+            raise HTTPException(status_code=400, detail="speakerRole must be 'any', 'manager', or 'client'")
+        tag.speaker_role = role_norm
+    if include_phrases is not None:
+        inc = normalize_phrase_list(include_phrases)
+        if not inc:
+            raise HTTPException(status_code=400, detail="At least one include phrase is required")
+        tag.include_phrases = inc
+    if exclude_phrases is not None:
+        tag.exclude_phrases = normalize_phrase_list(exclude_phrases)
+    if is_active is not None:
+        tag.is_active = bool(is_active)
+
+    tag.updated_at = datetime.now(timezone.utc)
+    await session.commit()
+    await session.refresh(tag)
+    hit_cnt = int(
+        (
+            await session.execute(
+                select(func.count(CallTranscriptTag.transcript_id)).where(
+                    CallTranscriptTag.account_id == account_id,
+                    CallTranscriptTag.tag_id == tag.id,
+                )
+            )
+        ).scalar()
+        or 0
+    )
+    return _serialize_speech_tag(tag, hit_cnt)
+
+
+async def delete_speech_tag(session: AsyncSession, account_id: int, tag_id: int) -> None:
+    tag = (
+        await session.execute(
+            select(SpeechTag).where(SpeechTag.id == tag_id, SpeechTag.account_id == account_id)
+        )
+    ).scalar_one_or_none()
+    if not tag:
+        raise HTTPException(status_code=404, detail="Speech tag not found")
+    await session.delete(tag)
+    await session.commit()
 
 
 async def retranscribe_call(

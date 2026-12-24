@@ -146,36 +146,64 @@ export default function CallsTable({ calls, onOpenDetail }: CallsTableProps) {
 
                 {/* 4. Analysis Result */}
                 <td className="px-4 py-3.5 align-middle">
-                  {isCompleted ? (
-                    call.errorsList && call.errorsList.length > 0 ? (
-                      <div className="flex items-center gap-1.5 min-w-[200px] max-w-[340px]">
-                        <span
-                          className="inline-block px-2.5 py-0.5 rounded-md text-xs font-medium bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40 truncate max-w-[260px]"
-                          title={call.errorsList.join('; ')}
-                        >
-                          {call.errorsList[0]}
-                        </span>
-                        {call.errorsList.length > 1 && (
-                          <span className="text-xs text-slate-400 dark:text-slate-500 font-medium tabular-nums shrink-0">
-                            +{call.errorsList.length - 1}
+                  <div className="space-y-1 min-w-[200px] max-w-[340px]">
+                    {isCompleted ? (
+                      call.errorsList && call.errorsList.length > 0 ? (
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="inline-block px-2.5 py-0.5 rounded-md text-xs font-medium bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300 border border-rose-200/60 dark:border-rose-900/40 truncate max-w-[260px]"
+                            title={call.errorsList.join('; ')}
+                          >
+                            {call.errorsList[0]}
+                          </span>
+                          {call.errorsList.length > 1 && (
+                            <span className="text-xs text-slate-400 dark:text-slate-500 font-medium tabular-nums shrink-0">
+                              +{call.errorsList.length - 1}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5 text-[13px] text-emerald-600 dark:text-emerald-400 font-medium whitespace-nowrap">
+                          <CheckCircle2 size={14} className="shrink-0" />
+                          <span>{t('qc_no_violations_short')}</span>
+                        </div>
+                      )
+                    ) : call.status === 'pending' ? (
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        {t('qc_status_pending_badge')}
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-500 dark:text-slate-400">
+                        {getSkippedBadgeLabel(call)}
+                      </span>
+                    )}
+                    {call.matchedTags && call.matchedTags.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        {call.matchedTags.slice(0, 3).map((tag) => (
+                          <span
+                            key={tag.tagId}
+                            title={
+                              tag.matchedPhrases?.length
+                                ? `${tag.name}: ${tag.matchedPhrases.join(', ')}`
+                                : tag.name
+                            }
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 max-w-[130px]"
+                          >
+                            <span
+                              className="w-1.5 h-1.5 rounded-full shrink-0"
+                              style={{ backgroundColor: tag.color || '#6366f1' }}
+                            />
+                            <span className="truncate">{tag.name}</span>
+                          </span>
+                        ))}
+                        {call.matchedTags.length > 3 && (
+                          <span className="text-[11px] text-slate-400 tabular-nums">
+                            +{call.matchedTags.length - 3}
                           </span>
                         )}
                       </div>
-                    ) : (
-                      <div className="inline-flex items-center gap-1.5 text-[13px] text-emerald-600 dark:text-emerald-400 font-medium whitespace-nowrap">
-                        <CheckCircle2 size={14} className="shrink-0" />
-                        <span>{t('qc_no_violations_short')}</span>
-                      </div>
-                    )
-                  ) : call.status === 'pending' ? (
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {t('qc_status_pending_badge')}
-                    </span>
-                  ) : (
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
-                      {getSkippedBadgeLabel(call)}
-                    </span>
-                  )}
+                    )}
+                  </div>
                 </td>
 
                 {/* 5. Duration */}

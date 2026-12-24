@@ -730,6 +730,42 @@ class CallTranscript(Base):
     )
 
 
+class SpeechTag(Base):
+    __tablename__ = "speech_tags"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False, index=True)
+    name = Column(Text, nullable=False)
+    color = Column(Text, nullable=False, default="indigo", server_default="indigo")
+    category = Column(Text, nullable=False, default="custom", server_default="custom")
+    speaker_role = Column(Text, nullable=False, default="any", server_default="any")  # any | manager | client
+    include_phrases = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    exclude_phrases = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    is_active = Column(Boolean, nullable=False, default=True, server_default="true")
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        Index("idx_speech_tags_account_active", "account_id", "is_active"),
+    )
+
+
+class CallTranscriptTag(Base):
+    __tablename__ = "call_transcript_tags"
+
+    transcript_id = Column(Integer, ForeignKey("call_transcripts.id", ondelete="CASCADE"), primary_key=True)
+    tag_id = Column(Integer, ForeignKey("speech_tags.id", ondelete="CASCADE"), primary_key=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    hit_count = Column(Integer, nullable=False, default=1, server_default="1")
+    matched_phrases = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    first_hit_sec = Column(Float, nullable=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("idx_call_transcript_tags_acc_tag", "account_id", "tag_id"),
+    )
+
+
 class CallSyncState(Base):
     __tablename__ = "call_sync_state"
 

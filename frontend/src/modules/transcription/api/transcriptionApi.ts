@@ -33,6 +33,52 @@ export interface SpeechMetrics {
   diarizationSkipped?: boolean | null;
 }
 
+export interface AggregatedSpeechMetrics {
+  sampleCount: number;
+  avgTalkRatioManager: number | null;
+  avgTalkRatioClient: number | null;
+  avgSilenceRatio: number | null;
+  avgPauseCount: number | null;
+  avgMaxPauseSec: number | null;
+  avgOverlapCount: number | null;
+  avgWpsManager: number | null;
+}
+
+export interface MatchedSpeechTag {
+  tagId: number;
+  name: string;
+  color: string;
+  category: string;
+  hitCount: number;
+  matchedPhrases: string[];
+  firstHitSec: number | null;
+}
+
+export interface SpeechTag {
+  id: number;
+  accountId: number;
+  name: string;
+  color: string;
+  category: string;
+  speakerRole: 'any' | 'manager' | 'client';
+  includePhrases: string[];
+  excludePhrases: string[];
+  isActive: boolean;
+  hitCallsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SpeechTagPayload {
+  name: string;
+  color: string;
+  category: string;
+  speakerRole: 'any' | 'manager' | 'client';
+  includePhrases: string[];
+  excludePhrases: string[];
+  isActive: boolean;
+}
+
 export interface TranscriptListItem {
   id: number;
   accountId: number;
@@ -53,6 +99,7 @@ export interface TranscriptListItem {
   segmentCount?: number | null;
   previewText?: string | null;
   speechMetrics?: SpeechMetrics | null;
+  matchedTags?: MatchedSpeechTag[] | null;
   errorMessage?: string | null;
   createdAt: string;
   updatedAt: string;
@@ -83,6 +130,9 @@ export interface ListTranscriptsParams {
   amoUserId?: number;
   dateFrom?: string;
   dateTo?: string;
+  direction?: string;
+  detectedLanguage?: string;
+  tagId?: number;
   page?: number;
   pageSize?: number;
 }
@@ -96,6 +146,11 @@ export const transcriptionApi = {
     if (params.amoUserId !== undefined) query.set('amo_user_id', String(params.amoUserId));
     if (params.dateFrom) query.set('date_from', params.dateFrom);
     if (params.dateTo) query.set('date_to', params.dateTo);
+    if (params.direction && params.direction !== 'all') query.set('direction', params.direction);
+    if (params.detectedLanguage && params.detectedLanguage !== 'all') {
+      query.set('detected_language', params.detectedLanguage);
+    }
+    if (params.tagId !== undefined) query.set('tag_id', String(params.tagId));
     query.set('page', String(params.page || 1));
     query.set('page_size', String(params.pageSize || 30));
     return baseApi<TranscriptListResponse>(`/transcription/calls?${query.toString()}`);
@@ -114,6 +169,47 @@ export const transcriptionApi = {
       {
         method: 'POST',
         body: JSON.stringify(model ? { model } : {}),
+      }
+    ),
+
+  reassignTranscriptRoles: (
+    accountId: number,
+    transcriptId: number,
+    managerSpeaker: string
+  ) =>
+    baseApi<TranscriptDetail>(
+      `/transcription/calls/${transcriptId}/reassign-roles?account_id=${accountId}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ managerSpeaker }),
+      }
+    ),
+
+  listSpeechTags: (accountId: number) =>
+    baseApi<SpeechTag[]>(`/transcription/tags?account_id=${accountId}`),
+
+  createSpeechTag: (accountId: number, payload: SpeechTagPayload) =>
+    baseApi<SpeechTag>(`/transcription/tags?account_id=${accountId}`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateSpeechTag: (accountId: number, tagId: number, payload: Partial<SpeechTagPayload>) =>
+    baseApi<SpeechTag>(`/transcription/tags/${tagId}?account_id=${accountId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteSpeechTag: (accountId: number, tagId: number) =>
+    baseApi<{ ok: boolean }>(`/transcription/tags/${tagId}?account_id=${accountId}`, {
+      method: 'DELETE',
+    }),
+
+  retagTranscripts: (accountId: number) =>
+    baseApi<{ processed: number; tagged: number }>(
+      `/transcription/tags/retag?account_id=${accountId}`,
+      {
+        method: 'POST',
       }
     ),
 };

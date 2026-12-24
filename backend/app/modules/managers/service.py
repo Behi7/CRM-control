@@ -28,6 +28,10 @@ from app.models import (
     QcCallEvaluation,
     DealAnomalyAudit,
 )
+from app.modules.transcription.service import (
+    fetch_aggregated_speech_metrics_by_manager,
+    fetch_transcript_meta_by_call_ids,
+)
 
 
 def check_account_access(user: dict, account_id: int) -> None:
@@ -93,7 +97,10 @@ def _build_manager_call_item(
     acc: Account,
     manager_name: Optional[str],
     qc_available: bool,
+    transcript_meta: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    tm = transcript_meta or {}
+    row_tr_id = getattr(row, "transcript_id", None)
     return {
         "id": row.id,
         "leadId": row.lead_id,
@@ -112,6 +119,8 @@ def _build_manager_call_item(
         "bottleneck": row.bottleneck if qc_available else None,
         "summary": row.summary if qc_available else None,
         "crmUrl": _build_lead_crm_url(acc, row.lead_external_id),
+        "transcriptId": row_tr_id or tm.get("transcriptId"),
+        "speechMetrics": tm.get("speechMetrics"),
     }
 
 
@@ -468,6 +477,9 @@ async def get_managers_overview(
         .group_by(QcCallEvaluation.amo_user_id)
     )
     calls_map = {r.amo_user_id: r for r in (await db.execute(calls_stmt)).all()}
+    speech_by_mgr, _ = await fetch_aggregated_speech_metrics_by_manager(
+        db, call_conditions, include_overall=False
+    )
 
     # Разбивка по правилам КК и топ-3 ошибок (только если КК доступен)
     mgr_rules_map: Dict[int, List[Dict[str, Any]]] = {}
@@ -506,6 +518,7 @@ async def get_managers_overview(
         rb_raw_id = rb_elem.c.value["rule_id"].astext
         rb_raw_title = func.btrim(func.coalesce(rb_elem.c.value["rule_title"].astext, ""))
         rb_raw_passed = func.lower(func.btrim(func.coalesce(rb_elem.c.value["passed"].astext, "")))
+        rb_raw_status = func.lower(func.btrim(func.coalesce(rb_elem.c.value["status"].astext, "")))
         rb_stmt = (
             select(
                 rb_src.c.amo_user_id,
@@ -515,7 +528,11 @@ async def get_managers_overview(
                 func.count(case((rb_raw_passed.in_(("true", "1", "yes")), 1))).label("passed_cnt"),
             )
             .select_from(rb_src.join(rb_elem, true()))
-            .where(func.jsonb_typeof(rb_elem.c.value) == "object")
+            .where(
+                func.jsonb_typeof(rb_elem.c.value) == "object",
+                rb_raw_passed.in_(("true", "1", "yes", "false", "0", "no")),
+                rb_raw_status != "na",
+            )
             .group_by(rb_src.c.amo_user_id, rb_raw_id, rb_raw_title)
         )
         agg_rules: Dict[int, Dict[str, Dict[str, Any]]] = {}
@@ -707,6 +724,7 @@ async def get_managers_overview(
             "compliancePercent": round((high_c / analyzed_c) * 100, 1) if analyzed_c > 0 else 0.0,
             "rulesCompliance": mgr_rules_map.get(u.id, []) if qc_available else [],
             "topMistakes": top_mistakes_map.get(u.id, []) if qc_available else [],
+            "speechMetrics": speech_by_mgr.get(u.id),
         }
 
         anomalies_dto: Optional[Dict[str, Any]] = None
@@ -1069,6 +1087,9 @@ async def _fetch_calls(
     stmt = (
         select(
             QcCallEvaluation.id,
+            QcCallEvaluation.account_id,
+            QcCallEvaluation.external_call_id,
+            QcCallEvaluation.transcript_id,
             QcCallEvaluation.lead_id,
             QcCallEvaluation.phone,
             QcCallEvaluation.call_direction,
@@ -1093,9 +1114,13 @@ async def _fetch_calls(
         .limit(limit)
         .offset(offset)
     )
+    rows = (await db.execute(stmt)).all()
+    tr_meta_map = await fetch_transcript_meta_by_call_ids(
+        db, [(r.id, r.account_id, r.external_call_id) for r in rows]
+    )
     items = [
-        _build_manager_call_item(row, acc, manager_name, qc_available)
-        for row in (await db.execute(stmt)).all()
+        _build_manager_call_item(row, acc, manager_name, qc_available, tr_meta_map.get(row.id))
+        for row in rows
     ]
     return total, items
 
@@ -1401,6 +1426,9 @@ async def get_manager_call_detail(
     stmt = (
         select(
             QcCallEvaluation.id,
+            QcCallEvaluation.account_id,
+            QcCallEvaluation.external_call_id,
+            QcCallEvaluation.transcript_id,
             QcCallEvaluation.lead_id,
             QcCallEvaluation.phone,
             QcCallEvaluation.call_direction,
@@ -1433,7 +1461,10 @@ async def get_manager_call_detail(
     if not row:
         raise HTTPException(status_code=404, detail="Call not found")
 
-    detail = _build_manager_call_item(row, acc, amo_user.name, qc_available)
+    tr_meta_map = await fetch_transcript_meta_by_call_ids(
+        db, [(row.id, row.account_id, row.external_call_id)]
+    )
+    detail = _build_manager_call_item(row, acc, amo_user.name, qc_available, tr_meta_map.get(row.id))
     detail.update(
         {
             "qcAvailable": qc_available,
