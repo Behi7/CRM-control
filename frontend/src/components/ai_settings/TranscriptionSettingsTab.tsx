@@ -211,7 +211,7 @@ export default function TranscriptionSettingsTab({
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isUz ? 'Qayta transkripsiya modeli' : 'Модель перетранскрипции'}
+              {isUz ? 'Qayta transkripsiya / zaxira modeli' : 'Модель перетранскрипции / резерв'}
             </label>
             <input
               type="text"
@@ -223,8 +223,8 @@ export default function TranscriptionSettingsTab({
             />
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
               {isUz
-                ? "Faqat qo'ng'iroq kartasidagi qo'lda qayta ishlash tugmasi uchun."
-                : 'Только для ручной кнопки в карточке звонка.'}
+                ? "Qo'ng'iroq kartasidagi qo'lda qayta ishlash va 503 xatosida avto-zaxira uchun."
+                : 'Для ручной кнопки в карточке звонка и авторезерва при 503.'}
             </p>
           </div>
 
@@ -371,7 +371,7 @@ export default function TranscriptionSettingsTab({
         <div className="flex items-center justify-between gap-3">
           <div>
             <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-              {isUz ? 'CRM dan avtomatik lug‘at' : 'Автоматический словарь из CRM'}
+              {isUz ? 'CRM dan tanish uchun atamalar (brendlar va terminlar)' : 'Подсказки распознавания из CRM (бренды и термины)'}
             </div>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
               {isUz
@@ -385,7 +385,7 @@ export default function TranscriptionSettingsTab({
         <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <label className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {isUz ? 'Qo‘shimcha lug‘at (vergul yoki yangi qator)' : 'Пользовательский словарь (через запятую или с новой строки)'}
+              {isUz ? "STT tanish uchun qo'shimcha atamalar (vergul yoki yangi qator)" : 'Доп. подсказки распознавания для STT (через запятую или с новой строки)'}
             </label>
             <span className={`text-[11px] tabular-nums font-medium ${vocabCount >= 1000 ? 'text-rose-500' : 'text-slate-500 dark:text-slate-400'}`}>
               {vocabCount} / 1000
