@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   PhoneCall,
-  RotateCcw,
   Search,
   X,
 } from 'lucide-react';
@@ -16,6 +15,7 @@ import { useLanguage } from '../../../i18n/LanguageContext';
 import { adminApi, py2Api } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
+import FilterBar from '../../../shared/components/FilterBar';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 import { transcriptionApi } from '../api/transcriptionApi';
 import TranscriptsTable from '../components/TranscriptsTable';
@@ -30,30 +30,76 @@ export default function TranscriptionPage() {
   const params = useParams<{ accountId?: string }>();
   const isUz = lang === 'uz';
 
-  const { effectiveAccountId, managers } = useFilterContext();
+  const { effectiveAccountId, applied, applyFilters } = useFilterContext();
   const storedAccountId = Number(localStorage.getItem('active_account_id')) || 1;
   const accountId = params.accountId
     ? parseInt(params.accountId, 10)
     : effectiveAccountId || storedAccountId;
 
-  const [statusFilter, setStatusFilter] = useState<string>('completed');
-  const [searchInput, setSearchInput] = useState<string>('');
+  // Draft vs applied call-specific filters inside FilterBar
+  const [draftStatus, setDraftStatus] = useState<string>('completed');
+  const [appliedStatus, setAppliedStatus] = useState<string>('completed');
+
+  const [draftDirection, setDraftDirection] = useState<string>('all');
+  const [appliedDirection, setAppliedDirection] = useState<string>('all');
+
+  const [draftLanguage, setDraftLanguage] = useState<string>('all');
+  const [appliedLanguage, setAppliedLanguage] = useState<string>('all');
+
+  const [draftTagId, setDraftTagId] = useState<string>('');
+  const [appliedTagId, setAppliedTagId] = useState<string>('');
+
+  const [draftSearch, setDraftSearch] = useState<string>('');
   const [appliedSearch, setAppliedSearch] = useState<string>('');
-  const [amoUserId, setAmoUserId] = useState<string>('');
-  const [dateFrom, setDateFrom] = useState<string>('');
-  const [dateTo, setDateTo] = useState<string>('');
-  const [direction, setDirection] = useState<string>('all');
-  const [detectedLanguage, setDetectedLanguage] = useState<string>('all');
-  const [tagId, setTagId] = useState<string>('');
+
   const [page, setPage] = useState<number>(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const prevAccountRef = useRef<number>(accountId);
 
   useEffect(() => {
-    setSelectedId(null);
-    setAmoUserId('');
-    setTagId('');
-    setPage(1);
+    if (prevAccountRef.current !== accountId) {
+      prevAccountRef.current = accountId;
+      setSelectedId(null);
+      setDraftTagId('');
+      setAppliedTagId('');
+      setPage(1);
+    }
   }, [accountId]);
+
+  // Reset pagination when shared FilterBar applied filters change
+  useEffect(() => {
+    setPage(1);
+  }, [applied.pipelineId, applied.managerIds, applied.dateFrom, applied.dateTo]);
+
+  const isExtraDirty =
+    draftStatus !== appliedStatus ||
+    draftDirection !== appliedDirection ||
+    draftLanguage !== appliedLanguage ||
+    draftTagId !== appliedTagId ||
+    draftSearch !== appliedSearch;
+
+  const handleApplyExtra = () => {
+    setAppliedStatus(draftStatus);
+    setAppliedDirection(draftDirection);
+    setAppliedLanguage(draftLanguage);
+    setAppliedTagId(draftTagId);
+    setAppliedSearch(draftSearch.trim());
+    setPage(1);
+  };
+
+  const handleResetExtra = () => {
+    setDraftStatus('completed');
+    setAppliedStatus('completed');
+    setDraftDirection('all');
+    setAppliedDirection('all');
+    setDraftLanguage('all');
+    setAppliedLanguage('all');
+    setDraftTagId('');
+    setAppliedTagId('');
+    setDraftSearch('');
+    setAppliedSearch('');
+    setPage(1);
+  };
 
   const accountsQuery = useQuery({
     queryKey: ['sidebar-accounts', role],
@@ -79,26 +125,28 @@ export default function TranscriptionPage() {
     queryKey: [
       'transcription-calls',
       accountId,
-      statusFilter,
+      appliedStatus,
       appliedSearch,
-      amoUserId,
-      dateFrom,
-      dateTo,
-      direction,
-      detectedLanguage,
-      tagId,
+      appliedDirection,
+      appliedLanguage,
+      appliedTagId,
+      applied.pipelineId,
+      applied.managerIds,
+      applied.dateFrom,
+      applied.dateTo,
       page,
     ],
     queryFn: () =>
       transcriptionApi.listTranscripts(accountId, {
-        status: statusFilter,
+        status: appliedStatus,
         search: appliedSearch,
-        amoUserId: amoUserId ? Number(amoUserId) : undefined,
-        dateFrom: dateFrom || undefined,
-        dateTo: dateTo || undefined,
-        direction: direction !== 'all' ? direction : undefined,
-        detectedLanguage: detectedLanguage !== 'all' ? detectedLanguage : undefined,
-        tagId: tagId ? Number(tagId) : undefined,
+        managerIds: applied.managerIds.length > 0 ? applied.managerIds : undefined,
+        pipelineIds: applied.pipelineId ? [applied.pipelineId] : undefined,
+        dateFrom: applied.dateFrom || undefined,
+        dateTo: applied.dateTo || undefined,
+        direction: appliedDirection !== 'all' ? appliedDirection : undefined,
+        detectedLanguage: appliedLanguage !== 'all' ? appliedLanguage : undefined,
+        tagId: appliedTagId ? Number(appliedTagId) : undefined,
         page,
         pageSize: PAGE_SIZE,
       }),
@@ -165,25 +213,6 @@ export default function TranscriptionPage() {
   const total = listQuery.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
-  const applySearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    setPage(1);
-    setAppliedSearch(searchInput.trim());
-  };
-
-  const resetFilters = () => {
-    setStatusFilter('completed');
-    setSearchInput('');
-    setAppliedSearch('');
-    setAmoUserId('');
-    setDateFrom('');
-    setDateTo('');
-    setDirection('all');
-    setDetectedLanguage('all');
-    setTagId('');
-    setPage(1);
-  };
-
   return (
     <div className="ui-page">
       {/* Page Header */}
@@ -200,40 +229,19 @@ export default function TranscriptionPage() {
         </div>
       </header>
 
-      {/* Clean Filter Card */}
-      <div className="ui-card px-4 py-3 flex flex-wrap items-center gap-2.5">
-        <form onSubmit={applySearch} className="relative flex-1 min-w-[220px] max-w-sm">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder={isUz ? 'Telefon, menejer yoki matn...' : 'Телефон, менеджер или текст...'}
-            className="ui-control w-full h-9 pl-9 pr-8 text-[13px] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
-          {searchInput && (
-            <button
-              type="button"
-              onClick={() => {
-                setSearchInput('');
-                setAppliedSearch('');
-                setPage(1);
-              }}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-              aria-label={isUz ? 'Tozalash' : 'Очистить'}
-            >
-              <X size={14} />
-            </button>
-          )}
-        </form>
-
+      {/* Unified FilterBar with call-specific filters */}
+      <FilterBar
+        showStatus={false}
+        showTags={false}
+        isExtraDirty={isExtraDirty}
+        onApplyExtra={handleApplyExtra}
+        onResetExtra={handleResetExtra}
+      >
         <select
-          value={statusFilter}
-          onChange={(e) => {
-            setStatusFilter(e.target.value);
-            setPage(1);
-          }}
-          className="ui-control h-9 px-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+          value={draftStatus}
+          onChange={(e) => setDraftStatus(e.target.value)}
+          aria-label={isUz ? 'Holat' : 'Статус'}
+          className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
         >
           <option value="all">{isUz ? 'Barcha holatlar' : 'Все статусы'}</option>
           <option value="completed">{isUz ? 'Tayyor' : 'Готово'}</option>
@@ -244,30 +252,10 @@ export default function TranscriptionPage() {
         </select>
 
         <select
-          value={amoUserId}
-          onChange={(e) => {
-            setAmoUserId(e.target.value);
-            setPage(1);
-          }}
-          aria-label={isUz ? 'Menejer' : 'Менеджер'}
-          className="ui-control h-9 px-3 text-[13px] max-w-[190px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-        >
-          <option value="">{isUz ? 'Barcha menejerlar' : 'Все менеджеры'}</option>
-          {managers.map((m) => (
-            <option key={m.id} value={String(m.id)}>
-              {m.name}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={direction}
-          onChange={(e) => {
-            setDirection(e.target.value);
-            setPage(1);
-          }}
+          value={draftDirection}
+          onChange={(e) => setDraftDirection(e.target.value)}
           aria-label={isUz ? "Yo'nalish" : 'Направление'}
-          className="ui-control h-9 px-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+          className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
         >
           <option value="all">{isUz ? "Barcha qo'ng'iroqlar" : 'Все направления'}</option>
           <option value="in">{isUz ? 'Kiruvchi' : 'Входящие'}</option>
@@ -275,13 +263,10 @@ export default function TranscriptionPage() {
         </select>
 
         <select
-          value={detectedLanguage}
-          onChange={(e) => {
-            setDetectedLanguage(e.target.value);
-            setPage(1);
-          }}
+          value={draftLanguage}
+          onChange={(e) => setDraftLanguage(e.target.value)}
           aria-label={isUz ? 'Til' : 'Язык'}
-          className="ui-control h-9 px-3 text-[13px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+          className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
         >
           <option value="all">{isUz ? 'Barcha tillar' : 'Все языки'}</option>
           <option value="ru">RU</option>
@@ -291,13 +276,10 @@ export default function TranscriptionPage() {
 
         {speechTags.length > 0 && (
           <select
-            value={tagId}
-            onChange={(e) => {
-              setTagId(e.target.value);
-              setPage(1);
-            }}
+            value={draftTagId}
+            onChange={(e) => setDraftTagId(e.target.value)}
             aria-label={isUz ? "Lug'at tegi" : 'Тег словаря'}
-            className="ui-control h-9 px-3 text-[13px] max-w-[190px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+            className="ui-control px-3 max-w-[190px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
           >
             <option value="">{isUz ? 'Barcha teglar' : 'Все теги'}</option>
             {speechTags.map((st) => (
@@ -308,41 +290,33 @@ export default function TranscriptionPage() {
           </select>
         )}
 
-        <div className="flex items-center gap-1.5">
+        <div className="relative min-w-[220px] max-w-xs">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
-            type="date"
-            value={dateFrom}
-            onChange={(e) => {
-              setDateFrom(e.target.value);
-              setPage(1);
+            type="text"
+            value={draftSearch}
+            onChange={(e) => setDraftSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                applyFilters();
+                handleApplyExtra();
+              }
             }}
-            title={isUz ? 'Dan' : 'С даты'}
-            aria-label={isUz ? 'Dan' : 'С даты'}
-            className="ui-control h-9 px-2.5 text-[13px] tabular-nums focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            placeholder={isUz ? 'Telefon, menejer yoki matn...' : 'Телефон, менеджер или текст...'}
+            className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
           />
-          <span className="text-slate-400 text-xs">—</span>
-          <input
-            type="date"
-            value={dateTo}
-            onChange={(e) => {
-              setDateTo(e.target.value);
-              setPage(1);
-            }}
-            title={isUz ? 'Gacha' : 'По дату'}
-            aria-label={isUz ? 'Gacha' : 'По дату'}
-            className="ui-control h-9 px-2.5 text-[13px] tabular-nums focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
+          {draftSearch && (
+            <button
+              type="button"
+              onClick={() => setDraftSearch('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+              aria-label={isUz ? 'Tozalash' : 'Очистить'}
+            >
+              <X size={14} />
+            </button>
+          )}
         </div>
-
-        <button
-          type="button"
-          onClick={resetFilters}
-          className="h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-600 dark:text-slate-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <RotateCcw size={14} />
-          <span>{isUz ? 'Tozalash' : 'Сброс'}</span>
-        </button>
-      </div>
+      </FilterBar>
 
       {/* Transcripts Feed inside clean ui-card */}
       <section className="ui-card overflow-hidden">

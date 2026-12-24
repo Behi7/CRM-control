@@ -50,6 +50,24 @@ def _resolve_required_account_id(user: dict, account_id: Optional[int]) -> int:
     return target
 
 
+def _parse_multi_int_query(values: Optional[List[str]]) -> Optional[List[int]]:
+    if not values:
+        return None
+    out: List[int] = []
+    seen: set[int] = set()
+    for v in values:
+        if not v:
+            continue
+        for token in str(v).split(","):
+            t = token.strip()
+            if t.isdigit():
+                val = int(t)
+                if val not in seen:
+                    seen.add(val)
+                    out.append(val)
+    return out or None
+
+
 @router.get("/transcription/calls", response_model=CallTranscriptListResponseDto)
 async def list_transcription_calls(
     account_id: Optional[int] = Query(None),
@@ -58,6 +76,10 @@ async def list_transcription_calls(
     search: Optional[str] = Query(None),
     amo_user_id: Optional[int] = Query(None),
     amoUserId: Optional[int] = Query(None),
+    manager_ids: Optional[List[str]] = Query(None),
+    managerIds: Optional[List[str]] = Query(None),
+    pipeline_ids: Optional[List[str]] = Query(None),
+    pipelineIds: Optional[List[str]] = Query(None),
     date_from: Optional[str] = Query(None),
     dateFrom: Optional[str] = Query(None),
     date_to: Optional[str] = Query(None),
@@ -75,6 +97,8 @@ async def list_transcription_calls(
 ):
     eff_account_id = account_id if account_id is not None else accountId
     eff_amo_user_id = amo_user_id if amo_user_id is not None else amoUserId
+    eff_manager_ids = _parse_multi_int_query((manager_ids or []) + (managerIds or []))
+    eff_pipeline_ids = _parse_multi_int_query((pipeline_ids or []) + (pipelineIds or []))
     eff_date_from = date_from if date_from is not None else dateFrom
     eff_date_to = date_to if date_to is not None else dateTo
     eff_lang = detected_language if detected_language is not None else detectedLanguage
@@ -92,6 +116,8 @@ async def list_transcription_calls(
         status=status,
         search=search,
         amo_user_id=eff_amo_user_id,
+        manager_ids=eff_manager_ids,
+        pipeline_ids=eff_pipeline_ids,
         date_from=eff_date_from,
         date_to=eff_date_to,
         direction=direction,

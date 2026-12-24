@@ -873,6 +873,8 @@ async def list_transcripts(
     status: Optional[str] = None,
     search: Optional[str] = None,
     amo_user_id: Optional[int] = None,
+    manager_ids: Optional[List[int]] = None,
+    pipeline_ids: Optional[List[int]] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     direction: Optional[str] = None,
@@ -887,8 +889,12 @@ async def list_transcripts(
         filters.append(CallTranscript.account_id == account_id)
     if status and status != "all":
         filters.append(CallTranscript.status == status)
-    if amo_user_id is not None:
+    if manager_ids:
+        filters.append(QcCallEvaluation.amo_user_id.in_(manager_ids))
+    elif amo_user_id is not None:
         filters.append(QcCallEvaluation.amo_user_id == amo_user_id)
+    if pipeline_ids:
+        filters.append(QcCallEvaluation.pipeline_id.in_(pipeline_ids))
     d_from = _parse_date_param(date_from, is_end=False)
     if d_from:
         filters.append(func.coalesce(QcCallEvaluation.call_date, CallTranscript.created_at) >= d_from)

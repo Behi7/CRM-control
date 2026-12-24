@@ -128,6 +128,8 @@ export interface ListTranscriptsParams {
   status?: string;
   search?: string;
   amoUserId?: number;
+  managerIds?: number[];
+  pipelineIds?: number[];
   dateFrom?: string;
   dateTo?: string;
   direction?: string;
@@ -144,6 +146,12 @@ export const transcriptionApi = {
     if (params.status && params.status !== 'all') query.set('status', params.status);
     if (params.search && params.search.trim()) query.set('search', params.search.trim());
     if (params.amoUserId !== undefined) query.set('amo_user_id', String(params.amoUserId));
+    if (params.managerIds && params.managerIds.length > 0) {
+      query.set('manager_ids', params.managerIds.join(','));
+    }
+    if (params.pipelineIds && params.pipelineIds.length > 0) {
+      query.set('pipeline_ids', params.pipelineIds.join(','));
+    }
     if (params.dateFrom) query.set('date_from', params.dateFrom);
     if (params.dateTo) query.set('date_to', params.dateTo);
     if (params.direction && params.direction !== 'all') query.set('direction', params.direction);

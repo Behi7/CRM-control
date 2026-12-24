@@ -1048,6 +1048,46 @@ async def _should_skip_auto_delivery(
 # Rendering & Sending Orchestration
 # =====================================================================
 
+def _format_speech_caption_line(speech_metrics: Any, lang: str) -> Optional[str]:
+    """Formats a compact RU/UZ speech metrics caption line, skipping null values."""
+    if not isinstance(speech_metrics, dict):
+        return None
+    sample_count = int(speech_metrics.get("sampleCount") or 0)
+    if sample_count <= 0:
+        return None
+
+    is_uz = lang == "uz"
+    parts: List[str] = []
+
+    talk_mgr = speech_metrics.get("avgTalkRatioManager")
+    talk_cli = speech_metrics.get("avgTalkRatioClient")
+    if talk_mgr is not None and talk_cli is not None:
+        m_pct = int(round(float(talk_mgr) * 100))
+        c_pct = int(round(float(talk_cli) * 100))
+        parts.append(f"M {m_pct}% / K {c_pct}%" if is_uz else f"М {m_pct}% / К {c_pct}%")
+    elif talk_mgr is not None:
+        m_pct = int(round(float(talk_mgr) * 100))
+        parts.append(f"M {m_pct}%" if is_uz else f"М {m_pct}%")
+    elif talk_cli is not None:
+        c_pct = int(round(float(talk_cli) * 100))
+        parts.append(f"K {c_pct}%" if is_uz else f"К {c_pct}%")
+
+    silence = speech_metrics.get("avgSilenceRatio")
+    if silence is not None:
+        s_pct = int(round(float(silence) * 100))
+        parts.append(f"sukut {s_pct}%" if is_uz else f"тишина {s_pct}%")
+
+    overlaps = speech_metrics.get("avgOverlapCount")
+    if overlaps is not None:
+        ov_val = float(overlaps)
+        parts.append(f"bo'lish {ov_val:.1f}" if is_uz else f"перебив. {ov_val:.1f}")
+
+    if not parts:
+        return None
+    prefix = f"Nutq (n={sample_count}): " if is_uz else f"Речь (n={sample_count}): "
+    return prefix + " · ".join(parts)
+
+
 async def _send_cards_to_topic(
     token: str,
     topic: TgTopic,
@@ -1122,6 +1162,9 @@ async def send_manager_report_and_log(
             return {"ok": False, "status": "skipped", "cardsCount": 0, "error": "Нет включённых секций для карточек"}
 
         caption = f"{mgr_name} · {period_label}"
+        speech_line = _format_speech_caption_line((mgr_data.get("calls") or {}).get("speechMetrics"), lang)
+        if speech_line:
+            caption = f"{caption}\n{speech_line}"
         await _send_cards_to_topic(token, topic, cards, caption)
         log_row = TgDeliveryLog(
             account_id=account_id,

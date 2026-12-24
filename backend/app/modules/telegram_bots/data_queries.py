@@ -27,6 +27,7 @@ from app.models.models import (
     QcRule,
     QcSettings,
 )
+from app.modules.transcription.service import fetch_aggregated_speech_metrics_by_manager
 
 
 async def _resolve_account_capabilities(
@@ -350,6 +351,9 @@ async def fetch_managers_report_data(
         .group_by(QcCallEvaluation.amo_user_id)
     )
     calls_map = {r.amo_user_id: r for r in (await db.execute(calls_stmt)).all()}
+    speech_by_mgr, _ = await fetch_aggregated_speech_metrics_by_manager(
+        db, call_conditions, include_overall=False
+    )
 
     # 6. QC rules compliance + team average + top mistakes
     mgr_rules_map: Dict[int, List[Dict[str, Any]]] = {}
@@ -614,6 +618,27 @@ async def fetch_managers_report_data(
                 "managerFaultCount": int(ar.manager_fault_count or 0) if ar else 0,
             }
 
+        mgr_calls_dict: Dict[str, Any] = {
+            "totalCalls": tot_c,
+            "inboundCalls": int(cr.inbound_calls or 0) if cr else 0,
+            "outboundCalls": int(cr.outbound_calls or 0) if cr else 0,
+            "missedCalls": int(cr.missed_calls or 0) if cr else 0,
+            "answeredCalls": int(cr.answered_calls or 0) if cr else 0,
+            "totalDurationSec": int(cr.total_duration_sec or 0) if cr else 0,
+            "avgDurationSec": int(cr.avg_duration_sec or 0) if cr else 0,
+            "answeredAvgDurationSec": int(cr.answered_avg_duration_sec or 0) if cr else 0,
+            "analyzedCalls": analyzed_c,
+            "avgScore": avg_sc,
+            "lowScoreCalls": low_c,
+            "highScoreCalls": high_c,
+            "compliancePercent": round((high_c / analyzed_c) * 100, 1) if analyzed_c > 0 else 0.0,
+            "rulesCompliance": mgr_rules_map.get(u.id, []) if qc_available else [],
+            "topMistakes": top_mistakes_map.get(u.id, []) if qc_available else [],
+        }
+        mgr_sm = speech_by_mgr.get(u.id)
+        if mgr_sm and int(mgr_sm.get("sampleCount") or 0) > 0:
+            mgr_calls_dict["speechMetrics"] = mgr_sm
+
         managers_out.append(
             {
                 "managerId": u.id,
@@ -639,23 +664,7 @@ async def fetch_managers_report_data(
                 "tasksOverdue": int(tr.tasks_overdue or 0) if tr else 0,
                 "stageSkipsCount": skips_map.get(u.id, 0),
                 "fieldsFillPercent": round((filled_l / tot_l) * 100, 1) if tot_l > 0 else 0.0,
-                "calls": {
-                    "totalCalls": tot_c,
-                    "inboundCalls": int(cr.inbound_calls or 0) if cr else 0,
-                    "outboundCalls": int(cr.outbound_calls or 0) if cr else 0,
-                    "missedCalls": int(cr.missed_calls or 0) if cr else 0,
-                    "answeredCalls": int(cr.answered_calls or 0) if cr else 0,
-                    "totalDurationSec": int(cr.total_duration_sec or 0) if cr else 0,
-                    "avgDurationSec": int(cr.avg_duration_sec or 0) if cr else 0,
-                    "answeredAvgDurationSec": int(cr.answered_avg_duration_sec or 0) if cr else 0,
-                    "analyzedCalls": analyzed_c,
-                    "avgScore": avg_sc,
-                    "lowScoreCalls": low_c,
-                    "highScoreCalls": high_c,
-                    "compliancePercent": round((high_c / analyzed_c) * 100, 1) if analyzed_c > 0 else 0.0,
-                    "rulesCompliance": mgr_rules_map.get(u.id, []) if qc_available else [],
-                    "topMistakes": top_mistakes_map.get(u.id, []) if qc_available else [],
-                },
+                "calls": mgr_calls_dict,
                 "anomalies": anomalies_dto,
                 "hasTeamAvg": has_team_avg,
             }
