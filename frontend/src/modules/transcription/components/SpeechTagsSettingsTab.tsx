@@ -16,7 +16,7 @@ import {
   transcriptionApi,
   type SpeechTag,
   type SpeechTagPayload,
-} from '../../transcription/api/transcriptionApi';
+} from '../api/transcriptionApi';
 
 interface SpeechTagsSettingsTabProps {
   accountId: number;
@@ -97,8 +97,6 @@ export default function SpeechTagsSettingsTab({ accountId }: SpeechTagsSettingsT
   const invalidateTags = () => {
     qc.invalidateQueries({ queryKey: ['speech-tags', accountId] });
     qc.invalidateQueries({ queryKey: ['transcription-calls', accountId] });
-    qc.invalidateQueries({ queryKey: ['qc-calls', accountId] });
-    qc.invalidateQueries({ queryKey: ['qc-stats', accountId] });
   };
 
   const createMut = useMutation({
@@ -137,7 +135,6 @@ export default function SpeechTagsSettingsTab({ accountId }: SpeechTagsSettingsT
     mutationFn: () => transcriptionApi.retagTranscripts(accountId),
     onSuccess: (res) => {
       invalidateTags();
-      qc.invalidateQueries({ queryKey: ['qc-calls', accountId] });
       setNotice({
         type: 'ok',
         text: isUz

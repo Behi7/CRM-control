@@ -19,7 +19,7 @@ from app.core.cache import cache_get_json, cache_set_json
 from app.core.database import AsyncSessionLocal
 from app.models import (
     Account, Lead, Pipeline, AmoUser, LeadTag,
-    QcSettings, QcRule, QcCallEvaluation, CallTranscript, CallTranscriptTag,
+    QcSettings, QcRule, QcCallEvaluation, CallTranscript,
 )
 from app.core.security import decrypt_token
 from app.modules.quality_control.schemas import (
@@ -28,12 +28,10 @@ from app.modules.quality_control.schemas import (
     QcStatsDto,
 )
 from app.modules.transcription.service import (
-    build_call_transcript_join,
     fetch_aggregated_speech_metrics_by_manager,
     fetch_transcript_meta_by_call_ids,
 )
 from app.modules.transcription.settings import parse_transcription_settings
-from app.modules.transcription.tagging import fetch_matched_tags_by_transcript_ids
 
 logger = logging.getLogger("QCService")
 
@@ -1649,7 +1647,6 @@ async def fetch_qc_calls(
     status: Optional[str] = None,
     deal_status: Optional[str] = None,
     tags: Optional[str] = None,
-    dict_tag_ids: Optional[str] = None,
     search: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
@@ -1714,22 +1711,6 @@ async def fetch_qc_calls(
         stmt = stmt.where(Lead.id.in_(tag_subq))
         count_stmt = count_stmt.where(Lead.id.in_(tag_subq))
 
-    dt_ids = parse_ids_list(dict_tag_ids)
-    if dt_ids:
-        dict_tag_exists = (
-            select(1)
-            .select_from(CallTranscript)
-            .join(CallTranscriptTag, CallTranscriptTag.transcript_id == CallTranscript.id)
-            .where(
-                build_call_transcript_join(),
-                CallTranscriptTag.account_id == account_id,
-                CallTranscriptTag.tag_id.in_(dt_ids),
-            )
-            .exists()
-        )
-        stmt = stmt.where(dict_tag_exists)
-        count_stmt = count_stmt.where(dict_tag_exists)
-
     if search and search.strip():
         s_term = f"%{search.strip()}%"
         stmt = stmt.where(or_(QcCallEvaluation.phone.ilike(s_term), Lead.name.ilike(s_term)))
@@ -1752,8 +1733,6 @@ async def fetch_qc_calls(
 
     call_refs = [(call.id, call.account_id, call.external_call_id) for call, _, _, _ in rows]
     tr_meta_map = await fetch_transcript_meta_by_call_ids(db, call_refs)
-    tr_ids = [m["transcriptId"] for m in tr_meta_map.values() if m.get("transcriptId") is not None]
-    tags_map = await fetch_matched_tags_by_transcript_ids(db, tr_ids)
 
     items = []
     for call, lead_name, pipeline_name, manager_name in rows:
@@ -1785,7 +1764,6 @@ async def fetch_qc_calls(
                 sourceMode=call.source_mode or "audio",
                 transcriptId=eff_tr_id,
                 speechMetrics=tr_meta.get("speechMetrics"),
-                matchedTags=tags_map.get(eff_tr_id, []) if eff_tr_id is not None else [],
             )
         )
 
@@ -1825,11 +1803,6 @@ async def fetch_qc_call_detail(
     )
     tr_meta = tr_meta_map.get(call.id) or {}
     eff_tr_id = call.transcript_id or tr_meta.get("transcriptId")
-    tags_map = (
-        await fetch_matched_tags_by_transcript_ids(db, [eff_tr_id])
-        if eff_tr_id is not None
-        else {}
-    )
     return CallEvaluationDetailDto(
         id=call.id,
         externalCallId=call.external_call_id,
@@ -1857,7 +1830,6 @@ async def fetch_qc_call_detail(
         sourceMode=call.source_mode or "audio",
         transcriptId=eff_tr_id,
         speechMetrics=tr_meta.get("speechMetrics"),
-        matchedTags=tags_map.get(eff_tr_id, []) if eff_tr_id is not None else [],
     )
 
 

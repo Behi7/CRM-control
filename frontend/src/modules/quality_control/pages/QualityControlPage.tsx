@@ -11,27 +11,22 @@ import {
   PhoneCall,
   ArrowLeft,
   Hexagon,
-  BookText,
 } from 'lucide-react';
 import { qcApi } from '../api/qcApi';
-import { transcriptionApi } from '../../transcription/api/transcriptionApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
-import MultiSelectDropdown from '../../../shared/components/MultiSelectDropdown';
 import QcManagerCards from '../components/QcManagerCards';
 import CallsTable from '../components/CallsTable';
 import CallDetailModal from '../components/CallDetailModal';
 import ManagerRulesRadarModal from '../components/ManagerRulesRadarModal';
-import SpeechTagsModal from '../components/SpeechTagsModal';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 
 export default function QualityControlPage() {
-  const { lang, t } = useLanguage();
-  const isUz = lang === 'uz';
+  const { t } = useLanguage();
   const params = useParams<{ accountId?: string }>();
 
   const {
@@ -67,14 +62,10 @@ export default function QualityControlPage() {
   const [draftSearch, setDraftSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
 
-  const [draftDictTagIds, setDraftDictTagIds] = useState<number[]>([]);
-  const [appliedDictTagIds, setAppliedDictTagIds] = useState<number[]>([]);
-
   const [page, setPage] = useState(1);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
   const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
   const [radarManagerIndex, setRadarManagerIndex] = useState<number | null>(null);
-  const [dictModalOpen, setDictModalOpen] = useState(false);
   const prevAccountRef = useRef<number>(accountId);
 
   useEffect(() => {
@@ -84,38 +75,18 @@ export default function QualityControlPage() {
       setSelectedCallId(null);
       setSelectedManagerId(null);
       setRadarManagerIndex(null);
-      setDictModalOpen(false);
-      setDraftDictTagIds([]);
-      setAppliedDictTagIds([]);
     }
   }, [accountId]);
-
-  const dictTagsQuery = useQuery({
-    queryKey: ['speech-tags', accountId],
-    queryFn: () => transcriptionApi.listSpeechTags(accountId),
-    enabled: !!accountId && !isQcDisabled,
-    staleTime: 60_000,
-  });
-  const dictTagOptions = (dictTagsQuery.data || []).map((st) => ({
-    id: st.id,
-    name: st.name,
-  }));
-
-  const isDictTagsDirty =
-    draftDictTagIds.length !== appliedDictTagIds.length ||
-    draftDictTagIds.some((id, idx) => id !== appliedDictTagIds[idx]);
 
   const isExtraDirty =
     draftScoreFilter !== appliedScoreFilter ||
     draftStatusFilter !== appliedStatusFilter ||
-    draftSearch !== appliedSearch ||
-    isDictTagsDirty;
+    draftSearch !== appliedSearch;
 
   const handleApplyExtra = () => {
     setAppliedScoreFilter(draftScoreFilter);
     setAppliedStatusFilter(draftStatusFilter);
     setAppliedSearch(draftSearch);
-    setAppliedDictTagIds(draftDictTagIds);
     setPage(1);
   };
 
@@ -126,8 +97,6 @@ export default function QualityControlPage() {
     setAppliedStatusFilter('completed');
     setDraftSearch('');
     setAppliedSearch('');
-    setDraftDictTagIds([]);
-    setAppliedDictTagIds([]);
     setSelectedManagerId(null);
     setPage(1);
   };
@@ -177,7 +146,6 @@ export default function QualityControlPage() {
       applied.pipelineId,
       applied.managerIds,
       applied.tagIds,
-      appliedDictTagIds,
       applied.status,
       applied.dateFrom,
       applied.dateTo,
@@ -192,7 +160,6 @@ export default function QualityControlPage() {
         pipelineId: applied.pipelineId || undefined,
         managers: effectiveManagerIds,
         tags: applied.tagIds.length > 0 ? applied.tagIds : undefined,
-        dictTagIds: appliedDictTagIds.length > 0 ? appliedDictTagIds : undefined,
         dealStatus: applied.status !== 'all' ? applied.status : undefined,
         dateFrom: applied.dateFrom || undefined,
         dateTo: applied.dateTo || undefined,
@@ -266,15 +233,6 @@ export default function QualityControlPage() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setDictModalOpen(true)}
-            className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
-          >
-            <BookText size={15} className="text-slate-500 dark:text-slate-400" />
-            <span>{isUz ? "Iboralar lug'ati" : 'Словарь фраз'}</span>
-          </button>
-
           {managers.length > 0 && (
             <button
               type="button"
@@ -319,18 +277,6 @@ export default function QualityControlPage() {
           <option value="pending">{t('qc_call_status_pending')}</option>
           <option value="all">{t('qc_call_status_all')}</option>
         </select>
-
-        {/* Dictionary speech tags multi-select */}
-        {dictTagOptions.length > 0 && (
-          <MultiSelectDropdown
-            label={isUz ? "Iboralar lug'ati" : 'Словарь фраз'}
-            placeholder={isUz ? "Iboralar lug'ati" : 'Словарь фраз'}
-            options={dictTagOptions}
-            selectedIds={draftDictTagIds}
-            icon={<BookText size={14} />}
-            onChange={(nextIds) => setDraftDictTagIds(nextIds)}
-          />
-        )}
 
         {/* Search input by phone or lead */}
         <div className="relative min-w-[220px] max-w-xs">
@@ -480,14 +426,6 @@ export default function QualityControlPage() {
           managers={managers}
           initialManagerIndex={radarManagerIndex}
           onClose={() => setRadarManagerIndex(null)}
-        />
-      )}
-
-      {/* Dictionary Speech Tags Modal */}
-      {dictModalOpen && (
-        <SpeechTagsModal
-          accountId={accountId}
-          onClose={() => setDictModalOpen(false)}
         />
       )}
     </div>

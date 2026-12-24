@@ -43,8 +43,8 @@ export default function SpeechTagsModal({ accountId, onClose }: SpeechTagsModalP
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
                   {isUz
-                    ? "AI token sarflamasdan tez ishlaydi — Sifat nazorati va Transkriptlarda qo'ng'iroqlarni belgilaydi"
-                    : 'Работает мгновенно без расхода AI-токенов и фильтрует звонки в КК и Транскриптах'}
+                    ? "AI token sarflamasdan tez ishlaydi — Transkriptlarda qo'ng'iroqlarni belgilaydi"
+                    : 'Работает мгновенно без расхода AI-токенов и фильтрует звонки в Транскриптах'}
                 </p>
               </div>
             </div>

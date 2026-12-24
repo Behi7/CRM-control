@@ -18,7 +18,7 @@ import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
-import SpeechTagsModal from '../../quality_control/components/SpeechTagsModal';
+import SpeechTagsModal from '../components/SpeechTagsModal';
 import { transcriptionApi } from '../api/transcriptionApi';
 import TranscriptsTable from '../components/TranscriptsTable';
 import TranscriptViewer from '../components/TranscriptViewer';

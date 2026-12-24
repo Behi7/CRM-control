@@ -2,7 +2,7 @@ from typing import Optional, List, Any, Dict
 from pydantic import BaseModel
 from datetime import datetime
 
-from app.modules.transcription.schemas import AggregatedSpeechMetricsDto, MatchedSpeechTagDto
+from app.modules.transcription.schemas import AggregatedSpeechMetricsDto
 
 class QcSettingsDto(BaseModel):
     accountId: int
@@ -77,7 +77,6 @@ class CallEvaluationItemDto(BaseModel):
     sourceMode: str = "audio"
     transcriptId: Optional[int] = None
     speechMetrics: Optional[Dict[str, Any]] = None
-    matchedTags: List[MatchedSpeechTagDto] = []
 
 class CallEvaluationDetailDto(CallEvaluationItemDto):
     transcript: Optional[str] = None

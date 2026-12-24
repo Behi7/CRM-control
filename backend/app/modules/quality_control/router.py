@@ -462,20 +462,6 @@ async def delete_qc_rule(
 # 3. CALLS FEED & EVALUATIONS
 # ==========================================
 
-def _flatten_ids_csv(values: Optional[List[str]]) -> Optional[str]:
-    if not values:
-        return None
-    parts: List[str] = []
-    for v in values:
-        if not v:
-            continue
-        for token in str(v).split(","):
-            t = token.strip()
-            if t.isdigit():
-                parts.append(t)
-    return ",".join(parts) if parts else None
-
-
 @router.get("/accounts/{account_id}/qc/calls")
 async def list_qc_calls(
     account_id: int,
@@ -488,8 +474,6 @@ async def list_qc_calls(
     status: Optional[str] = Query(default=None),
     dealStatus: Optional[str] = Query(default=None),
     tags: Optional[str] = Query(default=None),
-    dict_tag_ids: Optional[List[str]] = Query(default=None),
-    dictTagIds: Optional[List[str]] = Query(default=None),
     search: Optional[str] = Query(default=None),
     dateFrom: Optional[str] = Query(default=None),
     dateTo: Optional[str] = Query(default=None),
@@ -498,8 +482,6 @@ async def list_qc_calls(
 ):
     check_account_access(user, account_id)
     await require_module_access_async(db, account_id, user, "qc")
-
-    eff_dict_tags = _flatten_ids_csv((dict_tag_ids or []) + (dictTagIds or []))
 
     # Свежие звонки автоматически квалифицируются фоновым воркером qc_background_worker
     return await fetch_qc_calls(
@@ -514,7 +496,6 @@ async def list_qc_calls(
         status=status,
         deal_status=dealStatus,
         tags=tags,
-        dict_tag_ids=eff_dict_tags,
         search=search,
         date_from=dateFrom,
         date_to=dateTo,

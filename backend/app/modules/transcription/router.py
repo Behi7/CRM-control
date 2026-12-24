@@ -53,13 +53,7 @@ def _resolve_required_account_id(user: dict, account_id: Optional[int]) -> int:
 async def _require_tags_access(session: AsyncSession, account_id: int, user: dict) -> None:
     if user.get("role") != "admin" and user.get("accountId") != account_id:
         raise HTTPException(status_code=403, detail="Access denied to this account")
-    try:
-        await require_module_access_async(session, account_id, user, "transcription")
-        return
-    except HTTPException as exc:
-        if exc.status_code != 403:
-            raise
-    await require_module_access_async(session, account_id, user, "qc")
+    await require_module_access_async(session, account_id, user, "transcription")
 
 
 def _parse_multi_int_query(values: Optional[List[str]]) -> Optional[List[int]]:

@@ -177,32 +177,6 @@ export default function CallsTable({ calls, onOpenDetail }: CallsTableProps) {
                         {getSkippedBadgeLabel(call)}
                       </span>
                     )}
-                    {call.matchedTags && call.matchedTags.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1">
-                        {call.matchedTags.slice(0, 3).map((tag) => (
-                          <span
-                            key={tag.tagId}
-                            title={
-                              tag.matchedPhrases?.length
-                                ? `${tag.name}: ${tag.matchedPhrases.join(', ')}`
-                                : tag.name
-                            }
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 max-w-[130px]"
-                          >
-                            <span
-                              className="w-1.5 h-1.5 rounded-full shrink-0"
-                              style={{ backgroundColor: tag.color || '#6366f1' }}
-                            />
-                            <span className="truncate">{tag.name}</span>
-                          </span>
-                        ))}
-                        {call.matchedTags.length > 3 && (
-                          <span className="text-[11px] text-slate-400 tabular-nums">
-                            +{call.matchedTags.length - 3}
-                          </span>
-                        )}
-                      </div>
-                    )}
                   </div>
                 </td>
 
