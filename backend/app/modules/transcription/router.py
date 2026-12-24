@@ -50,6 +50,18 @@ def _resolve_required_account_id(user: dict, account_id: Optional[int]) -> int:
     return target
 
 
+async def _require_tags_access(session: AsyncSession, account_id: int, user: dict) -> None:
+    if user.get("role") != "admin" and user.get("accountId") != account_id:
+        raise HTTPException(status_code=403, detail="Access denied to this account")
+    try:
+        await require_module_access_async(session, account_id, user, "transcription")
+        return
+    except HTTPException as exc:
+        if exc.status_code != 403:
+            raise
+    await require_module_access_async(session, account_id, user, "qc")
+
+
 def _parse_multi_int_query(values: Optional[List[str]]) -> Optional[List[int]]:
     if not values:
         return None
@@ -190,7 +202,7 @@ async def list_transcription_tags_endpoint(
     user: dict = Depends(get_current_user),
 ):
     target_account_id = _resolve_required_account_id(user, account_id if account_id is not None else accountId)
-    await require_module_access_async(session, target_account_id, user, "transcription")
+    await _require_tags_access(session, target_account_id, user)
     items = await list_speech_tags(session, target_account_id)
     return [SpeechTagDto(**item) for item in items]
 
@@ -203,10 +215,8 @@ async def create_transcription_tag_endpoint(
     session: AsyncSession = Depends(get_db),
     user: dict = Depends(get_current_user),
 ):
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admin can manage speech tags")
     target_account_id = _resolve_required_account_id(user, account_id if account_id is not None else accountId)
-    await require_module_access_async(session, target_account_id, user, "transcription")
+    await _require_tags_access(session, target_account_id, user)
     item = await create_speech_tag(
         session,
         target_account_id,
@@ -230,10 +240,8 @@ async def update_transcription_tag_endpoint(
     session: AsyncSession = Depends(get_db),
     user: dict = Depends(get_current_user),
 ):
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admin can manage speech tags")
     target_account_id = _resolve_required_account_id(user, account_id if account_id is not None else accountId)
-    await require_module_access_async(session, target_account_id, user, "transcription")
+    await _require_tags_access(session, target_account_id, user)
     item = await update_speech_tag(
         session,
         target_account_id,
@@ -257,10 +265,8 @@ async def delete_transcription_tag_endpoint(
     session: AsyncSession = Depends(get_db),
     user: dict = Depends(get_current_user),
 ):
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admin can manage speech tags")
     target_account_id = _resolve_required_account_id(user, account_id if account_id is not None else accountId)
-    await require_module_access_async(session, target_account_id, user, "transcription")
+    await _require_tags_access(session, target_account_id, user)
     await delete_speech_tag(session, target_account_id, tag_id)
     return {"ok": True}
 
@@ -272,9 +278,7 @@ async def retag_transcription_tags_endpoint(
     session: AsyncSession = Depends(get_db),
     user: dict = Depends(get_current_user),
 ):
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admin can retag calls")
     target_account_id = _resolve_required_account_id(user, account_id if account_id is not None else accountId)
-    await require_module_access_async(session, target_account_id, user, "transcription")
+    await _require_tags_access(session, target_account_id, user)
     stats = await retag_account_transcripts(session, target_account_id)
     return {"ok": True, **stats}

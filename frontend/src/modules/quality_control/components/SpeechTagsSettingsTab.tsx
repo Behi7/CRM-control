@@ -97,6 +97,8 @@ export default function SpeechTagsSettingsTab({ accountId }: SpeechTagsSettingsT
   const invalidateTags = () => {
     qc.invalidateQueries({ queryKey: ['speech-tags', accountId] });
     qc.invalidateQueries({ queryKey: ['transcription-calls', accountId] });
+    qc.invalidateQueries({ queryKey: ['qc-calls', accountId] });
+    qc.invalidateQueries({ queryKey: ['qc-stats', accountId] });
   };
 
   const createMut = useMutation({

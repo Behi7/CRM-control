@@ -1,7 +1,6 @@
-import { BookText, FileCheck, GitBranch, Headphones, Info, Loader2, RotateCcw } from 'lucide-react';
+import { FileCheck, GitBranch, Headphones, Info, Loader2, RotateCcw } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
 import RulesSettingsTab from '@/modules/quality_control/components/RulesSettingsTab';
-import SpeechTagsSettingsTab from '@/modules/quality_control/components/SpeechTagsSettingsTab';
 import InputSourceToggle, { type InputSourceMode } from './InputSourceToggle';
 import ModuleStatusCard from './ModuleStatusCard';
 import ToggleSwitch from './ToggleSwitch';
@@ -10,8 +9,8 @@ import { DEFAULT_QC_SYSTEM_PROMPT, type VisibilityLevel } from './types';
 interface QcSettingsTabProps {
   accountId: number;
   baseModel: string;
-  subTab: 'settings' | 'rules' | 'dictionaries';
-  onSubTabChange: (tab: 'settings' | 'rules' | 'dictionaries') => void;
+  subTab: 'settings' | 'rules';
+  onSubTabChange: (tab: 'settings' | 'rules') => void;
   enabled: boolean;
   onToggleEnabled: () => void;
   visibility: VisibilityLevel;
@@ -108,18 +107,6 @@ export default function QcSettingsTab({
         >
           <FileCheck size={13} />
           <span>{t('ai_qc_subtab_rules')}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSubTabChange('dictionaries')}
-          className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-            subTab === 'dictionaries'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <BookText size={13} />
-          <span>{isUz ? "Lug'atlar" : 'Словари'}</span>
         </button>
       </div>
 
@@ -294,8 +281,6 @@ export default function QcSettingsTab({
             />
           </div>
         </div>
-      ) : subTab === 'dictionaries' ? (
-        <SpeechTagsSettingsTab accountId={accountId} />
       ) : pipelinesLoading ? (
         <div className="ui-card py-12 flex items-center justify-center gap-2 text-slate-400 text-xs">
           <Loader2 size={18} className="animate-spin text-indigo-600" />

@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
+  BookText,
   Captions,
   ChevronLeft,
   ChevronRight,
@@ -17,6 +18,7 @@ import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
+import SpeechTagsModal from '../../quality_control/components/SpeechTagsModal';
 import { transcriptionApi } from '../api/transcriptionApi';
 import TranscriptsTable from '../components/TranscriptsTable';
 import TranscriptViewer from '../components/TranscriptViewer';
@@ -54,12 +56,14 @@ export default function TranscriptionPage() {
 
   const [page, setPage] = useState<number>(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [dictModalOpen, setDictModalOpen] = useState(false);
   const prevAccountRef = useRef<number>(accountId);
 
   useEffect(() => {
     if (prevAccountRef.current !== accountId) {
       prevAccountRef.current = accountId;
       setSelectedId(null);
+      setDictModalOpen(false);
       setDraftTagId('');
       setAppliedTagId('');
       setPage(1);
@@ -227,6 +231,17 @@ export default function TranscriptionPage() {
               : 'Расшифровки звонков с аудиоплеером, поиском по тексту и балансом речи'}
           </p>
         </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setDictModalOpen(true)}
+            className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <BookText size={15} className="text-slate-500 dark:text-slate-400" />
+            <span>{isUz ? "Iboralar lug'ati" : 'Словарь фраз'}</span>
+          </button>
+        </div>
       </header>
 
       {/* Unified FilterBar with call-specific filters */}
@@ -278,10 +293,10 @@ export default function TranscriptionPage() {
           <select
             value={draftTagId}
             onChange={(e) => setDraftTagId(e.target.value)}
-            aria-label={isUz ? "Lug'at tegi" : 'Тег словаря'}
+            aria-label={isUz ? "Iboralar lug'ati" : 'Словарь фраз'}
             className="ui-control px-3 max-w-[190px] focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
           >
-            <option value="">{isUz ? 'Barcha teglar' : 'Все теги'}</option>
+            <option value="">{isUz ? "Iboralar lug'ati" : 'Словарь фраз'}</option>
             {speechTags.map((st) => (
               <option key={st.id} value={String(st.id)}>
                 {st.name}
@@ -377,6 +392,13 @@ export default function TranscriptionPage() {
           accountId={accountId}
           transcriptId={selectedId}
           onClose={() => setSelectedId(null)}
+        />
+      )}
+
+      {dictModalOpen && (
+        <SpeechTagsModal
+          accountId={accountId}
+          onClose={() => setDictModalOpen(false)}
         />
       )}
     </div>

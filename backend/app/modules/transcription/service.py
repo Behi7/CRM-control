@@ -57,6 +57,24 @@ _RETRYABLE_KEYWORDS = (
     "temporarily unavailable",
     "overloaded",
 )
+_OVERLOAD_KEYWORDS = (
+    "503",
+    "unavailable",
+    "high demand",
+    "overloaded",
+)
+
+
+def _is_overload_error(exc: Exception) -> bool:
+    """Returns True for temporary 503 / overload / high-demand errors eligible for reserve model fallback."""
+    status_code = getattr(exc, "status_code", None)
+    if status_code is None:
+        resp = getattr(exc, "response", None)
+        status_code = getattr(resp, "status_code", None)
+    if status_code == 503:
+        return True
+    msg = str(exc).lower()
+    return any(token in msg for token in _OVERLOAD_KEYWORDS)
 
 
 def _is_retryable_error(exc: Exception) -> bool:
@@ -477,27 +495,54 @@ async def process_transcript(
         diarization_enabled = (mode == "VERBATIM" and eff_dur <= cfg["max_diarization_sec"])
         diarization_skipped = (mode == "VERBATIM" and not diarization_enabled)
 
-        use_flash = "transcribe" not in selected_model.lower()
-        if use_flash:
-            raw_segments, detected_lang, model_used = await transcribe_with_flash(
-                api_key=api_key,
-                model=selected_model,
-                audio_bytes=audio_bytes,
-                mime=mime,
-                language_codes=lang_codes,
-                custom_vocabulary=vocab,
+        raw_reserve = str(cfg.get("retranscribe_model") or "").strip()
+        reserve_model = ""
+        if raw_reserve:
+            try:
+                reserve_model = normalize_gemini_model(raw_reserve)
+            except ValueError:
+                reserve_model = ""
+
+        async def _call_transcribe_model(target_model: str) -> Tuple[List[Dict[str, Any]], Optional[str], str, bool]:
+            is_flash = "transcribe" not in target_model.lower()
+            if is_flash:
+                segs, lang, used = await transcribe_with_flash(
+                    api_key=api_key,
+                    model=target_model,
+                    audio_bytes=audio_bytes,
+                    mime=mime,
+                    language_codes=lang_codes,
+                    custom_vocabulary=vocab,
+                )
+            else:
+                segs, lang, used = await transcribe_with_gemini_transcribe(
+                    api_key=api_key,
+                    model=target_model,
+                    audio_bytes=audio_bytes,
+                    mime=mime,
+                    mode=mode,
+                    language_codes=lang_codes,
+                    custom_vocabulary=vocab,
+                    diarization=diarization_enabled,
+                )
+            return segs, lang, used, is_flash
+
+        try:
+            raw_segments, detected_lang, model_used, use_flash = await _call_transcribe_model(selected_model)
+        except Exception as primary_exc:
+            can_fallback = (
+                model_override is None
+                and bool(reserve_model)
+                and reserve_model != selected_model
+                and _is_overload_error(primary_exc)
             )
-        else:
-            raw_segments, detected_lang, model_used = await transcribe_with_gemini_transcribe(
-                api_key=api_key,
-                model=selected_model,
-                audio_bytes=audio_bytes,
-                mime=mime,
-                mode=mode,
-                language_codes=lang_codes,
-                custom_vocabulary=vocab,
-                diarization=diarization_enabled,
+            if not can_fallback:
+                raise
+            logger.warning(
+                f"Transcription #{transcript_id}: primary model '{selected_model}' overloaded "
+                f"({primary_exc}); falling back to reserve model '{reserve_model}'"
             )
+            raw_segments, detected_lang, model_used, use_flash = await _call_transcribe_model(reserve_model)
 
         segments, speaker_map = map_speakers_to_roles(raw_segments, call_row["call_direction"])
         if not use_flash:

@@ -11,7 +11,7 @@ import {
   PhoneCall,
   ArrowLeft,
   Hexagon,
-  Bookmark,
+  BookText,
 } from 'lucide-react';
 import { qcApi } from '../api/qcApi';
 import { transcriptionApi } from '../../transcription/api/transcriptionApi';
@@ -26,6 +26,7 @@ import QcManagerCards from '../components/QcManagerCards';
 import CallsTable from '../components/CallsTable';
 import CallDetailModal from '../components/CallDetailModal';
 import ManagerRulesRadarModal from '../components/ManagerRulesRadarModal';
+import SpeechTagsModal from '../components/SpeechTagsModal';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 
 export default function QualityControlPage() {
@@ -73,6 +74,7 @@ export default function QualityControlPage() {
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
   const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
   const [radarManagerIndex, setRadarManagerIndex] = useState<number | null>(null);
+  const [dictModalOpen, setDictModalOpen] = useState(false);
   const prevAccountRef = useRef<number>(accountId);
 
   useEffect(() => {
@@ -82,6 +84,7 @@ export default function QualityControlPage() {
       setSelectedCallId(null);
       setSelectedManagerId(null);
       setRadarManagerIndex(null);
+      setDictModalOpen(false);
       setDraftDictTagIds([]);
       setAppliedDictTagIds([]);
     }
@@ -262,8 +265,17 @@ export default function QualityControlPage() {
           </p>
         </div>
 
-        {managers.length > 0 && (
-          <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setDictModalOpen(true)}
+            className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <BookText size={15} className="text-slate-500 dark:text-slate-400" />
+            <span>{isUz ? "Iboralar lug'ati" : 'Словарь фраз'}</span>
+          </button>
+
+          {managers.length > 0 && (
             <button
               type="button"
               onClick={() => setRadarManagerIndex(selectedManagerIdx >= 0 ? selectedManagerIdx : 0)}
@@ -272,8 +284,8 @@ export default function QualityControlPage() {
               <Hexagon size={15} className="text-slate-500 dark:text-slate-400" />
               <span>{t('qc_radar_btn')}</span>
             </button>
-          </div>
-        )}
+          )}
+        </div>
       </header>
 
       {/* 1. Unified FilterBar with integrated Call Filters */}
@@ -311,11 +323,11 @@ export default function QualityControlPage() {
         {/* Dictionary speech tags multi-select */}
         {dictTagOptions.length > 0 && (
           <MultiSelectDropdown
-            label={isUz ? "Lug'at" : 'Словарь'}
-            placeholder={isUz ? "Lug'at teglari" : 'Теги словаря'}
+            label={isUz ? "Iboralar lug'ati" : 'Словарь фраз'}
+            placeholder={isUz ? "Iboralar lug'ati" : 'Словарь фраз'}
             options={dictTagOptions}
             selectedIds={draftDictTagIds}
-            icon={<Bookmark size={14} />}
+            icon={<BookText size={14} />}
             onChange={(nextIds) => setDraftDictTagIds(nextIds)}
           />
         )}
@@ -468,6 +480,14 @@ export default function QualityControlPage() {
           managers={managers}
           initialManagerIndex={radarManagerIndex}
           onClose={() => setRadarManagerIndex(null)}
+        />
+      )}
+
+      {/* Dictionary Speech Tags Modal */}
+      {dictModalOpen && (
+        <SpeechTagsModal
+          accountId={accountId}
+          onClose={() => setDictModalOpen(false)}
         />
       )}
     </div>

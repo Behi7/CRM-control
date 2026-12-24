@@ -65,7 +65,7 @@ export default function AiSettingsModal({
   const [chatSystemPrompt, setChatSystemPrompt] = useState('');
 
   // QC settings
-  const [qcSubTab, setQcSubTab] = useState<'settings' | 'rules' | 'dictionaries'>('settings');
+  const [qcSubTab, setQcSubTab] = useState<'settings' | 'rules'>('settings');
   const [qcEnabled, setQcEnabled] = useState(false);
   const [qcModel, setQcModel] = useState('');
   const [minDuration, setMinDuration] = useState(20);
@@ -424,8 +424,7 @@ export default function AiSettingsModal({
 
   const pipelines = pipelinesQuery.data?.items || [];
   const showsImmediateSaveNote =
-    (activeTab === 'qc' && (qcSubTab === 'rules' || qcSubTab === 'dictionaries')) ||
-    activeTab === 'telegram_bots';
+    (activeTab === 'qc' && qcSubTab === 'rules') || activeTab === 'telegram_bots';
 
   return (
     <ModalPortal>
@@ -719,13 +718,9 @@ export default function AiSettingsModal({
                       {isUz
                         ? activeTab === 'telegram_bots'
                           ? "Mavzular o'zgarishi darhol saqlanadi; modul holati «Saqlash» tugmasi bilan qo'llanadi."
-                          : qcSubTab === 'dictionaries'
-                          ? "Lug'at o'zgarishi darhol saqlanadi; modul holati «Saqlash» tugmasi bilan qo'llanadi."
                           : "Qoidalar o'zgarishi darhol saqlanadi; modul holati «Saqlash» tugmasi bilan qo'llanadi."
                         : activeTab === 'telegram_bots'
                         ? 'Изменения топиков сохраняются сразу; переключатели модуля — кнопкой «Сохранить».'
-                        : qcSubTab === 'dictionaries'
-                        ? 'Изменения словарей сохраняются сразу; переключатели модуля — кнопкой «Сохранить».'
                         : 'Изменения правил сохраняются сразу; переключатели модуля — кнопкой «Сохранить».'}
                     </span>
                   ) : null}
