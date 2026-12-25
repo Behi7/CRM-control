@@ -22,6 +22,7 @@ export interface QcSettings {
   inputSource?: QcInputSource;
   aiProvider?: 'gemini' | 'openai';
   lastCallSyncedAt?: string | null;
+  treeEnabled?: boolean;
 }
 
 export interface QcRule {

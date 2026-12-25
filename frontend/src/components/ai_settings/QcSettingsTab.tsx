@@ -4,14 +4,15 @@ import RulesSettingsTab from '@/modules/quality_control/components/RulesSettings
 import AiProviderToggle, { type AiProvider } from './AiProviderToggle';
 import InputSourceToggle, { type InputSourceMode } from './InputSourceToggle';
 import ModuleStatusCard from './ModuleStatusCard';
+import QcTreeSettingsSubTab, { type QcTreeSchedule } from './QcTreeSettingsSubTab';
 import ToggleSwitch from './ToggleSwitch';
 import { DEFAULT_QC_SYSTEM_PROMPT, type VisibilityLevel } from './types';
 
 interface QcSettingsTabProps {
   accountId: number;
   baseModel: string;
-  subTab: 'settings' | 'rules';
-  onSubTabChange: (tab: 'settings' | 'rules') => void;
+  subTab: 'settings' | 'rules' | 'tree';
+  onSubTabChange: (tab: 'settings' | 'rules' | 'tree') => void;
   enabled: boolean;
   onToggleEnabled: () => void;
   visibility: VisibilityLevel;
@@ -34,6 +35,17 @@ interface QcSettingsTabProps {
   transcriptionEnabled: boolean;
   pipelines: Array<{ id: number; name: string }>;
   pipelinesLoading: boolean;
+  treeEnabled: boolean;
+  onTreeEnabledChange: (v: boolean) => void;
+  treeAiProvider: AiProvider;
+  onTreeAiProviderChange: (v: AiProvider) => void;
+  treeAiModel: string;
+  onTreeAiModelChange: (v: string) => void;
+  treePeriodDays: 7 | 30 | 90;
+  onTreePeriodDaysChange: (v: 7 | 30 | 90) => void;
+  treeSchedule: QcTreeSchedule;
+  onTreeScheduleChange: (v: QcTreeSchedule) => void;
+  treeIsDirty?: boolean;
 }
 
 export default function QcSettingsTab({
@@ -63,6 +75,17 @@ export default function QcSettingsTab({
   transcriptionEnabled,
   pipelines,
   pipelinesLoading,
+  treeEnabled,
+  onTreeEnabledChange,
+  treeAiProvider,
+  onTreeAiProviderChange,
+  treeAiModel,
+  onTreeAiModelChange,
+  treePeriodDays,
+  onTreePeriodDaysChange,
+  treeSchedule,
+  onTreeScheduleChange,
+  treeIsDirty,
 }: QcSettingsTabProps) {
   const { t, lang } = useLanguage();
   const isUz = lang === 'uz';
@@ -121,6 +144,18 @@ export default function QcSettingsTab({
         >
           <FileCheck size={13} />
           <span>{t('ai_qc_subtab_rules')}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => onSubTabChange('tree')}
+          className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
+            subTab === 'tree'
+              ? 'bg-indigo-600 text-white shadow-xs'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+          }`}
+        >
+          <GitBranch size={13} />
+          <span>{isUz ? 'Xatolar mavzulari' : 'Темы ошибок'}</span>
         </button>
       </div>
 
@@ -312,6 +347,23 @@ export default function QcSettingsTab({
             />
           </div>
         </div>
+      ) : subTab === 'tree' ? (
+        <QcTreeSettingsSubTab
+          accountId={accountId}
+          baseModel={baseModel}
+          hasOpenaiKey={hasOpenaiKey}
+          enabled={treeEnabled}
+          onEnabledChange={onTreeEnabledChange}
+          aiProvider={treeAiProvider}
+          onAiProviderChange={onTreeAiProviderChange}
+          aiModel={treeAiModel}
+          onAiModelChange={onTreeAiModelChange}
+          periodDays={treePeriodDays}
+          onPeriodDaysChange={onTreePeriodDaysChange}
+          schedule={treeSchedule}
+          onScheduleChange={onTreeScheduleChange}
+          isDirty={treeIsDirty}
+        />
       ) : pipelinesLoading ? (
         <div className="ui-card py-12 flex items-center justify-center gap-2 text-slate-400 text-xs">
           <Loader2 size={18} className="animate-spin text-indigo-600" />

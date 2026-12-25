@@ -3,13 +3,9 @@ import {
   AlertCircle,
   AlertTriangle,
   Clock,
-  FoldVertical,
   GitBranch,
   Layers,
   Loader2,
-  RefreshCw,
-  Sparkles,
-  UnfoldVertical,
 } from 'lucide-react';
 import { useLanguage } from '../../i18n/LanguageContext';
 import SemanticTreeCanvas from './semantic_tree/SemanticTreeCanvas';
@@ -49,9 +45,7 @@ export default function SemanticTreePanel({
   data,
   isLoading,
   isError,
-  isBuilding,
   buildError,
-  onBuild,
   onExampleClick,
   headerSlot,
 }: SemanticTreePanelProps) {
@@ -90,6 +84,11 @@ export default function SemanticTreePanel({
     [expandableCategories, expandedCats]
   );
 
+  const allCollapsed = useMemo(
+    () => expandableCategories.length > 0 && expandableCategories.every((c) => !expandedCats[c.key]),
+    [expandableCategories, expandedCats]
+  );
+
   const handleExpandAll = () => {
     const next: Record<string, boolean> = {};
     expandableCategories.forEach((c) => {
@@ -102,11 +101,6 @@ export default function SemanticTreePanel({
 
   const toggleCategory = (key: string) =>
     setExpandedCats((prev) => ({ ...prev, [key]: !prev[key] }));
-
-  const buildDisabled = isBuilding || isLoading || currentSampleCount === 0 || !hasAnyKey;
-  const showLowSampleBanner =
-    !isLoading &&
-    ((snapshot?.lowSampleWarning ?? false) || (currentSampleCount > 0 && currentSampleCount < 30));
 
   const selectedSubKey = selectedSub
     ? `${selectedSub.category.key}::${selectedSub.subcategory.key}`
@@ -153,60 +147,11 @@ export default function SemanticTreePanel({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {headerSlot}
-
-          {expandableCategories.length > 0 && (
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
-              <button
-                type="button"
-                onClick={handleExpandAll}
-                disabled={allExpanded}
-                title={isUz ? 'Barchasini yoyish' : 'Развернуть всё'}
-                className="h-7 w-7 rounded-md inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-900 disabled:opacity-40 cursor-pointer transition-colors"
-              >
-                <UnfoldVertical size={14} />
-              </button>
-              <button
-                type="button"
-                onClick={handleCollapseAll}
-                disabled={Object.values(expandedCats).every((v) => !v)}
-                title={isUz ? "Barchasini yig'ish" : 'Свернуть всё'}
-                className="h-7 w-7 rounded-md inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-900 disabled:opacity-40 cursor-pointer transition-colors"
-              >
-                <FoldVertical size={14} />
-              </button>
-            </div>
-          )}
-
-          <button
-            type="button"
-            disabled={buildDisabled}
-            onClick={onBuild}
-            className="h-8 px-3.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shadow-xs"
-          >
-            {isBuilding ? (
-              <Loader2 size={13} className="animate-spin" />
-            ) : snapshot ? (
-              <RefreshCw size={13} />
-            ) : (
-              <Sparkles size={13} />
-            )}
-            <span>
-              {isBuilding
-                ? isUz
-                  ? 'Qurilmoqda...'
-                  : 'Сборка...'
-                : snapshot
-                  ? isUz
-                    ? 'Daraxtni yangilash'
-                    : 'Обновить дерево'
-                  : isUz
-                    ? 'Daraxt qurish'
-                    : 'Собрать дерево'}
-            </span>
-          </button>
-        </div>
+        {headerSlot && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {headerSlot}
+          </div>
+        )}
       </div>
 
       {/* Inline Status / Warning Banners */}
@@ -233,17 +178,6 @@ export default function SemanticTreePanel({
             </span>
           </div>
         )}
-
-        {showLowSampleBanner && (
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200/60 dark:border-amber-900/40 text-[11.5px] text-amber-800 dark:text-amber-200">
-            <AlertTriangle size={13} className="shrink-0 text-amber-500" />
-            <span>
-              {isUz
-                ? "30 tadan kam yozuv: ko'proq ma'lumotda natija aniqroq bo'ladi."
-                : 'Меньше 30 записей — дерево строится уже сейчас, но на большем объёме группировка точнее.'}
-            </span>
-          </div>
-        )}
       </div>
 
       {/* Main Mind-Map Canvas or Empty/Loading States */}
@@ -258,34 +192,13 @@ export default function SemanticTreePanel({
             <GitBranch size={24} />
           </div>
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {isUz ? 'Mavzular daraxti hali qurilmagan' : 'Дерево тем ещё не собрано'}
+            {isUz ? 'Mavzular daraxti hali shakllantirilmagan' : 'Дерево тем ещё не сформировано'}
           </h3>
           <p className="text-[13px] text-slate-500 dark:text-slate-400 max-w-md">
-            {currentSampleCount === 0
-              ? isUz
-                ? 'Tanlangan filtrlar bo‘yicha tahlil qilingan yozuvlar topilmadi.'
-                : 'За выбранный период нет записей для группировки.'
-              : isUz
-                ? `${currentSampleCount} ta yozuv asosida interaktiv mavzular daraxti tuziladi.`
-                : `Соберём интерактивное дерево из ${currentSampleCount} записей с примерами звонков.`}
+            {isUz
+              ? "Navbatdagi avtomatik yangilanishdan so'ng bu yerda ko'rinadi"
+              : 'Отобразится здесь после очередного автоматического обновления'}
           </p>
-          <button
-            type="button"
-            disabled={buildDisabled}
-            onClick={onBuild}
-            className="mt-1 h-9 px-4 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-[13px] font-medium inline-flex items-center gap-2 transition-colors cursor-pointer"
-          >
-            {isBuilding ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />}
-            <span>
-              {isBuilding
-                ? isUz
-                  ? 'Qurilmoqda...'
-                  : 'Сборка...'
-                : isUz
-                  ? 'Daraxt qurish'
-                  : 'Собрать дерево'}
-            </span>
-          </button>
         </div>
       ) : categories.length === 0 ? (
         <div className="h-[420px] px-6 flex flex-col items-center justify-center text-center gap-2 text-slate-400 bg-slate-50/60 dark:bg-slate-950/40 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] dark:bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:20px_20px]">
@@ -312,6 +225,10 @@ export default function SemanticTreePanel({
           onSelectSubcategory={(category, subcategory, index) =>
             setSelectedSub({ category, subcategory, index })
           }
+          onExpandAll={expandableCategories.length > 0 ? handleExpandAll : undefined}
+          onCollapseAll={expandableCategories.length > 0 ? handleCollapseAll : undefined}
+          allExpanded={allExpanded}
+          allCollapsed={allCollapsed}
         />
       )}
 

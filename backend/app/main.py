@@ -35,6 +35,7 @@ from app.modules.call_pins.service import call_pins_background_worker, close_cal
 from app.modules.transcription.router import router as transcription_router
 from app.modules.transcription.service import transcription_background_worker
 from app.modules.transcription.client import close_transcription_http_client
+from app.core.semantic_clusters import semantic_tree_scheduler_loop
 import asyncio
 
 QC_WORKER_ADVISORY_LOCK_ID = 742001
@@ -42,6 +43,7 @@ ANOMALY_WORKER_ADVISORY_LOCK_ID = 742002
 TG_BOT_WORKER_ADVISORY_LOCK_ID = 742003
 CALL_PINS_WORKER_ADVISORY_LOCK_ID = 742004
 TRANSCRIPTION_WORKER_ADVISORY_LOCK_ID = 742005
+SEMANTIC_TREE_SCHEDULER_ADVISORY_LOCK_ID = 742006
 
 
 async def _run_with_advisory_lock(name: str, lock_id: int, worker_coro_factory) -> None:
@@ -146,6 +148,10 @@ async def lifespan(app: FastAPI):
         _run_with_advisory_lock("Transcription Background Worker", TRANSCRIPTION_WORKER_ADVISORY_LOCK_ID, transcription_background_worker),
         name="transcription_worker",
     )
+    semantic_tree_task = asyncio.create_task(
+        _run_with_advisory_lock("Semantic Tree Scheduler", SEMANTIC_TREE_SCHEDULER_ADVISORY_LOCK_ID, semantic_tree_scheduler_loop),
+        name="semantic_tree_scheduler",
+    )
 
     yield
 
@@ -155,7 +161,16 @@ async def lifespan(app: FastAPI):
     tg_bot_task.cancel()
     call_pins_task.cancel()
     transcription_task.cancel()
-    await asyncio.gather(qc_task, anomaly_task, tg_bot_task, call_pins_task, transcription_task, return_exceptions=True)
+    semantic_tree_task.cancel()
+    await asyncio.gather(
+        qc_task,
+        anomaly_task,
+        tg_bot_task,
+        call_pins_task,
+        transcription_task,
+        semantic_tree_task,
+        return_exceptions=True,
+    )
 
     try:
         await close_transcription_http_client()

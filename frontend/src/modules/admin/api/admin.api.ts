@@ -34,6 +34,11 @@ export interface AiSettingsResponse {
   qcDisabledPipelineIds?: number[];
   qcInputSource?: 'audio' | 'transcript';
   qcAiProvider?: 'gemini' | 'openai';
+  qcTreeEnabled?: boolean;
+  qcTreeAiProvider?: 'gemini' | 'openai';
+  qcTreeAiModel?: string;
+  qcTreePeriodDays?: 7 | 30 | 90;
+  qcTreeSchedule?: 'manual' | 'daily' | 'weekly';
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
   anomalyAiModel?: string;
@@ -86,6 +91,11 @@ export interface PatchAiSettingsDto {
   qcDisabledPipelineIds?: number[];
   qcInputSource?: 'audio' | 'transcript';
   qcAiProvider?: 'gemini' | 'openai';
+  qcTreeEnabled?: boolean;
+  qcTreeAiProvider?: 'gemini' | 'openai';
+  qcTreeAiModel?: string;
+  qcTreePeriodDays?: 7 | 30 | 90;
+  qcTreeSchedule?: 'manual' | 'daily' | 'weekly';
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
   anomalyAiModel?: string;

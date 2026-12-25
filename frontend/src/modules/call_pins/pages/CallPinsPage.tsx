@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { AlertCircle, ArrowLeft, GitBranch, Loader2, Pin } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
@@ -61,12 +61,10 @@ export default function CallPinsPage() {
             )
           : null;
 
-  const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<'list' | 'topics'>('list');
   const [sourceType, setSourceType] = useState<'call_pins_objections' | 'call_pins_request'>(
     'call_pins_objections'
   );
-  const [treeBuildError, setTreeBuildError] = useState<string | null>(null);
 
   const currentAcc = accountId !== null ? accountsQuery.data?.find((a: any) => a.id === accountId) : undefined;
   const vis = resolveModuleVisibility(role, currentAcc, 'callPins', true);
@@ -84,10 +82,6 @@ export default function CallPinsPage() {
     managers: applied.managerIds.length > 0 ? applied.managerIds : undefined,
     lang,
   };
-
-  useEffect(() => {
-    setTreeBuildError(null);
-  }, [accountId, sourceType, treePeriodDays, applied.pipelineId, applied.managerIds, applied.dateFrom, applied.dateTo]);
 
   const treeQueryKey = [
     'call-pins-semantic-tree',
@@ -108,24 +102,6 @@ export default function CallPinsPage() {
         ...treeFilterParams,
       }),
     enabled: activeTab === 'topics' && accountId !== null && !isLocked && !isHidden,
-  });
-
-  const buildTreeMutation = useMutation({
-    mutationFn: (vars: {
-      sourceType: 'call_pins_objections' | 'call_pins_request';
-      params: SemanticTreeFilterParams;
-    }) =>
-      callPinsApi.buildSemanticTree(accountId!, {
-        sourceType: vars.sourceType,
-        ...vars.params,
-      }),
-    onSuccess: (data) => {
-      setTreeBuildError(null);
-      queryClient.setQueryData(treeQueryKey, data);
-    },
-    onError: (err: unknown) => {
-      setTreeBuildError(err instanceof Error ? err.message : String(err));
-    },
   });
 
   if (isInvalidRouteAccountId) {
@@ -321,14 +297,6 @@ export default function CallPinsPage() {
           data={semanticTreeQuery.data}
           isLoading={semanticTreeQuery.isLoading}
           isError={semanticTreeQuery.isError}
-          isBuilding={buildTreeMutation.isPending}
-          buildError={treeBuildError}
-          onBuild={() =>
-            buildTreeMutation.mutate({
-              sourceType,
-              params: treeFilterParams,
-            })
-          }
           headerSlot={
             <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
               <button

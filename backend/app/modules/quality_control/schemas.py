@@ -14,6 +14,11 @@ class QcSettingsDto(BaseModel):
     systemPrompt: Optional[str] = None
     disabledPipelineIds: Optional[List[int]] = []
     inputSource: str = "audio"
+    treeEnabled: bool = False
+    treeAiProvider: str = "gemini"
+    treeAiModel: str = ""
+    treePeriodDays: int = 30
+    treeSchedule: str = "weekly"
     lastCallSyncedAt: Optional[datetime] = None
     activatedAt: Optional[datetime] = None
 

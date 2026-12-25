@@ -80,6 +80,7 @@ END $$""",
     "CREATE INDEX IF NOT EXISTS idx_call_pins_retry ON call_pins (account_id, status, next_retry_at) WHERE status IN ('pending', 'processing')",
     "CREATE INDEX IF NOT EXISTS idx_call_transcripts_retry ON call_transcripts (account_id, status, next_retry_at) WHERE status IN ('pending', 'processing')",
     "ALTER TABLE qc_settings ADD COLUMN IF NOT EXISTS input_source TEXT NOT NULL DEFAULT 'audio'",
+    "ALTER TABLE qc_settings ADD COLUMN IF NOT EXISTS tree_settings JSONB NOT NULL DEFAULT '{}'::jsonb",
     "ALTER TABLE accounts ADD COLUMN IF NOT EXISTS openai_encrypted_token TEXT",
     "ALTER TABLE qc_settings ADD COLUMN IF NOT EXISTS ai_provider TEXT NOT NULL DEFAULT 'gemini'",
     """CREATE TABLE IF NOT EXISTS call_sync_state (

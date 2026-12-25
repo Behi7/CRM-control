@@ -19,6 +19,11 @@ from app.core.openai_client import (
     normalize_openai_model,
     openai_test_connection,
 )
+from app.core.semantic_clusters import (
+    ALLOWED_PERIOD_DAYS,
+    ALLOWED_TREE_SCHEDULES,
+    parse_qc_tree_settings,
+)
 from app.core.module_access import parse_module_settings, parse_qc_settings
 from app.modules.ai_chat.agent import normalize_thinking_level
 from app.modules.call_pins.router import apply_call_pins_settings_update
@@ -572,6 +577,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
     nodes_enabled, nodes_vis = parse_module_settings(nodes_cfg)
     tg_enabled, tg_vis = parse_module_settings(tg_cfg)
     pins_enabled, pins_vis = parse_module_settings(pins_cfg)
+    tree_cfg = parse_qc_tree_settings(qc)
 
     return {
         "accountId": acc.id,
@@ -594,6 +600,11 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "qcSystemPrompt": qc.system_prompt if qc else None,
         "qcDisabledPipelineIds": qc.disabled_pipeline_ids if (qc and qc.disabled_pipeline_ids is not None) else [],
         "qcInputSource": (qc.input_source or "audio") if qc else "audio",
+        "qcTreeEnabled": tree_cfg["is_enabled"],
+        "qcTreeAiProvider": tree_cfg["ai_provider"],
+        "qcTreeAiModel": tree_cfg["ai_model"] or "",
+        "qcTreePeriodDays": tree_cfg["period_days"],
+        "qcTreeSchedule": tree_cfg["schedule"],
         "anomalyEnabled": anom_enabled,
         "anomalyVisibility": anom_vis,
         "anomalyAiModel": anomaly_cfg.get("ai_model") or "",
@@ -774,6 +785,49 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     elif dto.qcInputSource is not None and effective_qc_input_source == "audio":
         qc.ai_provider = "gemini"
 
+    cur_tree = dict(qc.tree_settings) if isinstance(qc.tree_settings, dict) else {}
+    tree_changed = False
+    if dto.qcTreeEnabled is not None:
+        cur_tree["is_enabled"] = bool(dto.qcTreeEnabled)
+        tree_changed = True
+    if dto.qcTreeAiProvider is not None:
+        normalized_tree_provider = dto.qcTreeAiProvider.strip().lower()
+        if normalized_tree_provider not in ("gemini", "openai"):
+            raise HTTPException(
+                status_code=400,
+                detail="qcTreeAiProvider must be 'gemini' or 'openai'",
+            )
+        if normalized_tree_provider == "openai" and not acc.openai_encrypted_token:
+            raise HTTPException(
+                status_code=400,
+                detail="OpenAI API key must be configured first",
+            )
+        cur_tree["ai_provider"] = normalized_tree_provider
+        tree_changed = True
+    if dto.qcTreeAiModel is not None:
+        cur_tree["ai_model"] = dto.qcTreeAiModel.strip() or None
+        tree_changed = True
+    if dto.qcTreePeriodDays is not None:
+        if dto.qcTreePeriodDays not in ALLOWED_PERIOD_DAYS:
+            raise HTTPException(
+                status_code=400,
+                detail="qcTreePeriodDays must be one of 7, 30, 90",
+            )
+        cur_tree["period_days"] = int(dto.qcTreePeriodDays)
+        tree_changed = True
+    if dto.qcTreeSchedule is not None:
+        normalized_tree_schedule = dto.qcTreeSchedule.strip().lower()
+        if normalized_tree_schedule not in ALLOWED_TREE_SCHEDULES:
+            raise HTTPException(
+                status_code=400,
+                detail="qcTreeSchedule must be one of 'manual', 'daily', 'weekly'",
+            )
+        cur_tree["schedule"] = normalized_tree_schedule
+        tree_changed = True
+    if tree_changed:
+        qc.tree_settings = cur_tree
+        flag_modified(qc, "tree_settings")
+
     normalized_pins_input_source: Optional[str] = None
     if dto.callPinsInputSource is not None:
         normalized_pins_input_source = dto.callPinsInputSource.strip().lower()
@@ -886,6 +940,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     nodes_enabled, nodes_vis = parse_module_settings(nodes_cfg)
     tg_enabled, tg_vis = parse_module_settings(tg_cfg)
     pins_enabled, pins_vis = parse_module_settings(pins_cfg)
+    tree_cfg = parse_qc_tree_settings(qc)
 
     return {
         "accountId": acc.id,
@@ -908,6 +963,11 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "qcSystemPrompt": qc.system_prompt,
         "qcDisabledPipelineIds": qc.disabled_pipeline_ids or [],
         "qcInputSource": qc.input_source or "audio",
+        "qcTreeEnabled": tree_cfg["is_enabled"],
+        "qcTreeAiProvider": tree_cfg["ai_provider"],
+        "qcTreeAiModel": tree_cfg["ai_model"] or "",
+        "qcTreePeriodDays": tree_cfg["period_days"],
+        "qcTreeSchedule": tree_cfg["schedule"],
         "anomalyEnabled": anom_enabled,
         "anomalyVisibility": anom_vis,
         "anomalyAiModel": anomaly_cfg.get("ai_model") or "",

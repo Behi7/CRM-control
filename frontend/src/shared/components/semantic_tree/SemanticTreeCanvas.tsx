@@ -5,7 +5,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { Maximize2, Minus, Plus, RotateCcw } from 'lucide-react';
+import { FoldVertical, Maximize2, Minus, Plus, RotateCcw, UnfoldVertical } from 'lucide-react';
 import { CategoryTreeNode, RootTreeNode, SubcategoryTreeNode } from './SemanticTreeNodes';
 import {
   pickCategoryColor,
@@ -36,6 +36,10 @@ interface SemanticTreeCanvasProps {
   isUz: boolean;
   onToggleCategory: (catKey: string) => void;
   onSelectSubcategory: (cat: SemanticTreeCategory, sub: SemanticTreeSubcategory, index: number) => void;
+  onExpandAll?: () => void;
+  onCollapseAll?: () => void;
+  allExpanded?: boolean;
+  allCollapsed?: boolean;
 }
 
 const MIN_ZOOM = 0.55;
@@ -65,6 +69,10 @@ export default function SemanticTreeCanvas({
   isUz,
   onToggleCategory,
   onSelectSubcategory,
+  onExpandAll,
+  onCollapseAll,
+  allExpanded,
+  allCollapsed,
 }: SemanticTreeCanvasProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -371,6 +379,29 @@ export default function SemanticTreeCanvas({
         >
           <RotateCcw size={13} />
         </button>
+        {(onExpandAll || onCollapseAll) && (
+          <>
+            <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
+            <button
+              type="button"
+              onClick={onExpandAll}
+              disabled={!onExpandAll || allExpanded}
+              title={isUz ? 'Barchasini yoyish' : 'Развернуть всё'}
+              className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer transition-colors"
+            >
+              <UnfoldVertical size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={onCollapseAll}
+              disabled={!onCollapseAll || allCollapsed}
+              title={isUz ? "Barchasini yig'ish" : 'Свернуть всё'}
+              className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer transition-colors"
+            >
+              <FoldVertical size={13} />
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

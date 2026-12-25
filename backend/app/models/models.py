@@ -319,6 +319,7 @@ class QcSettings(Base):
     disabled_pipeline_ids = Column(JSONB, nullable=True, default=list)
     system_prompt = Column(Text, nullable=True)
     input_source = Column(Text, nullable=False, default="audio", server_default="audio")
+    tree_settings = Column(JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb"))
     last_call_synced_at = Column(DateTime(timezone=True), nullable=True)
     activated_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))

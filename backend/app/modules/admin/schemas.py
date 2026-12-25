@@ -35,6 +35,11 @@ class UpdateAiSettingsDto(BaseModel):
     qcSystemPrompt: Optional[str] = None
     qcDisabledPipelineIds: Optional[list[int]] = None
     qcInputSource: Optional[str] = None
+    qcTreeEnabled: Optional[bool] = None
+    qcTreeAiProvider: Optional[str] = None
+    qcTreeAiModel: Optional[str] = None
+    qcTreePeriodDays: Optional[int] = None
+    qcTreeSchedule: Optional[str] = None
     anomalyEnabled: Optional[bool] = None
     anomalyVisibility: Optional[int] = None
     anomalyAiModel: Optional[str] = None

@@ -65,6 +65,7 @@ export interface SemanticTreeResponse {
   hasOpenaiKey?: boolean;
   hasGeminiKey?: boolean;
   currentSampleCount: number;
+  treeEnabled?: boolean;
 }
 
 export interface SemanticTreePanelProps {
@@ -76,9 +77,9 @@ export interface SemanticTreePanelProps {
   data?: SemanticTreeResponse | null;
   isLoading: boolean;
   isError?: boolean;
-  isBuilding: boolean;
+  isBuilding?: boolean;
   buildError?: string | null;
-  onBuild: () => void;
+  onBuild?: () => void;
   onExampleClick?: (example: SemanticTreeExample) => void;
   headerSlot?: ReactNode;
 }

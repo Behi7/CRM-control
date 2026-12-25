@@ -34,6 +34,7 @@ import ChatAiTab from './ai_settings/ChatAiTab';
 import GeneralAiTab from './ai_settings/GeneralAiTab';
 import ModuleStatusCard from './ai_settings/ModuleStatusCard';
 import QcSettingsTab from './ai_settings/QcSettingsTab';
+import type { QcTreeSchedule } from './ai_settings/QcTreeSettingsSubTab';
 import TranscriptionSettingsTab, { parseCustomVocabulary } from './ai_settings/TranscriptionSettingsTab';
 import type {
   AiSettingsModalProps,
@@ -68,7 +69,7 @@ export default function AiSettingsModal({
   const [chatSystemPrompt, setChatSystemPrompt] = useState('');
 
   // QC settings
-  const [qcSubTab, setQcSubTab] = useState<'settings' | 'rules'>('settings');
+  const [qcSubTab, setQcSubTab] = useState<'settings' | 'rules' | 'tree'>('settings');
   const [qcEnabled, setQcEnabled] = useState(false);
   const [qcModel, setQcModel] = useState('');
   const [minDuration, setMinDuration] = useState(20);
@@ -77,6 +78,11 @@ export default function AiSettingsModal({
   const [qcInputSource, setQcInputSource] = useState<'audio' | 'transcript'>('audio');
   const [qcAiProvider, setQcAiProvider] = useState<AiProvider>('gemini');
   const [disabledPipelineIds, setDisabledPipelineIds] = useState<number[]>([]);
+  const [qcTreeEnabled, setQcTreeEnabled] = useState(false);
+  const [qcTreeAiProvider, setQcTreeAiProvider] = useState<AiProvider>('gemini');
+  const [qcTreeAiModel, setQcTreeAiModel] = useState('');
+  const [qcTreePeriodDays, setQcTreePeriodDays] = useState<7 | 30 | 90>(30);
+  const [qcTreeSchedule, setQcTreeSchedule] = useState<QcTreeSchedule>('weekly');
 
   // Anomaly Deals settings
   const [anomalyEnabled, setAnomalyEnabled] = useState(false);
@@ -224,6 +230,23 @@ export default function AiSettingsModal({
       loadedQcInputSource === 'transcript' && d.qcAiProvider === 'openai' ? 'openai' : 'gemini'
     );
     setDisabledPipelineIds(d.qcDisabledPipelineIds || []);
+    setQcTreeEnabled(d.qcTreeEnabled ?? false);
+    setQcTreeAiProvider(d.qcTreeAiProvider === 'openai' ? 'openai' : 'gemini');
+    setQcTreeAiModel(d.qcTreeAiModel || '');
+    const loadedTreePeriod = d.qcTreePeriodDays;
+    setQcTreePeriodDays(
+      loadedTreePeriod === 7 || loadedTreePeriod === 30 || loadedTreePeriod === 90
+        ? loadedTreePeriod
+        : 30
+    );
+    const loadedTreeSchedule = d.qcTreeSchedule;
+    setQcTreeSchedule(
+      loadedTreeSchedule === 'manual' ||
+        loadedTreeSchedule === 'daily' ||
+        loadedTreeSchedule === 'weekly'
+        ? loadedTreeSchedule
+        : 'weekly'
+    );
 
     setAnomalyEnabled(d.anomalyEnabled ?? false);
     setAnomalyModel(d.anomalyAiModel || '');
@@ -300,6 +323,9 @@ export default function AiSettingsModal({
       qc.invalidateQueries({ queryKey: ['manager-tab-list'] });
       qc.invalidateQueries({ queryKey: ['qc-stats'] });
       qc.invalidateQueries({ queryKey: ['qc-calls'] });
+      qc.invalidateQueries({ queryKey: ['qc-settings', accountId] });
+      qc.invalidateQueries({ queryKey: ['qc-semantic-tree', accountId] });
+      qc.invalidateQueries({ queryKey: ['admin-qc-tree-status', accountId] });
       qc.invalidateQueries({ queryKey: ['anomaly-stats'] });
       qc.invalidateQueries({ queryKey: ['anomaly-deals-list'] });
       qc.invalidateQueries({ queryKey: ['call-pins-settings', accountId] });
@@ -432,6 +458,11 @@ export default function AiSettingsModal({
         qcInputSource,
         qcAiProvider: qcInputSource === 'audio' ? 'gemini' : qcAiProvider,
         qcDisabledPipelineIds: disabledPipelineIds,
+        qcTreeEnabled,
+        qcTreeAiProvider,
+        qcTreeAiModel: qcTreeAiModel.trim(),
+        qcTreePeriodDays,
+        qcTreeSchedule,
         anomalyEnabled,
         anomalyVisibility,
         anomalyAiModel: anomalyModel.trim() || null,
@@ -497,6 +528,26 @@ export default function AiSettingsModal({
 
   const pipelines = pipelinesQuery.data?.items || [];
   const hasOpenaiKey = hasOpenaiToken || Boolean(openaiToken.trim());
+  const qcTreeSettingsData = settingsQuery.data;
+  const savedTreePeriod =
+    qcTreeSettingsData?.qcTreePeriodDays === 7 ||
+    qcTreeSettingsData?.qcTreePeriodDays === 30 ||
+    qcTreeSettingsData?.qcTreePeriodDays === 90
+      ? qcTreeSettingsData.qcTreePeriodDays
+      : 30;
+  const savedTreeSchedule: QcTreeSchedule =
+    qcTreeSettingsData?.qcTreeSchedule === 'manual' ||
+    qcTreeSettingsData?.qcTreeSchedule === 'daily' ||
+    qcTreeSettingsData?.qcTreeSchedule === 'weekly'
+      ? qcTreeSettingsData.qcTreeSchedule
+      : 'weekly';
+  const qcTreeIsDirty =
+    Boolean(qcTreeSettingsData) &&
+    (qcTreeEnabled !== (qcTreeSettingsData?.qcTreeEnabled ?? false) ||
+      qcTreeAiProvider !== (qcTreeSettingsData?.qcTreeAiProvider === 'openai' ? 'openai' : 'gemini') ||
+      qcTreeAiModel.trim() !== (qcTreeSettingsData?.qcTreeAiModel || '') ||
+      qcTreePeriodDays !== savedTreePeriod ||
+      qcTreeSchedule !== savedTreeSchedule);
   const showsImmediateSaveNote =
     (activeTab === 'qc' && qcSubTab === 'rules') || activeTab === 'telegram_bots';
 
@@ -659,6 +710,17 @@ export default function AiSettingsModal({
                       transcriptionEnabled={transcriptionEnabled}
                       pipelines={pipelines}
                       pipelinesLoading={pipelinesQuery.isLoading}
+                      treeEnabled={qcTreeEnabled}
+                      onTreeEnabledChange={setQcTreeEnabled}
+                      treeAiProvider={qcTreeAiProvider}
+                      onTreeAiProviderChange={setQcTreeAiProvider}
+                      treeAiModel={qcTreeAiModel}
+                      onTreeAiModelChange={setQcTreeAiModel}
+                      treePeriodDays={qcTreePeriodDays}
+                      onTreePeriodDaysChange={setQcTreePeriodDays}
+                      treeSchedule={qcTreeSchedule}
+                      onTreeScheduleChange={setQcTreeSchedule}
+                      treeIsDirty={qcTreeIsDirty}
                     />
                   )}
 

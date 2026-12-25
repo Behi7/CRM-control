@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.ai_limiter import acquire_gemini_slot
 from app.core.audio_fetch import validate_gemini_model_name
+from app.core.database import AsyncSessionLocal
 from app.core.openai_client import (
     DEFAULT_OPENAI_MODEL,
     normalize_ai_provider,
@@ -38,6 +39,9 @@ ALLOWED_SOURCE_TYPES: Tuple[str, ...] = (
     "call_pins_request",
 )
 ALLOWED_PERIOD_DAYS: Tuple[int, ...] = (7, 30, 90)
+ALLOWED_TREE_SCHEDULES: Tuple[str, ...] = ("manual", "daily", "weekly")
+DEFAULT_TREE_PERIOD_DAYS = 30
+DEFAULT_TREE_SCHEDULE = "weekly"
 ALLOWED_DEAL_STATUSES: Tuple[str, ...] = ("open", "won", "lost")
 ALL_TIME_LOOKBACK_DAYS = 3650
 LOW_SAMPLE_THRESHOLD = 30
@@ -290,6 +294,32 @@ def _source_topic_description(source_type: str, lang: str) -> str:
     )
 
 
+def parse_qc_tree_settings(qc: Optional[QcSettings]) -> Dict[str, Any]:
+    raw = qc.tree_settings if (qc and isinstance(qc.tree_settings, dict)) else {}
+    is_enabled = bool(raw.get("is_enabled", False))
+    ai_provider = normalize_ai_provider(raw.get("ai_provider"))
+    ai_model = str(raw.get("ai_model") or "").strip() or None
+
+    raw_period = raw.get("period_days", DEFAULT_TREE_PERIOD_DAYS)
+    try:
+        period_days = int(raw_period) if not isinstance(raw_period, bool) else DEFAULT_TREE_PERIOD_DAYS
+    except (TypeError, ValueError):
+        period_days = DEFAULT_TREE_PERIOD_DAYS
+    if period_days not in ALLOWED_PERIOD_DAYS:
+        period_days = DEFAULT_TREE_PERIOD_DAYS
+
+    raw_schedule = str(raw.get("schedule") or DEFAULT_TREE_SCHEDULE).strip().lower()
+    schedule = raw_schedule if raw_schedule in ALLOWED_TREE_SCHEDULES else DEFAULT_TREE_SCHEDULE
+
+    return {
+        "is_enabled": is_enabled,
+        "ai_provider": ai_provider,
+        "ai_model": ai_model,
+        "period_days": period_days,
+        "schedule": schedule,
+    }
+
+
 async def _resolve_account_and_ai_config(
     db: AsyncSession,
     *,
@@ -302,22 +332,32 @@ async def _resolve_account_and_ai_config(
         raise SemanticClusterError("Аккаунт не найден")
 
     qc: Optional[QcSettings] = None
+    tree_cfg: Optional[Dict[str, Any]] = None
     if source_type == "qc_bottleneck":
         qc = (
             await db.execute(select(QcSettings).where(QcSettings.account_id == account_id))
         ).scalar_one_or_none()
-        mod_provider = normalize_ai_provider(qc.ai_provider if qc else None)
-        mod_model = str(qc.ai_model or "").strip() if qc else ""
+        tree_cfg = parse_qc_tree_settings(qc)
+        mod_provider = tree_cfg["ai_provider"]
+        mod_model = tree_cfg["ai_model"] or ""
+        qc_fallback_provider = normalize_ai_provider(qc.ai_provider if qc else None)
+        qc_fallback_model = str(qc.ai_model or "").strip() if qc else ""
+        tree_enabled = bool(tree_cfg["is_enabled"])
     else:
         cp_cfg = acc.call_pins_settings if isinstance(acc.call_pins_settings, dict) else {}
         mod_provider = normalize_ai_provider(cp_cfg.get("ai_provider"))
         mod_model = str(cp_cfg.get("ai_model") or "").strip()
+        qc_fallback_provider = mod_provider
+        qc_fallback_model = ""
+        tree_enabled = True
 
     has_openai_key = bool((acc.openai_encrypted_token or "").strip())
     has_gemini_key = bool((acc.ai_encrypted_token or "").strip())
 
     if mod_provider == "openai" and has_openai_key:
         recommended_provider = "openai"
+    elif mod_provider == "gemini" and has_gemini_key:
+        recommended_provider = "gemini"
     elif has_gemini_key:
         recommended_provider = "gemini"
     elif has_openai_key:
@@ -334,14 +374,30 @@ async def _resolve_account_and_ai_config(
         provider = recommended_provider
 
     if provider == "openai":
-        raw_model = mod_model if (mod_provider == "openai" and mod_model) else DEFAULT_OPENAI_MODEL
+        if source_type == "qc_bottleneck":
+            if mod_provider == "openai" and mod_model:
+                raw_model = mod_model
+            elif qc_fallback_provider == "openai" and qc_fallback_model:
+                raw_model = qc_fallback_model
+            else:
+                raw_model = DEFAULT_OPENAI_MODEL
+        else:
+            raw_model = mod_model if (mod_provider == "openai" and mod_model) else DEFAULT_OPENAI_MODEL
         ai_model = normalize_openai_model(raw_model, default=DEFAULT_OPENAI_MODEL)
     else:
-        raw_model = (
-            mod_model
-            if (mod_provider == "gemini" and mod_model)
-            else str(acc.ai_model or "").strip()
-        )
+        if source_type == "qc_bottleneck":
+            if mod_provider == "gemini" and mod_model:
+                raw_model = mod_model
+            elif qc_fallback_provider == "gemini" and qc_fallback_model:
+                raw_model = qc_fallback_model
+            else:
+                raw_model = str(acc.ai_model or "").strip()
+        else:
+            raw_model = (
+                mod_model
+                if (mod_provider == "gemini" and mod_model)
+                else str(acc.ai_model or "").strip()
+            )
         ai_model = validate_gemini_model_name(raw_model, default=DEFAULT_GEMINI_MODEL)
 
     return {
@@ -351,6 +407,7 @@ async def _resolve_account_and_ai_config(
         "recommendedProvider": recommended_provider,
         "provider": provider,
         "aiModel": ai_model,
+        "treeEnabled": tree_enabled,
     }
 
 
@@ -1302,6 +1359,7 @@ async def get_latest_semantic_tree(
         "hasAnyKey": bool(cfg["hasOpenaiKey"] or cfg["hasGeminiKey"]),
         "currentSampleCount": current_sample_count,
         "recommendedProvider": cfg["recommendedProvider"],
+        "treeEnabled": bool(cfg["treeEnabled"]),
     }
 
 
@@ -1437,4 +1495,132 @@ async def build_semantic_tree(
         "hasAnyKey": bool(cfg["hasOpenaiKey"] or cfg["hasGeminiKey"]),
         "currentSampleCount": len(items),
         "recommendedProvider": cfg["recommendedProvider"],
+        "treeEnabled": bool(cfg["treeEnabled"]),
     }
+
+
+async def run_scheduled_semantic_trees_tick() -> int:
+    """Rebuild due QC semantic cluster trees with zero-waste checks."""
+    async with AsyncSessionLocal() as db:
+        rows = (
+            await db.execute(
+                select(QcSettings, Account)
+                .join(Account, QcSettings.account_id == Account.id)
+                .where(
+                    QcSettings.tree_settings["is_enabled"].astext == "true",
+                    QcSettings.tree_settings["schedule"].astext.in_(("daily", "weekly")),
+                )
+            )
+        ).all()
+
+    if not rows:
+        return 0
+
+    rebuilt = 0
+    for qc, acc in rows:
+        acc_id = int(acc.id)
+        try:
+            tree_cfg = parse_qc_tree_settings(qc)
+            if not tree_cfg["is_enabled"] or tree_cfg["schedule"] not in ("daily", "weekly"):
+                continue
+
+            period_days = int(tree_cfg["period_days"])
+            interval = timedelta(hours=24) if tree_cfg["schedule"] == "daily" else timedelta(days=7)
+            now_utc = datetime.now(timezone.utc)
+            cutoff_dt = now_utc - timedelta(days=period_days)
+
+            async with AsyncSessionLocal() as acc_db:
+                latest = (
+                    await acc_db.execute(
+                        select(SemanticClusterSnapshot)
+                        .where(
+                            SemanticClusterSnapshot.account_id == acc_id,
+                            SemanticClusterSnapshot.source_type == "qc_bottleneck",
+                            SemanticClusterSnapshot.period_days == period_days,
+                        )
+                        .order_by(desc(SemanticClusterSnapshot.created_at), desc(SemanticClusterSnapshot.id))
+                        .limit(1)
+                    )
+                ).scalar_one_or_none()
+
+                latest_dt: Optional[datetime] = None
+                if latest and latest.created_at is not None:
+                    latest_dt = (
+                        latest.created_at
+                        if latest.created_at.tzinfo is not None
+                        else latest.created_at.replace(tzinfo=timezone.utc)
+                    )
+                    if (now_utc - latest_dt) < interval:
+                        logger.debug(
+                            f"Scheduled tree skip account={acc_id} period={period_days}d: interval not reached"
+                        )
+                        continue
+
+                cnt_stmt = select(
+                    func.count(QcCallEvaluation.id),
+                    func.max(func.coalesce(QcCallEvaluation.updated_at, QcCallEvaluation.call_date)),
+                ).where(
+                    QcCallEvaluation.account_id == acc_id,
+                    QcCallEvaluation.status == "completed",
+                    QcCallEvaluation.bottleneck.is_not(None),
+                    func.btrim(QcCallEvaluation.bottleneck) != "",
+                    QcCallEvaluation.call_date >= cutoff_dt,
+                )
+                row = (await acc_db.execute(cnt_stmt)).one()
+                qualifying_count = int(row[0] or 0)
+                max_eff_ts: Optional[datetime] = row[1]
+
+                if qualifying_count == 0:
+                    logger.debug(
+                        f"Scheduled tree skip account={acc_id} period={period_days}d: no qualifying calls"
+                    )
+                    continue
+
+                if latest is not None and latest_dt is not None:
+                    if max_eff_ts is not None and max_eff_ts.tzinfo is None:
+                        max_eff_ts = max_eff_ts.replace(tzinfo=timezone.utc)
+                    effective_count = min(qualifying_count, MAX_ITEMS_PER_BUILD)
+                    has_new_ts = max_eff_ts is not None and max_eff_ts > latest_dt
+                    has_count_diff = effective_count != int(latest.sample_count or 0)
+                    if not has_new_ts and not has_count_diff:
+                        logger.debug(
+                            f"Scheduled tree skip account={acc_id} period={period_days}d: no new data"
+                        )
+                        continue
+
+                await build_semantic_tree(
+                    acc_db,
+                    account_id=acc_id,
+                    source_type="qc_bottleneck",
+                    period_days=period_days,
+                    provider=tree_cfg["ai_provider"],
+                    lang="ru",
+                )
+                rebuilt += 1
+                logger.info(
+                    f"Scheduled semantic tree rebuilt account={acc_id} period={period_days}d "
+                    f"schedule={tree_cfg['schedule']} provider={tree_cfg['ai_provider']}"
+                )
+        except Exception as e:
+            logger.warning(f"Scheduled semantic tree failed account={acc_id}: {e}")
+
+    return rebuilt
+
+
+async def semantic_tree_scheduler_loop(interval_seconds: int = 1800) -> None:
+    """Background loop that periodically triggers scheduled QC semantic tree rebuilds."""
+    try:
+        await asyncio.sleep(90)
+        while True:
+            try:
+                rebuilt = await run_scheduled_semantic_trees_tick()
+                if rebuilt:
+                    logger.info(f"Semantic tree scheduler tick rebuilt {rebuilt} tree(s).")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.exception(f"Semantic tree scheduler tick error: {e}")
+            await asyncio.sleep(interval_seconds)
+    except asyncio.CancelledError:
+        logger.info("Semantic tree scheduler loop cancelled.")
+        raise

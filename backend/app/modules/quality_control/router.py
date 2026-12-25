@@ -24,6 +24,7 @@ from app.core.semantic_clusters import (
     SemanticClusterError,
     build_semantic_tree,
     get_latest_semantic_tree,
+    parse_qc_tree_settings,
 )
 from app.modules.quality_control.service import (
     fetch_qc_calls,
@@ -97,6 +98,7 @@ async def get_qc_settings(
         await db.commit()
         await db.refresh(qc)
 
+    tree_cfg = parse_qc_tree_settings(qc)
     return QcSettingsDto(
         accountId=qc.account_id,
         isEnabled=qc.is_enabled,
@@ -107,6 +109,11 @@ async def get_qc_settings(
         systemPrompt=qc.system_prompt,
         disabledPipelineIds=qc.disabled_pipeline_ids or [],
         inputSource=(qc.input_source or "audio"),
+        treeEnabled=tree_cfg["is_enabled"],
+        treeAiProvider=tree_cfg["ai_provider"],
+        treeAiModel=tree_cfg["ai_model"] or "",
+        treePeriodDays=tree_cfg["period_days"],
+        treeSchedule=tree_cfg["schedule"],
         lastCallSyncedAt=qc.last_call_synced_at,
         activatedAt=qc.activated_at,
     )
@@ -209,6 +216,7 @@ async def update_qc_settings(
     await db.commit()
     await db.refresh(qc)
 
+    tree_cfg = parse_qc_tree_settings(qc)
     return QcSettingsDto(
         accountId=qc.account_id,
         isEnabled=qc.is_enabled,
@@ -219,6 +227,11 @@ async def update_qc_settings(
         systemPrompt=qc.system_prompt,
         disabledPipelineIds=qc.disabled_pipeline_ids or [],
         inputSource=(qc.input_source or "audio"),
+        treeEnabled=tree_cfg["is_enabled"],
+        treeAiProvider=tree_cfg["ai_provider"],
+        treeAiModel=tree_cfg["ai_model"] or "",
+        treePeriodDays=tree_cfg["period_days"],
+        treeSchedule=tree_cfg["schedule"],
         lastCallSyncedAt=qc.last_call_synced_at,
         activatedAt=qc.activated_at,
     )
@@ -725,11 +738,19 @@ async def build_qc_semantic_tree(
         raise HTTPException(status_code=403, detail="Only admin can build semantic tree")
     await require_module_access_async(db, account_id, user, "qc")
     try:
+        effective_period_days = dto.periodDays
+        has_dates = bool((dto.dateFrom or "").strip()) or bool((dto.dateTo or "").strip())
+        if effective_period_days is None and not has_dates:
+            qc = (
+                await db.execute(select(QcSettings).where(QcSettings.account_id == account_id))
+            ).scalar_one_or_none()
+            tree_cfg = parse_qc_tree_settings(qc)
+            effective_period_days = tree_cfg["period_days"]
         return await build_semantic_tree(
             db,
             account_id=account_id,
             source_type="qc_bottleneck",
-            period_days=dto.periodDays,
+            period_days=effective_period_days,
             date_from=dto.dateFrom,
             date_to=dto.dateTo,
             pipeline_id=dto.pipelineId,

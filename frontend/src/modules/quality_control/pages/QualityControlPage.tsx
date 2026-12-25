@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import {
   Headphones,
   ChevronLeft,
@@ -34,7 +34,6 @@ import ModuleUpsellView from '../../../components/ModuleUpsellView';
 export default function QualityControlPage() {
   const { t, lang } = useLanguage();
   const isUz = lang === 'uz';
-  const queryClient = useQueryClient();
   const params = useParams<{ accountId?: string }>();
 
   const {
@@ -71,7 +70,6 @@ export default function QualityControlPage() {
   const [appliedSearch, setAppliedSearch] = useState('');
 
   const [activeTab, setActiveTab] = useState<'calls' | 'topics'>('calls');
-  const [treeBuildError, setTreeBuildError] = useState<string | null>(null);
 
   const [page, setPage] = useState(1);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
@@ -86,9 +84,22 @@ export default function QualityControlPage() {
       setSelectedCallId(null);
       setSelectedManagerId(null);
       setRadarManagerIndex(null);
-      setTreeBuildError(null);
     }
   }, [accountId]);
+
+  const qcSettingsQuery = useQuery({
+    queryKey: ['qc-settings', accountId],
+    queryFn: () => qcApi.getSettings(accountId),
+    enabled: !isQcDisabled,
+    staleTime: 60_000,
+  });
+  const isTreeEnabled = qcSettingsQuery.data?.treeEnabled === true;
+
+  useEffect(() => {
+    if (activeTab === 'topics' && qcSettingsQuery.isFetched && !isTreeEnabled) {
+      setActiveTab('calls');
+    }
+  }, [activeTab, qcSettingsQuery.isFetched, isTreeEnabled]);
 
   const treePeriodDays = derivePeriodDays(applied.dateFrom, applied.dateTo, applied.datePreset);
   const treeDateRangeLabel = formatDateRangeLabel(applied.dateFrom, applied.dateTo, isUz);
@@ -102,10 +113,6 @@ export default function QualityControlPage() {
     dealStatus: applied.status !== 'all' ? applied.status : undefined,
     lang,
   };
-
-  useEffect(() => {
-    setTreeBuildError(null);
-  }, [treePeriodDays, applied.pipelineId, applied.managerIds, applied.status, applied.dateFrom, applied.dateTo]);
 
   const treeQueryKey = [
     'qc-semantic-tree',
@@ -121,19 +128,7 @@ export default function QualityControlPage() {
   const semanticTreeQuery = useQuery({
     queryKey: treeQueryKey,
     queryFn: () => qcApi.getSemanticTree(accountId, treeFilterParams),
-    enabled: !isQcDisabled && activeTab === 'topics',
-  });
-
-  const buildTreeMutation = useMutation({
-    mutationFn: (params: SemanticTreeFilterParams) =>
-      qcApi.buildSemanticTree(accountId, params),
-    onSuccess: (data) => {
-      setTreeBuildError(null);
-      queryClient.setQueryData(treeQueryKey, data);
-    },
-    onError: (err: unknown) => {
-      setTreeBuildError(err instanceof Error ? err.message : String(err));
-    },
+    enabled: !isQcDisabled && isTreeEnabled && activeTab === 'topics',
   });
 
   const isExtraDirty =
@@ -370,7 +365,9 @@ export default function QualityControlPage() {
       <div className="flex items-center gap-1 border-b border-slate-200/80 dark:border-slate-800 overflow-x-auto">
         {([
           { id: 'calls' as const, label: isUz ? "Qo'ng'iroqlar" : 'Звонки', icon: PhoneCall },
-          { id: 'topics' as const, label: isUz ? 'Xatolar mavzulari' : 'Темы ошибок', icon: GitBranch },
+          ...(isTreeEnabled
+            ? [{ id: 'topics' as const, label: isUz ? 'Xatolar mavzulari' : 'Темы ошибок', icon: GitBranch }]
+            : []),
         ]).map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -392,7 +389,7 @@ export default function QualityControlPage() {
         })}
       </div>
 
-      {activeTab === 'topics' ? (
+      {isTreeEnabled && activeTab === 'topics' ? (
         <SemanticTreePanel
           title={isUz ? 'Xatolar mavzulari daraxti' : 'Дерево тем ошибок'}
           subtitle={
@@ -406,9 +403,6 @@ export default function QualityControlPage() {
           data={semanticTreeQuery.data}
           isLoading={semanticTreeQuery.isLoading}
           isError={semanticTreeQuery.isError}
-          isBuilding={buildTreeMutation.isPending}
-          buildError={treeBuildError}
-          onBuild={() => buildTreeMutation.mutate(treeFilterParams)}
           onExampleClick={(ex) => {
             if (ex.callId) setSelectedCallId(ex.callId);
           }}
