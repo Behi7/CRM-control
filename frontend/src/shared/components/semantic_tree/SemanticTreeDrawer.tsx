@@ -16,6 +16,7 @@ interface SemanticTreeDrawerProps {
   subcategory: SemanticTreeSubcategory;
   color: CategoryColorTheme;
   isUz: boolean;
+  isOverlayOpen?: boolean;
   onClose: () => void;
   onExampleClick?: (example: SemanticTreeExample) => void;
 }
@@ -25,21 +26,27 @@ export default function SemanticTreeDrawer({
   subcategory,
   color,
   isUz,
+  isOverlayOpen = false,
   onClose,
   onExampleClick,
 }: SemanticTreeDrawerProps) {
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isOverlayOpen) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [onClose]);
+  }, [onClose, isOverlayOpen]);
 
   const examples = subcategory.examples ?? [];
 

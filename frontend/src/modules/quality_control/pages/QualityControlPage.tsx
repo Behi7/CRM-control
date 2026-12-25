@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   Headphones,
@@ -46,6 +46,7 @@ export default function QualityControlPage() {
   const accountId = params.accountId ? parseInt(params.accountId, 10) : (effectiveAccountId || storedAccountId);
 
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { role } = useAuth();
   const accountsQuery = useQuery({
     queryKey: ['sidebar-accounts', role],
@@ -69,7 +70,44 @@ export default function QualityControlPage() {
   const [draftSearch, setDraftSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
 
-  const [activeTab, setActiveTab] = useState<'calls' | 'topics'>('calls');
+  const paramTab = searchParams.get('tab');
+  const activeTab: 'calls' | 'topics' = paramTab === 'topics' ? 'topics' : 'calls';
+  const selectedTopicKey = searchParams.get('topic');
+
+  const handleTabChange = useCallback(
+    (tabId: 'calls' | 'topics') => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('tab', tabId);
+          if (tabId !== 'topics') {
+            next.delete('topic');
+          }
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
+
+  const handleSelectedSubChange = useCallback(
+    (key: string | null) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (key) {
+            next.set('topic', key);
+          } else {
+            next.delete('topic');
+          }
+          return next;
+        },
+        { replace: true }
+      );
+    },
+    [setSearchParams]
+  );
 
   const [page, setPage] = useState(1);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
@@ -97,9 +135,17 @@ export default function QualityControlPage() {
 
   useEffect(() => {
     if (activeTab === 'topics' && qcSettingsQuery.isFetched && !isTreeEnabled) {
-      setActiveTab('calls');
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.set('tab', 'calls');
+          next.delete('topic');
+          return next;
+        },
+        { replace: true }
+      );
     }
-  }, [activeTab, qcSettingsQuery.isFetched, isTreeEnabled]);
+  }, [activeTab, qcSettingsQuery.isFetched, isTreeEnabled, setSearchParams]);
 
   const hasDateFilter =
     applied.datePreset !== 'all' && Boolean(applied.dateFrom || applied.dateTo);
@@ -139,6 +185,32 @@ export default function QualityControlPage() {
     queryFn: () => qcApi.getSemanticTree(accountId, treeFilterParams),
     enabled: !isQcDisabled && isTreeEnabled && activeTab === 'topics',
   });
+
+  // Clear stale ?topic= only after settings & tree data have loaded without error
+  useEffect(() => {
+    if (activeTab !== 'topics' || !selectedTopicKey) return;
+    if (!qcSettingsQuery.isFetched || !isTreeEnabled) return;
+    if (!semanticTreeQuery.isFetched || semanticTreeQuery.isFetching || semanticTreeQuery.isError) {
+      return;
+    }
+    const categories = semanticTreeQuery.data?.snapshot?.categories ?? [];
+    const exists = categories.some((cat) =>
+      cat.subcategories?.some((sub) => `${cat.key}::${sub.key}` === selectedTopicKey)
+    );
+    if (!exists) {
+      handleSelectedSubChange(null);
+    }
+  }, [
+    activeTab,
+    selectedTopicKey,
+    qcSettingsQuery.isFetched,
+    isTreeEnabled,
+    semanticTreeQuery.isFetched,
+    semanticTreeQuery.isFetching,
+    semanticTreeQuery.isError,
+    semanticTreeQuery.data,
+    handleSelectedSubChange,
+  ]);
 
   const isExtraDirty =
     draftScoreFilter !== appliedScoreFilter ||
@@ -384,7 +456,7 @@ export default function QualityControlPage() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleTabChange(tab.id)}
               className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 active
                   ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
@@ -412,6 +484,9 @@ export default function QualityControlPage() {
           data={semanticTreeQuery.data}
           isLoading={semanticTreeQuery.isLoading}
           isError={semanticTreeQuery.isError}
+          isOverlayOpen={selectedCallId !== null}
+          selectedSubKey={selectedTopicKey}
+          onSelectedSubChange={handleSelectedSubChange}
           onExampleClick={(ex) => {
             if (ex.callId) setSelectedCallId(ex.callId);
           }}

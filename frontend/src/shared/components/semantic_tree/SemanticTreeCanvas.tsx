@@ -6,7 +6,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import { FoldVertical, Maximize2, Minus, Plus, RotateCcw, UnfoldVertical } from 'lucide-react';
+import { FoldVertical, Maximize2, Minus, Plus, UnfoldVertical } from 'lucide-react';
 import {
   CategoryTreeNode,
   RootTreeNode,
@@ -100,6 +100,8 @@ export default function SemanticTreeCanvas({
   const catRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const subRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const lastFittedKeyRef = useRef<string | number | null>(null);
+  const userAdjustedRef = useRef(false);
+  const lastVpSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
 
   const [view, setView] = useState<ViewState>({ zoom: 1, pan: { x: 0, y: 0 } });
   const [isPanning, setIsPanning] = useState(false);
@@ -137,10 +139,11 @@ export default function SemanticTreeCanvas({
     const baseW = stageEl.offsetWidth;
     const baseH = stageEl.offsetHeight;
     const scale = baseW > 0 ? stageRect.width / baseW : view.zoom || 1;
-    if (scale <= 0) return;
+    if (!Number.isFinite(scale) || scale <= 0) return;
 
     const width = Math.max(1, baseW || stageRect.width / scale);
     const height = Math.max(1, baseH || stageRect.height / scale);
+    if (!Number.isFinite(width) || !Number.isFinite(height)) return;
 
     const toPort = (el: HTMLElement) => {
       const r = el.getBoundingClientRect();
@@ -219,15 +222,45 @@ export default function SemanticTreeCanvas({
   const computeCenteredView = useCallback((targetZoom: number): ViewState => {
     const vp = viewportRef.current;
     const st = stageRef.current;
-    if (!vp || !st) return { zoom: targetZoom, pan: { x: 0, y: 0 } };
+    if (!vp || !st || !Number.isFinite(targetZoom) || targetZoom <= 0) {
+      return { zoom: 1, pan: { x: 0, y: 0 } };
+    }
     const vpW = vp.clientWidth;
     const vpH = vp.clientHeight;
     const stageW = st.offsetWidth;
     const stageH = st.offsetHeight;
+    if (
+      !Number.isFinite(vpW) ||
+      !Number.isFinite(vpH) ||
+      !Number.isFinite(stageW) ||
+      !Number.isFinite(stageH) ||
+      vpW <= 0 ||
+      vpH <= 0 ||
+      stageW <= 0 ||
+      stageH <= 0
+    ) {
+      return { zoom: targetZoom, pan: { x: 0, y: 0 } };
+    }
     const scaledW = stageW * targetZoom;
     const scaledH = stageH * targetZoom;
-    const x = scaledW <= vpW ? (vpW - scaledW) / 2 : 24;
-    const y = scaledH <= vpH ? (vpH - scaledH) / 2 : 24;
+
+    let x = (vpW - scaledW) / 2;
+    if (scaledW > vpW && rootRef.current) {
+      const stageRect = st.getBoundingClientRect();
+      const rootRect = rootRef.current.getBoundingClientRect();
+      const currentScale = stageW > 0 ? stageRect.width / stageW : 0;
+      if (Number.isFinite(currentScale) && currentScale > 0 && rootRect.width > 0) {
+        const rootCenterX = (rootRect.left + rootRect.width / 2 - stageRect.left) / currentScale;
+        if (Number.isFinite(rootCenterX)) {
+          x = vpW / 2 - rootCenterX * targetZoom;
+        }
+      }
+    }
+
+    // stageRef uses items-center so RootTreeNode sits at stageH / 2; centering via
+    // (vpH - scaledH) / 2 keeps the root node vertically centered even for tall trees.
+    const y = (vpH - scaledH) / 2;
+
     return {
       zoom: targetZoom,
       pan: { x: Math.round(x), y: Math.round(y) },
@@ -242,56 +275,118 @@ export default function SemanticTreeCanvas({
     const vpH = vp.clientHeight;
     const stageW = st.offsetWidth;
     const stageH = st.offsetHeight;
-    if (vpW <= 0 || vpH <= 0 || stageW <= 0 || stageH <= 0) return false;
+    if (
+      !Number.isFinite(vpW) ||
+      !Number.isFinite(vpH) ||
+      !Number.isFinite(stageW) ||
+      !Number.isFinite(stageH) ||
+      vpW <= 0 ||
+      vpH <= 0 ||
+      stageW <= 0 ||
+      stageH <= 0
+    ) {
+      return false;
+    }
 
-    const rawZoom = Math.min(
-      (vpW - FIT_PADDING * 2) / stageW,
-      (vpH - FIT_PADDING * 2) / stageH
-    );
+    const availW = Math.max(1, vpW - FIT_PADDING * 2);
+    const availH = Math.max(1, vpH - FIT_PADDING * 2);
+    const rawZoom = Math.min(availW / stageW, availH / stageH);
+    if (!Number.isFinite(rawZoom) || rawZoom <= 0) return false;
+
     const clamped = Math.min(FIT_MAX_ZOOM, Math.max(MIN_ZOOM, rawZoom));
     const rounded = Math.round(clamped * 100) / 100;
+    lastVpSizeRef.current = { w: vpW, h: vpH };
     setView(computeCenteredView(rounded));
     return true;
   }, [computeCenteredView]);
 
-  // Automatically fit & center once on initial mount and whenever snapshotKey changes
+  // Automatically fit & center on mount and whenever tree content signature changes
   useLayoutEffect(() => {
     if (lastFittedKeyRef.current === snapshotKey) return;
+    let cancelled = false;
+    userAdjustedRef.current = false;
+
     if (fitToView()) {
       lastFittedKeyRef.current = snapshotKey;
-      return;
     }
+
     const raf = requestAnimationFrame(() => {
+      if (cancelled || userAdjustedRef.current) return;
       if (fitToView()) {
         lastFittedKeyRef.current = snapshotKey;
       }
+      recomputeConnectors();
     });
-    return () => cancelAnimationFrame(raf);
-  }, [snapshotKey, categories.length, fitToView]);
 
-  // Keep SVG connectors crisp whenever layout, expanded branches, hover, or zoom changes
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (fonts?.ready) {
+      fonts.ready.then(() => {
+        if (cancelled || userAdjustedRef.current) return;
+        if (fitToView()) {
+          lastFittedKeyRef.current = snapshotKey;
+        }
+        recomputeConnectors();
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+    };
+  }, [snapshotKey, categories.length, fitToView, recomputeConnectors]);
+
+  // Keep SVG connectors crisp and re-fit on viewport resize while user hasn't interacted
   useLayoutEffect(() => {
     const raf = requestAnimationFrame(recomputeConnectors);
     const stageEl = stageRef.current;
-    if (!stageEl || typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', recomputeConnectors);
+    const vpEl = viewportRef.current;
+    const onWindowResize = () => {
+      if (vpEl && !userAdjustedRef.current) {
+        const w = vpEl.clientWidth;
+        const h = vpEl.clientHeight;
+        if (w !== lastVpSizeRef.current.w || h !== lastVpSizeRef.current.h) {
+          fitToView();
+        }
+      }
+      recomputeConnectors();
+    };
+
+    if ((!stageEl && !vpEl) || typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', onWindowResize);
       return () => {
         cancelAnimationFrame(raf);
-        window.removeEventListener('resize', recomputeConnectors);
+        window.removeEventListener('resize', onWindowResize);
       };
     }
 
-    const ro = new ResizeObserver(() => recomputeConnectors());
-    ro.observe(stageEl);
-    window.addEventListener('resize', recomputeConnectors);
+    const ro = new ResizeObserver((entries) => {
+      let shouldRefit = false;
+      for (const entry of entries) {
+        if (entry.target === vpEl && vpEl && !userAdjustedRef.current) {
+          const w = vpEl.clientWidth;
+          const h = vpEl.clientHeight;
+          if (w > 0 && h > 0 && (w !== lastVpSizeRef.current.w || h !== lastVpSizeRef.current.h)) {
+            shouldRefit = true;
+          }
+        }
+      }
+      if (shouldRefit) {
+        fitToView();
+      }
+      recomputeConnectors();
+    });
+    if (stageEl) ro.observe(stageEl);
+    if (vpEl) ro.observe(vpEl);
+    window.addEventListener('resize', onWindowResize);
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
-      window.removeEventListener('resize', recomputeConnectors);
+      window.removeEventListener('resize', onWindowResize);
     };
-  }, [recomputeConnectors, snapshotKey]);
+  }, [recomputeConnectors, fitToView, snapshotKey]);
 
   const applyZoom = (nextZoom: number) => {
+    userAdjustedRef.current = true;
     const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(nextZoom * 100) / 100));
     setView((prev) => {
       const vp = viewportRef.current;
@@ -309,7 +404,13 @@ export default function SemanticTreeCanvas({
     });
   };
 
+  const handleFitView = () => {
+    userAdjustedRef.current = false;
+    fitToView();
+  };
+
   const handleResetView = () => {
+    userAdjustedRef.current = false;
     setView(computeCenteredView(1));
   };
 
@@ -324,11 +425,16 @@ export default function SemanticTreeCanvas({
   const handleMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
     const start = panStartRef.current;
     if (!start) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (dx !== 0 || dy !== 0) {
+      userAdjustedRef.current = true;
+    }
     setView((prev) => ({
       ...prev,
       pan: {
-        x: start.originX + (e.clientX - start.x),
-        y: start.originY + (e.clientY - start.y),
+        x: start.originX + dx,
+        y: start.originY + dy,
       },
     }));
   };
@@ -401,7 +507,7 @@ export default function SemanticTreeCanvas({
   const zoomPercent = Math.round(view.zoom * 100);
 
   return (
-    <div className="relative min-h-[460px] h-[clamp(500px,68vh,780px)] w-full overflow-hidden bg-slate-50/80 dark:bg-slate-950/60 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] dark:bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:20px_20px]">
+    <div className="relative h-[clamp(560px,74vh,880px)] w-full overflow-hidden bg-slate-50/80 dark:bg-slate-950/60 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] dark:bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:20px_20px]">
       {/* Pannable Viewport */}
       <div
         ref={viewportRef}
@@ -417,7 +523,7 @@ export default function SemanticTreeCanvas({
             transform: `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})`,
             transformOrigin: '0 0',
           }}
-          className="absolute top-0 left-0 inline-flex items-center gap-[68px] p-6 will-change-transform"
+          className={`absolute top-0 left-0 w-max inline-flex items-center gap-[68px] p-6 ${isPanning ? 'will-change-transform' : ''}`}
         >
           {/* Measured SVG Cubic-Bezier Connectors */}
           <svg
@@ -480,12 +586,17 @@ export default function SemanticTreeCanvas({
       </div>
 
       {/* Floating Zoom & Fit Controls */}
-      <div className="absolute bottom-4 right-4 z-20 inline-flex items-center gap-0.5 p-1 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur border border-slate-200/90 dark:border-slate-700/80 shadow-lg">
+      <div
+        role="toolbar"
+        aria-label={isUz ? 'Masshtab boshqaruvi' : 'Управление масштабом'}
+        className="absolute bottom-4 right-4 z-20 inline-flex items-center gap-0.5 p-1 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur border border-slate-200/90 dark:border-slate-700/80 shadow-lg"
+      >
         <button
           type="button"
           onClick={() => applyZoom(view.zoom - ZOOM_STEP)}
           disabled={view.zoom <= MIN_ZOOM}
           title={isUz ? 'Kichiklashtirish' : 'Уменьшить'}
+          aria-label={isUz ? 'Kichiklashtirish' : 'Уменьшить'}
           className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer transition-colors"
         >
           <Minus size={14} />
@@ -498,6 +609,7 @@ export default function SemanticTreeCanvas({
           onClick={() => applyZoom(view.zoom + ZOOM_STEP)}
           disabled={view.zoom >= MAX_ZOOM}
           title={isUz ? 'Kattalashtirish' : 'Увеличить'}
+          aria-label={isUz ? 'Kattalashtirish' : 'Увеличить'}
           className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer transition-colors"
         >
           <Plus size={14} />
@@ -505,8 +617,9 @@ export default function SemanticTreeCanvas({
         <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
         <button
           type="button"
-          onClick={() => fitToView()}
+          onClick={handleFitView}
           title={isUz ? 'Ekranga moslash' : 'Вместить в экран'}
+          aria-label={isUz ? 'Ekranga moslash' : 'Вместить в экран'}
           className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
         >
           <Maximize2 size={13} />
@@ -514,10 +627,11 @@ export default function SemanticTreeCanvas({
         <button
           type="button"
           onClick={handleResetView}
-          title={isUz ? 'Tiklash' : 'Сбросить масштаб'}
-          className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
+          title={isUz ? '100% ga qaytarish' : 'Сбросить масштаб (100%)'}
+          aria-label={isUz ? '100% ga qaytarish' : 'Сбросить масштаб (100%)'}
+          className="h-7 px-2 rounded-lg inline-flex items-center justify-center text-[11px] font-semibold tabular-nums text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
         >
-          <RotateCcw size={13} />
+          100%
         </button>
         {(onExpandAll || onCollapseAll) && (
           <>
@@ -527,6 +641,7 @@ export default function SemanticTreeCanvas({
               onClick={onExpandAll}
               disabled={!onExpandAll || allExpanded}
               title={isUz ? 'Barchasini yoyish' : 'Развернуть всё'}
+              aria-label={isUz ? 'Barchasini yoyish' : 'Развернуть всё'}
               className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer transition-colors"
             >
               <UnfoldVertical size={13} />
@@ -536,6 +651,7 @@ export default function SemanticTreeCanvas({
               onClick={onCollapseAll}
               disabled={!onCollapseAll || allCollapsed}
               title={isUz ? "Barchasini yig'ish" : 'Свернуть всё'}
+              aria-label={isUz ? "Barchasini yig'ish" : 'Свернуть всё'}
               className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer transition-colors"
             >
               <FoldVertical size={13} />

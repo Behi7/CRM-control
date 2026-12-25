@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -26,6 +26,12 @@ interface SelectedSubState {
   index: number;
 }
 
+interface ExtendedSemanticTreePanelProps extends SemanticTreePanelProps {
+  isOverlayOpen?: boolean;
+  selectedSubKey?: string | null;
+  onSelectedSubChange?: (key: string | null) => void;
+}
+
 function formatRecordsLabel(count: number, isUz: boolean): string {
   if (isUz) return `${count} yozuv`;
   const mod100 = Math.abs(count) % 100;
@@ -36,15 +42,55 @@ function formatRecordsLabel(count: number, isUz: boolean): string {
   return `${count} записей`;
 }
 
-function buildInitialExpanded(cats?: SemanticTreeCategory[]): Record<string, boolean> {
+function buildSnapshotSignature(
+  sampleCount: number,
+  categories: SemanticTreeCategory[]
+): string {
+  const catPart = categories
+    .map((cat) => {
+      const subPart = (cat.subcategories ?? [])
+        .map((sub) => `${sub.key}:${sub.count}`)
+        .join(',');
+      return `${cat.key}:${cat.count}[${subPart}]`;
+    })
+    .join('|');
+  return `${sampleCount}|${catPart}`;
+}
+
+function buildInitialExpanded(
+  cats?: SemanticTreeCategory[],
+  restoreSubKey?: string | null
+): Record<string, boolean> {
   if (!cats?.length) return {};
   const initial: Record<string, boolean> = {};
-  const expandCount = cats.length <= 6 ? cats.length : 4;
-  cats.slice(0, expandCount).forEach((cat) => {
-    if (cat.subcategories?.length) {
+
+  // Match SemanticTreeCanvas bilateral split (even idx -> right, odd idx -> left).
+  // Expand at most 1 top expandable category per side (max 2 total) so initial fit stays readable.
+  let rightExpanded = false;
+  let leftExpanded = false;
+  for (let idx = 0; idx < cats.length; idx++) {
+    const cat = cats[idx];
+    if (!cat.subcategories?.length) continue;
+    const isRight = idx % 2 === 0;
+    if (isRight && !rightExpanded) {
       initial[cat.key] = true;
+      rightExpanded = true;
+    } else if (!isRight && !leftExpanded) {
+      initial[cat.key] = true;
+      leftExpanded = true;
     }
-  });
+    if (rightExpanded && leftExpanded) break;
+  }
+
+  if (restoreSubKey) {
+    const match = cats.find((c) =>
+      c.subcategories?.some((s) => `${c.key}::${s.key}` === restoreSubKey)
+    );
+    if (match) {
+      initial[match.key] = true;
+    }
+  }
+
   return initial;
 }
 
@@ -60,27 +106,72 @@ export default function SemanticTreePanel({
   buildError,
   onExampleClick,
   headerSlot,
-}: SemanticTreePanelProps) {
+  isOverlayOpen = false,
+  selectedSubKey: controlledSelectedSubKey,
+  onSelectedSubChange,
+}: ExtendedSemanticTreePanelProps) {
   const { lang } = useLanguage();
   const isUz = lang === 'uz';
 
   const snapshot = data?.snapshot ?? null;
   const hasAnyKey = Boolean(data?.hasOpenaiKey || data?.hasGeminiKey);
   const currentSampleCount = data?.currentSampleCount ?? 0;
-  const categories = snapshot?.categories ?? [];
+  const categories = useMemo(() => snapshot?.categories ?? [], [snapshot?.categories]);
 
-  const [prevSnapshotId, setPrevSnapshotId] = useState<number | undefined>(snapshot?.id);
-  const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>(() =>
-    buildInitialExpanded(snapshot?.categories)
+  const snapshotSignature = useMemo(
+    () => buildSnapshotSignature(snapshot?.sampleCount ?? 0, categories),
+    [snapshot?.sampleCount, categories]
   );
-  const [selectedSub, setSelectedSub] = useState<SelectedSubState | null>(null);
 
-  // Synchronously reset expanded branches on snapshot change so bilateral auto-fit measures the final layout
-  if (snapshot?.id !== prevSnapshotId) {
-    setPrevSnapshotId(snapshot?.id);
-    setSelectedSub(null);
-    setExpandedCats(buildInitialExpanded(snapshot?.categories));
+  const isControlledSelection = onSelectedSubChange !== undefined;
+  const [internalSelectedSubKey, setInternalSelectedSubKey] = useState<string | null>(
+    () => controlledSelectedSubKey ?? null
+  );
+  const activeSelectedSubKey = isControlledSelection
+    ? (controlledSelectedSubKey ?? null)
+    : internalSelectedSubKey;
+
+  const setSelectedSubKey = (nextKey: string | null) => {
+    if (isControlledSelection) {
+      onSelectedSubChange(nextKey);
+    } else {
+      setInternalSelectedSubKey(nextKey);
+    }
+  };
+
+  const [prevSnapshotSignature, setPrevSnapshotSignature] = useState<string>(snapshotSignature);
+  const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>(() =>
+    buildInitialExpanded(categories, activeSelectedSubKey)
+  );
+
+  // Synchronously reset expanded branches when actual tree data changes so auto-fit measures the final layout
+  if (snapshotSignature !== prevSnapshotSignature) {
+    setPrevSnapshotSignature(snapshotSignature);
+    setExpandedCats(buildInitialExpanded(categories, activeSelectedSubKey));
+    if (!isControlledSelection) {
+      setInternalSelectedSubKey(null);
+    }
   }
+
+  const selectedSub = useMemo<SelectedSubState | null>(() => {
+    if (!activeSelectedSubKey || !categories.length) return null;
+    for (let i = 0; i < categories.length; i++) {
+      const cat = categories[i];
+      for (const sub of cat.subcategories ?? []) {
+        if (`${cat.key}::${sub.key}` === activeSelectedSubKey) {
+          return { category: cat, subcategory: sub, index: i };
+        }
+      }
+    }
+    return null;
+  }, [categories, activeSelectedSubKey]);
+
+  // Ensure the parent category of any restored/selected subcategory is expanded
+  useEffect(() => {
+    if (!selectedSub) return;
+    const parentKey = selectedSub.category.key;
+    setExpandedCats((prev) => (prev[parentKey] ? prev : { ...prev, [parentKey]: true }));
+  }, [selectedSub]);
 
   const expandableCategories = useMemo(
     () => categories.filter((c) => (c.subcategories?.length ?? 0) > 0),
@@ -227,11 +318,11 @@ export default function SemanticTreePanel({
           categories={categories}
           expandedCats={expandedCats}
           selectedSubKey={selectedSubKey}
-          snapshotKey={snapshot.id}
+          snapshotKey={snapshotSignature}
           isUz={isUz}
           onToggleCategory={toggleCategory}
-          onSelectSubcategory={(category, subcategory, index) =>
-            setSelectedSub({ category, subcategory, index })
+          onSelectSubcategory={(category, subcategory) =>
+            setSelectedSubKey(`${category.key}::${subcategory.key}`)
           }
           onExpandAll={expandableCategories.length > 0 ? handleExpandAll : undefined}
           onCollapseAll={expandableCategories.length > 0 ? handleCollapseAll : undefined}
@@ -247,10 +338,10 @@ export default function SemanticTreePanel({
           subcategory={selectedSub.subcategory}
           color={pickCategoryColor(selectedSub.category.title, selectedSub.index)}
           isUz={isUz}
-          onClose={() => setSelectedSub(null)}
+          isOverlayOpen={isOverlayOpen}
+          onClose={() => setSelectedSubKey(null)}
           onExampleClick={(ex) => {
             if (onExampleClick && ex.callId) {
-              setSelectedSub(null);
               onExampleClick(ex);
             }
           }}

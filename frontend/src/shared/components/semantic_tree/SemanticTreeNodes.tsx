@@ -60,7 +60,7 @@ export const RootTreeNode = forwardRef<HTMLDivElement, RootTreeNodeProps>(functi
     <div
       ref={ref}
       data-node-card="true"
-      className="relative w-[208px] rounded-2xl bg-white dark:bg-slate-900 border-2 border-indigo-200 dark:border-indigo-500/40 shadow-[0_8px_28px_-8px_rgba(79,70,229,0.28)] dark:shadow-[0_8px_28px_-8px_rgba(79,70,229,0.35)] p-3.5 select-none"
+      className="relative w-[208px] shrink-0 rounded-2xl bg-white dark:bg-slate-900 border-2 border-indigo-200 dark:border-indigo-500/40 shadow-[0_8px_28px_-8px_rgba(79,70,229,0.28)] dark:shadow-[0_8px_28px_-8px_rgba(79,70,229,0.35)] p-3.5 select-none"
     >
       <div className="flex items-start gap-2.5">
         <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-white flex items-center justify-center shrink-0 shadow-sm">
@@ -140,7 +140,7 @@ export const CategoryTreeNode = forwardRef<HTMLDivElement, CategoryTreeNodeProps
             onToggle();
           }
         }}
-        className={`relative w-[242px] text-left rounded-xl bg-white dark:bg-slate-900 border transition-[border-color,box-shadow] duration-150 select-none ${
+        className={`relative w-[242px] shrink-0 text-left rounded-xl bg-white dark:bg-slate-900 border transition-[border-color,box-shadow] duration-150 select-none ${
           isHovered
             ? 'border-slate-300 dark:border-slate-600 shadow-md'
             : 'border-slate-200/90 dark:border-slate-800 shadow-[0_3px_14px_-6px_rgba(15,23,42,0.14)] dark:shadow-[0_4px_16px_-6px_rgba(0,0,0,0.45)]'
@@ -250,7 +250,7 @@ export const SubcategoryTreeNode = forwardRef<HTMLButtonElement, SubcategoryTree
         onMouseEnter={() => onHoverChange(true)}
         onMouseLeave={() => onHoverChange(false)}
         onClick={onSelect}
-        className={`relative w-[228px] text-left rounded-xl bg-white dark:bg-slate-900 border transition-[border-color,box-shadow] duration-150 cursor-pointer select-none ${
+        className={`relative w-[228px] shrink-0 text-left rounded-xl bg-white dark:bg-slate-900 border transition-[border-color,box-shadow] duration-150 cursor-pointer select-none ${
           isSelected
             ? 'border-indigo-500 ring-2 ring-indigo-500/20 shadow-md'
             : isHovered
