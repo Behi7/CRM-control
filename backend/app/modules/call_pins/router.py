@@ -10,6 +10,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.database import get_db
 from app.core.module_access import parse_module_settings, require_module_access_async
+from app.core.openai_client import normalize_ai_provider
 from app.core.security import get_current_user
 from app.models import Account, CallPin
 from app.modules.call_pins.schemas import (
@@ -69,6 +70,7 @@ def _serialize_settings(request: Request, acc: Account, is_admin: bool) -> CallP
         autoPostToCrm=bool(cfg.get("auto_post_to_crm", True)),
         outputLanguage=normalize_output_language(cfg.get("output_language")),
         inputSource=normalize_input_source(cfg.get("input_source")),
+        aiProvider=normalize_ai_provider(cfg.get("ai_provider")),
         aiModel=str(cfg.get("ai_model") or ""),
         effectiveAiModel=_get_effective_model(acc, cfg),
         minDurationSec=int(cfg.get("min_duration_sec") or 30),
@@ -119,6 +121,7 @@ def apply_call_pins_settings_update(
     auto_post_to_crm: Optional[bool] = None,
     output_language: Optional[str] = None,
     input_source: Optional[str] = None,
+    ai_provider: Optional[str] = None,
     ai_model: Optional[str] = None,
     min_duration_sec: Optional[int] = None,
     disabled_pipeline_ids: Optional[list[int]] = None,
@@ -157,6 +160,30 @@ def apply_call_pins_settings_update(
                     detail="Transcription module must be enabled before switching input_source to 'transcript'",
                 )
         cfg["input_source"] = norm_input_source
+
+    effective_input_source = normalize_input_source(cfg.get("input_source"))
+    if ai_provider is not None:
+        norm_provider = str(ai_provider).strip().lower()
+        if norm_provider not in ("gemini", "openai"):
+            raise HTTPException(
+                status_code=400,
+                detail="Invalid ai_provider. Allowed values: 'gemini', 'openai'",
+            )
+        if norm_provider == "openai":
+            if effective_input_source != "transcript":
+                raise HTTPException(
+                    status_code=400,
+                    detail="OpenAI (GPT) provider is supported only in 'transcript' mode",
+                )
+            if not acc.openai_encrypted_token:
+                raise HTTPException(
+                    status_code=400,
+                    detail="OpenAI API key must be configured first",
+                )
+        cfg["ai_provider"] = norm_provider
+    elif input_source is not None and effective_input_source == "audio":
+        cfg["ai_provider"] = "gemini"
+
     if ai_model is not None:
         cfg["ai_model"] = ai_model.strip() or None
     if min_duration_sec is not None:
@@ -231,6 +258,7 @@ async def update_call_pins_settings(
         auto_post_to_crm=dto.autoPostToCrm,
         output_language=dto.outputLanguage,
         input_source=dto.inputSource,
+        ai_provider=dto.aiProvider,
         ai_model=dto.aiModel,
         min_duration_sec=dto.minDurationSec,
         disabled_pipeline_ids=dto.disabledPipelineIds,

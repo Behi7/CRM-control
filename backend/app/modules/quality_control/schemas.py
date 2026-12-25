@@ -8,6 +8,7 @@ class QcSettingsDto(BaseModel):
     accountId: int
     isEnabled: bool
     aiModel: str
+    aiProvider: str = "gemini"
     minDurationSec: int
     maxDurationSec: int
     systemPrompt: Optional[str] = None
@@ -19,6 +20,7 @@ class QcSettingsDto(BaseModel):
 class UpdateQcSettingsDto(BaseModel):
     isEnabled: Optional[bool] = None
     aiModel: Optional[str] = None
+    aiProvider: Optional[str] = None
     minDurationSec: Optional[int] = None
     maxDurationSec: Optional[int] = None
     systemPrompt: Optional[str] = None

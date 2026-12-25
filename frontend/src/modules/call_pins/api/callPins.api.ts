@@ -32,6 +32,7 @@ export interface CallPinsSettings {
   autoPostToCrm: boolean;
   outputLanguage: CallPinOutputLanguage;
   inputSource?: CallPinInputSource;
+  aiProvider?: 'gemini' | 'openai';
   aiModel: string;
   effectiveAiModel: string;
   minDurationSec: number;
@@ -50,6 +51,7 @@ export interface UpdateCallPinsSettingsPayload {
   autoPostToCrm?: boolean;
   outputLanguage?: CallPinOutputLanguage;
   inputSource?: CallPinInputSource;
+  aiProvider?: 'gemini' | 'openai';
   aiModel?: string;
   minDurationSec?: number;
   disabledPipelineIds?: number[];

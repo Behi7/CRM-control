@@ -1,6 +1,7 @@
 import { FileCheck, GitBranch, Headphones, Info, Loader2, RotateCcw } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
 import RulesSettingsTab from '@/modules/quality_control/components/RulesSettingsTab';
+import AiProviderToggle, { type AiProvider } from './AiProviderToggle';
 import InputSourceToggle, { type InputSourceMode } from './InputSourceToggle';
 import ModuleStatusCard from './ModuleStatusCard';
 import ToggleSwitch from './ToggleSwitch';
@@ -17,6 +18,9 @@ interface QcSettingsTabProps {
   onVisibilityChange: (v: VisibilityLevel) => void;
   model: string;
   onModelChange: (v: string) => void;
+  aiProvider: AiProvider;
+  onAiProviderChange: (v: AiProvider) => void;
+  hasOpenaiKey: boolean;
   minDuration: number;
   onMinDurationChange: (v: number) => void;
   maxDuration: number;
@@ -43,6 +47,9 @@ export default function QcSettingsTab({
   onVisibilityChange,
   model,
   onModelChange,
+  aiProvider,
+  onAiProviderChange,
+  hasOpenaiKey,
   minDuration,
   onMinDurationChange,
   maxDuration,
@@ -59,6 +66,13 @@ export default function QcSettingsTab({
 }: QcSettingsTabProps) {
   const { t, lang } = useLanguage();
   const isUz = lang === 'uz';
+
+  const handleInputSourceChange = (next: InputSourceMode) => {
+    onInputSourceChange(next);
+    if (next === 'audio' && aiProvider === 'openai') {
+      onAiProviderChange('gemini');
+    }
+  };
 
   const handleTogglePipeline = (pipeId: number, active: boolean) => {
     if (active) {
@@ -113,36 +127,53 @@ export default function QcSettingsTab({
       {subTab === 'settings' ? (
         <div className="space-y-5">
           <div className="ui-card p-5 space-y-4">
-            <div>
+            <AiProviderToggle
+              value={aiProvider}
+              onChange={onAiProviderChange}
+              inputSource={inputSource}
+              hasOpenaiKey={hasOpenaiKey}
+            />
+
+            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800">
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                {t('ai_qc_model_label')}
+                {aiProvider === 'openai'
+                  ? isUz
+                    ? 'OpenAI modeli (ixtiyoriy)'
+                    : 'Модель OpenAI (необязательно)'
+                  : t('ai_qc_model_label')}
               </label>
               <input
                 type="text"
                 value={model}
                 onChange={(e) => onModelChange(e.target.value)}
                 placeholder={
-                  baseModel
-                    ? `${isUz ? 'Asosiy sozlamalardan' : 'По умолчанию из общих'}: ${baseModel}`
-                    : 'gemini-2.5-flash'
+                  aiProvider === 'openai'
+                    ? 'gpt-6-luna'
+                    : baseModel
+                      ? `${isUz ? 'Asosiy sozlamalardan' : 'По умолчанию из общих'}: ${baseModel}`
+                      : 'gemini-2.5-flash'
                 }
                 className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
               />
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
-                {inputSource === 'transcript'
+                {aiProvider === 'openai'
                   ? isUz
-                    ? `Transkript matnini baholash modeli (transkribatsiya modelidan alohida). Bo'sh bo'lsa — asosiy model (${baseModel || 'gemini-2.5-flash'}).`
-                    : `Модель для оценки текста транскрипта (отдельно от модели транскрибации). Если пусто — используется базовая (${baseModel || 'gemini-2.5-flash'}).`
-                  : isUz
-                    ? `Bo‘sh qoldirilsa, umumiy model (${baseModel || 'gemini-2.5-flash'}) ishlatiladi.`
-                    : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-2.5-flash'}).`}
+                    ? "Transkript matnini baholash uchun OpenAI modeli. Bo‘sh qoldirilsa, gpt-6-luna ishlatiladi."
+                    : 'Модель OpenAI для оценки текста транскрипта. Если оставить пустым, используется gpt-6-luna.'
+                  : inputSource === 'transcript'
+                    ? isUz
+                      ? `Transkript matnini baholash modeli (transkribatsiya modelidan alohida). Bo'sh bo'lsa — asosiy model (${baseModel || 'gemini-2.5-flash'}).`
+                      : `Модель для оценки текста транскрипта (отдельно от модели транскрибации). Если пусто — используется базовая (${baseModel || 'gemini-2.5-flash'}).`
+                    : isUz
+                      ? `Bo‘sh qoldirilsa, umumiy model (${baseModel || 'gemini-2.5-flash'}) ishlatiladi.`
+                      : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-2.5-flash'}).`}
               </p>
             </div>
 
             <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
               <InputSourceToggle
                 value={inputSource}
-                onChange={onInputSourceChange}
+                onChange={handleInputSourceChange}
                 transcriptionEnabled={transcriptionEnabled}
               />
               {enabled && inputSource === 'transcript' && (

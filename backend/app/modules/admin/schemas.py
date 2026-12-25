@@ -19,6 +19,7 @@ class UpdateAiSettingsDto(BaseModel):
     aiEnabled: Optional[bool] = None
     aiModel: Optional[str] = None
     aiToken: Optional[str] = None
+    openaiToken: Optional[str] = None
     aiCompanyContext: Optional[str] = None
     chatEnabled: Optional[bool] = None
     chatVisibility: Optional[int] = None
@@ -28,6 +29,7 @@ class UpdateAiSettingsDto(BaseModel):
     qcEnabled: Optional[bool] = None
     qcVisibility: Optional[int] = None
     qcAiModel: Optional[str] = None
+    qcAiProvider: Optional[str] = None
     qcMinDurationSec: Optional[int] = None
     qcMaxDurationSec: Optional[int] = None
     qcSystemPrompt: Optional[str] = None
@@ -52,6 +54,7 @@ class UpdateAiSettingsDto(BaseModel):
     callPinsInputSource: Optional[str] = None
     callPinsMinDurationSec: Optional[int] = None
     callPinsAiModel: Optional[str] = None
+    callPinsAiProvider: Optional[str] = None
     callPinsDisabledPipelineIds: Optional[list[int]] = None
     callPinsTemplateFields: Optional[list[dict[str, Any]]] = None
     callPinsSystemPrompt: Optional[str] = None
@@ -70,5 +73,7 @@ class UpdateAiSettingsDto(BaseModel):
     transcriptionMode: Optional[str] = None
 
 class TestAiDto(BaseModel):
-    model: str
-    token: str
+    model: Optional[str] = None
+    token: Optional[str] = None
+    provider: Optional[str] = "gemini"
+    accountId: Optional[int] = None

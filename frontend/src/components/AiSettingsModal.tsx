@@ -27,6 +27,7 @@ import {
   type CallPinInputSource,
   type CallPinOutputLanguage,
 } from '../modules/call_pins/api/callPins.api';
+import type { AiProvider } from './ai_settings/AiProviderToggle';
 import AiSettingsSidebar from './ai_settings/AiSettingsSidebar';
 import AnomaliesSettingsTab from './ai_settings/AnomaliesSettingsTab';
 import ChatAiTab from './ai_settings/ChatAiTab';
@@ -55,6 +56,8 @@ export default function AiSettingsModal({
   // General AI settings (Base Fallback model)
   const [model, setModel] = useState('gemini-2.5-flash');
   const [token, setToken] = useState('');
+  const [openaiToken, setOpenaiToken] = useState('');
+  const [hasOpenaiToken, setHasOpenaiToken] = useState(false);
   const [companyContext, setCompanyContext] = useState('');
   const [enabled, setEnabled] = useState(false);
 
@@ -72,6 +75,7 @@ export default function AiSettingsModal({
   const [maxDuration, setMaxDuration] = useState(600);
   const [qcSystemPrompt, setQcSystemPrompt] = useState('');
   const [qcInputSource, setQcInputSource] = useState<'audio' | 'transcript'>('audio');
+  const [qcAiProvider, setQcAiProvider] = useState<AiProvider>('gemini');
   const [disabledPipelineIds, setDisabledPipelineIds] = useState<number[]>([]);
 
   // Anomaly Deals settings
@@ -91,6 +95,7 @@ export default function AiSettingsModal({
   const [callPinsAutoPostToCrm, setCallPinsAutoPostToCrm] = useState(true);
   const [callPinsOutputLanguage, setCallPinsOutputLanguage] = useState<CallPinOutputLanguage>('auto');
   const [callPinsInputSource, setCallPinsInputSource] = useState<CallPinInputSource>('audio');
+  const [callPinsAiProvider, setCallPinsAiProvider] = useState<AiProvider>('gemini');
   const [callPinsMinDurationSec, setCallPinsMinDurationSec] = useState(30);
   const [callPinsAiModel, setCallPinsAiModel] = useState('');
   const [callPinsTemplateFields, setCallPinsTemplateFields] = useState<CallPinEditableField[]>([]);
@@ -126,6 +131,8 @@ export default function AiSettingsModal({
   // Status & connection test
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
+  const [openaiTestResult, setOpenaiTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [isTestingOpenai, setIsTestingOpenai] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [err, setErr] = useState('');
 
@@ -193,6 +200,8 @@ export default function AiSettingsModal({
     if (!d) return;
 
     setModel(d.aiModel || 'gemini-2.5-flash');
+    setOpenaiToken('');
+    setHasOpenaiToken(Boolean(d.hasOpenaiToken));
     setCompanyContext(d.aiCompanyContext || '');
     setEnabled(d.aiEnabled ?? false);
 
@@ -209,7 +218,11 @@ export default function AiSettingsModal({
     setMinDuration(d.qcMinDurationSec ?? 20);
     setMaxDuration(d.qcMaxDurationSec ?? 600);
     setQcSystemPrompt(d.qcSystemPrompt || '');
-    setQcInputSource(d.qcInputSource === 'transcript' ? 'transcript' : 'audio');
+    const loadedQcInputSource = d.qcInputSource === 'transcript' ? 'transcript' : 'audio';
+    setQcInputSource(loadedQcInputSource);
+    setQcAiProvider(
+      loadedQcInputSource === 'transcript' && d.qcAiProvider === 'openai' ? 'openai' : 'gemini'
+    );
     setDisabledPipelineIds(d.qcDisabledPipelineIds || []);
 
     setAnomalyEnabled(d.anomalyEnabled ?? false);
@@ -237,6 +250,13 @@ export default function AiSettingsModal({
     setCallPinsEnabled(d.callPinsEnabled ?? false);
     if (d.callPinsInputSource === 'audio' || d.callPinsInputSource === 'transcript') {
       setCallPinsInputSource(d.callPinsInputSource);
+      setCallPinsAiProvider(
+        d.callPinsInputSource === 'transcript' && d.callPinsAiProvider === 'openai'
+          ? 'openai'
+          : 'gemini'
+      );
+    } else {
+      setCallPinsAiProvider(d.callPinsAiProvider === 'openai' ? 'openai' : 'gemini');
     }
 
     setChatVisibility((d.chatVisibility as VisibilityLevel) || (d.chatEnabled ? 3 : 1));
@@ -270,7 +290,7 @@ export default function AiSettingsModal({
 
   const saveMut = useMutation({
     mutationFn: (data: any) => adminApi.patchAiSettings(accountId, data),
-    onSuccess: () => {
+    onSuccess: (updated) => {
       qc.invalidateQueries({ queryKey: ['accounts'] });
       qc.invalidateQueries({ queryKey: ['sidebar-accounts'] });
       qc.invalidateQueries({ queryKey: ['ai-status'] });
@@ -285,6 +305,10 @@ export default function AiSettingsModal({
       qc.invalidateQueries({ queryKey: ['call-pins-settings', accountId] });
       qc.invalidateQueries({ queryKey: ['call-pins-list', accountId] });
       qc.invalidateQueries({ queryKey: ['transcription-calls', accountId] });
+      setOpenaiToken('');
+      if (updated && typeof updated.hasOpenaiToken === 'boolean') {
+        setHasOpenaiToken(updated.hasOpenaiToken);
+      }
       setTranscriptionResetActivatedAt(false);
       setTranscriptionAutoResetModules([]);
       setSaveSuccess(true);
@@ -319,6 +343,50 @@ export default function AiSettingsModal({
     }
   };
 
+  const handleTestOpenaiConnection = async () => {
+    if (!openaiToken.trim() && !hasOpenaiToken) {
+      setErr(
+        isUz
+          ? 'Aloqani tekshirish uchun OpenAI API kalitini kiriting'
+          : 'Введите OpenAI API Key для проверки соединения'
+      );
+      return;
+    }
+    setErr('');
+    setIsTestingOpenai(true);
+    setOpenaiTestResult(null);
+    try {
+      const res = await adminApi.testAi({
+        provider: 'openai',
+        token: openaiToken.trim() || undefined,
+        accountId,
+        model: 'gpt-6-luna',
+      });
+      setOpenaiTestResult(res);
+    } catch (e: any) {
+      setOpenaiTestResult({
+        ok: false,
+        message: e?.message || (isUz ? 'Aloqa tekshirishda xatolik' : 'Ошибка тестирования связи'),
+      });
+    } finally {
+      setIsTestingOpenai(false);
+    }
+  };
+
+  const handleQcInputSourceChange = (next: 'audio' | 'transcript') => {
+    setQcInputSource(next);
+    if (next === 'audio' && qcAiProvider === 'openai') {
+      setQcAiProvider('gemini');
+    }
+  };
+
+  const handleCallPinsInputSourceChange = (next: CallPinInputSource) => {
+    setCallPinsInputSource(next);
+    if (next === 'audio' && callPinsAiProvider === 'openai') {
+      setCallPinsAiProvider('gemini');
+    }
+  };
+
   const handleToggleTranscription = () => {
     const nextEnabled = !transcriptionEnabled;
     setTranscriptionEnabled(nextEnabled);
@@ -326,10 +394,12 @@ export default function AiSettingsModal({
       const switched: string[] = [];
       if (qcInputSource === 'transcript') {
         setQcInputSource('audio');
+        setQcAiProvider('gemini');
         switched.push(isUz ? 'Sifat nazorati' : 'Контроль качества');
       }
       if (callPinsInputSource === 'transcript') {
         setCallPinsInputSource('audio');
+        setCallPinsAiProvider('gemini');
         switched.push(isUz ? "Qo'ng'iroq xulosalari" : 'Итоги звонков');
       }
       if (switched.length > 0) {
@@ -360,6 +430,7 @@ export default function AiSettingsModal({
         qcMaxDurationSec: Number(maxDuration) || 600,
         qcSystemPrompt: qcSystemPrompt.trim() || null,
         qcInputSource,
+        qcAiProvider: qcInputSource === 'audio' ? 'gemini' : qcAiProvider,
         qcDisabledPipelineIds: disabledPipelineIds,
         anomalyEnabled,
         anomalyVisibility,
@@ -375,6 +446,7 @@ export default function AiSettingsModal({
         telegramBotsVisibility,
         callPinsEnabled,
         callPinsVisibility,
+        callPinsAiProvider: callPinsInputSource === 'audio' ? 'gemini' : callPinsAiProvider,
         transcriptionEnabled,
         transcriptionVisibility,
         transcriptionMinDurationSec: Number(transcriptionMinDurationSec) || 20,
@@ -416,6 +488,7 @@ export default function AiSettingsModal({
       if (token.trim()) {
         payload.aiToken = token.trim();
       }
+      payload.openaiToken = openaiToken.trim() || undefined;
       await saveMut.mutateAsync(payload);
     } catch {
       // handled by mutation onError
@@ -423,6 +496,7 @@ export default function AiSettingsModal({
   };
 
   const pipelines = pipelinesQuery.data?.items || [];
+  const hasOpenaiKey = hasOpenaiToken || Boolean(openaiToken.trim());
   const showsImmediateSaveNote =
     (activeTab === 'qc' && qcSubTab === 'rules') || activeTab === 'telegram_bots';
 
@@ -500,6 +574,12 @@ export default function AiSettingsModal({
                       isTesting={isTesting}
                       testResult={testResult}
                       onTestConnection={handleTest}
+                      openaiToken={openaiToken}
+                      onOpenaiTokenChange={setOpenaiToken}
+                      hasOpenaiToken={hasOpenaiToken}
+                      isTestingOpenai={isTestingOpenai}
+                      openaiTestResult={openaiTestResult}
+                      onTestOpenaiConnection={handleTestOpenaiConnection}
                     />
                   )}
 
@@ -563,6 +643,9 @@ export default function AiSettingsModal({
                       onVisibilityChange={setQcVisibility}
                       model={qcModel}
                       onModelChange={setQcModel}
+                      aiProvider={qcAiProvider}
+                      onAiProviderChange={setQcAiProvider}
+                      hasOpenaiKey={hasOpenaiKey}
                       minDuration={minDuration}
                       onMinDurationChange={setMinDuration}
                       maxDuration={maxDuration}
@@ -572,7 +655,7 @@ export default function AiSettingsModal({
                       disabledPipelineIds={disabledPipelineIds}
                       onDisabledPipelineIdsChange={setDisabledPipelineIds}
                       inputSource={qcInputSource}
-                      onInputSourceChange={setQcInputSource}
+                      onInputSourceChange={handleQcInputSourceChange}
                       transcriptionEnabled={transcriptionEnabled}
                       pipelines={pipelines}
                       pipelinesLoading={pipelinesQuery.isLoading}
@@ -671,12 +754,15 @@ export default function AiSettingsModal({
                         outputLanguage={callPinsOutputLanguage}
                         onOutputLanguageChange={setCallPinsOutputLanguage}
                         inputSource={callPinsInputSource}
-                        onInputSourceChange={setCallPinsInputSource}
+                        onInputSourceChange={handleCallPinsInputSourceChange}
                         transcriptionEnabled={transcriptionEnabled}
                         minDurationSec={callPinsMinDurationSec}
                         onMinDurationSecChange={setCallPinsMinDurationSec}
                         aiModel={callPinsAiModel}
                         onAiModelChange={setCallPinsAiModel}
+                        aiProvider={callPinsAiProvider}
+                        onAiProviderChange={setCallPinsAiProvider}
+                        hasOpenaiKey={hasOpenaiKey}
                         templateFields={callPinsTemplateFields}
                         onTemplateFieldsChange={setCallPinsTemplateFields}
                         systemPrompt={callPinsSystemPrompt}

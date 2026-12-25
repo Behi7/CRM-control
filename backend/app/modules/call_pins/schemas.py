@@ -25,6 +25,7 @@ class CallPinsSettingsDto(BaseModel):
     autoPostToCrm: bool = True
     outputLanguage: str = "auto"
     inputSource: str = "audio"
+    aiProvider: str = "gemini"
     aiModel: str = ""
     effectiveAiModel: str = "gemini-2.5-flash"
     minDurationSec: int = 30
@@ -43,6 +44,7 @@ class UpdateCallPinsSettingsDto(BaseModel):
     autoPostToCrm: Optional[bool] = None
     outputLanguage: Optional[str] = None
     inputSource: Optional[str] = None
+    aiProvider: Optional[str] = None
     aiModel: Optional[str] = None
     minDurationSec: Optional[int] = None
     disabledPipelineIds: Optional[List[int]] = None

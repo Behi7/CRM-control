@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ToggleSwitch from '../../../components/ai_settings/ToggleSwitch';
+import AiProviderToggle, { type AiProvider } from '../../../components/ai_settings/AiProviderToggle';
 import InputSourceToggle from '../../../components/ai_settings/InputSourceToggle';
 import type {
   CallPinInputSource,
@@ -76,6 +77,9 @@ interface CallPinsSettingsSectionProps {
   onMinDurationSecChange: (value: number) => void;
   aiModel: string;
   onAiModelChange: (value: string) => void;
+  aiProvider?: AiProvider;
+  onAiProviderChange?: (value: AiProvider) => void;
+  hasOpenaiKey?: boolean;
   templateFields: CallPinEditableField[];
   onTemplateFieldsChange: (fields: CallPinEditableField[]) => void;
   systemPrompt: string;
@@ -98,6 +102,9 @@ export default function CallPinsSettingsSection({
   onMinDurationSecChange,
   aiModel,
   onAiModelChange,
+  aiProvider = 'gemini',
+  onAiProviderChange,
+  hasOpenaiKey = false,
   templateFields,
   onTemplateFieldsChange,
   systemPrompt,
@@ -109,6 +116,13 @@ export default function CallPinsSettingsSection({
 }: CallPinsSettingsSectionProps) {
   const { lang } = useLanguage();
   const isUz = lang === 'uz';
+
+  const handleInputSourceChange = (next: CallPinInputSource) => {
+    onInputSourceChange?.(next);
+    if (next === 'audio' && aiProvider === 'openai') {
+      onAiProviderChange?.('gemini');
+    }
+  };
 
   const handleOutputLanguageSelect = (nextLang: CallPinOutputLanguage) => {
     onOutputLanguageChange(nextLang);
@@ -237,7 +251,7 @@ export default function CallPinsSettingsSection({
           <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 space-y-3">
             <InputSourceToggle
               value={inputSource}
-              onChange={onInputSourceChange}
+              onChange={handleInputSourceChange}
               transcriptionEnabled={transcriptionEnabled}
             />
             {inputSource === 'transcript' && (
@@ -250,6 +264,17 @@ export default function CallPinsSettingsSection({
                 </span>
               </div>
             )}
+          </div>
+        )}
+
+        {onAiProviderChange && (
+          <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4">
+            <AiProviderToggle
+              value={aiProvider}
+              onChange={onAiProviderChange}
+              inputSource={inputSource}
+              hasOpenaiKey={hasOpenaiKey}
+            />
           </div>
         )}
 
@@ -275,15 +300,32 @@ export default function CallPinsSettingsSection({
           )}
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isUz ? 'AI model (ixtiyoriy)' : 'Модель Gemini (необязательно)'}
+              {aiProvider === 'openai'
+                ? isUz
+                  ? 'OpenAI model (ixtiyoriy)'
+                  : 'Модель OpenAI (необязательно)'
+                : isUz
+                  ? 'AI model (ixtiyoriy)'
+                  : 'Модель Gemini (необязательно)'}
             </label>
             <input
               type="text"
               value={aiModel}
               onChange={(e) => onAiModelChange(e.target.value)}
-              placeholder={`${isUz ? 'Standart' : 'По умолчанию'}: ${effectiveAiModel || 'gemini-2.5-flash'}`}
+              placeholder={
+                aiProvider === 'openai'
+                  ? 'gpt-6-luna'
+                  : `${isUz ? 'Standart' : 'По умолчанию'}: ${effectiveAiModel || 'gemini-2.5-flash'}`
+              }
               className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
             />
+            {aiProvider === 'openai' && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                {isUz
+                  ? "Bo‘sh qoldirilsa, gpt-6-luna ishlatiladi."
+                  : 'Если оставить пустым, используется gpt-6-luna.'}
+              </p>
+            )}
           </div>
         </div>
       </div>

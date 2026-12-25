@@ -17,6 +17,11 @@ from app.core.ai_limiter import acquire_gemini_slot
 from app.core.audio_fetch import download_audio_safe, validate_gemini_model_name
 from app.core.cache import cache_get_json, cache_set_json
 from app.core.database import AsyncSessionLocal
+from app.core.openai_client import (
+    normalize_ai_provider,
+    normalize_openai_model,
+    openai_chat_json,
+)
 from app.models import (
     Account, Lead, Pipeline, AmoUser, LeadTag,
     QcSettings, QcRule, QcCallEvaluation, CallTranscript,
@@ -649,6 +654,43 @@ async def _evaluate_call_transcript_with_gemini_or_raise(
     )
 
 
+async def _evaluate_call_transcript_with_openai_or_raise(
+    api_key: str,
+    model_name: str,
+    transcript_text: str,
+    rules: List[Dict[str, Any]],
+    system_prompt: Optional[str] = None,
+    duration_sec: Optional[float] = None,
+    company_context: Optional[str] = None,
+    max_retries: int = 3,
+) -> Optional[Dict[str, Any]]:
+    """Evaluates a call transcript via OpenAI Chat Completions using the same QC rules, prompt, and JSON schema."""
+    clean_model = normalize_openai_model(model_name)
+    system_instruction = _build_qc_system_instruction(
+        rules=rules,
+        custom_prompt=system_prompt,
+        company_context=company_context,
+        is_transcript=True,
+    )
+
+    dur_hint = f" (duration: {int(round(duration_sec))}s)" if (duration_sec and duration_sec > 0) else ""
+    user_text = (
+        f"Read the following call transcript{dur_hint} and evaluate it strictly against the provided laws. "
+        "Return response strictly in JSON.\n\n"
+        f"TRANSCRIPT:\n{transcript_text}"
+    )
+
+    return await openai_chat_json(
+        api_key=api_key,
+        model_name=clean_model,
+        system_prompt=system_instruction,
+        user_text=user_text,
+        temperature=0.1,
+        reasoning_effort="low",
+        max_retries=max_retries,
+    )
+
+
 async def evaluate_call_with_gemini(
     audio_bytes: bytes,
     mime_type: str,
@@ -810,16 +852,8 @@ async def process_call_evaluation(
 
     account_id = call_eval.account_id
     acc = (await session.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
-    if not acc or not acc.ai_encrypted_token:
-        logger.warning(f"Account #{account_id}: no Gemini token, skipping evaluation of call #{eval_id}")
-        if call_eval.status == "processing":
-            call_eval.status = "error"
-            call_eval.error_message = "Не настроен API-ключ Gemini"
-            call_eval.skip_reason = "Не настроен API-ключ Gemini"
-            call_eval.processing_started_at = None
-            call_eval.next_retry_at = None
-            call_eval.updated_at = now_utc
-            await session.commit()
+    if not acc:
+        logger.warning(f"Account #{account_id} not found, skipping evaluation of call #{eval_id}")
         return False
 
     qc_settings = (await session.execute(select(QcSettings).where(QcSettings.account_id == account_id))).scalar_one_or_none()
@@ -836,6 +870,34 @@ async def process_call_evaluation(
     input_source = (qc_settings.input_source or "audio").strip().lower()
     if input_source not in ("audio", "transcript"):
         input_source = "audio"
+
+    qc_provider = (
+        normalize_ai_provider(getattr(qc_settings, "ai_provider", "gemini"))
+        if input_source == "transcript"
+        else "gemini"
+    )
+    if qc_provider == "openai" and not acc.openai_encrypted_token:
+        logger.warning(f"Account #{account_id}: no OpenAI token, skipping evaluation of call #{eval_id}")
+        if call_eval.status == "processing":
+            call_eval.status = "error"
+            call_eval.error_message = "Не настроен API-ключ OpenAI"
+            call_eval.skip_reason = "Не настроен API-ключ OpenAI"
+            call_eval.processing_started_at = None
+            call_eval.next_retry_at = None
+            call_eval.updated_at = now_utc
+            await session.commit()
+        return False
+    if qc_provider != "openai" and not acc.ai_encrypted_token:
+        logger.warning(f"Account #{account_id}: no Gemini token, skipping evaluation of call #{eval_id}")
+        if call_eval.status == "processing":
+            call_eval.status = "error"
+            call_eval.error_message = "Не настроен API-ключ Gemini"
+            call_eval.skip_reason = "Не настроен API-ключ Gemini"
+            call_eval.processing_started_at = None
+            call_eval.next_retry_at = None
+            call_eval.updated_at = now_utc
+            await session.commit()
+        return False
 
     if input_source == "audio" and not (call_eval.recording_url or "").strip():
         if call_eval.status == "processing":
@@ -980,21 +1042,34 @@ async def process_call_evaluation(
             if ct.audio_duration_sec is not None and ct.audio_duration_sec > 0:
                 call_eval.measured_duration_sec = int(round(ct.audio_duration_sec))
 
-        gemini_key = decrypt_token(acc.ai_encrypted_token)
         rules = await get_active_rules(session, account_id, call_eval.pipeline_id)
         source_mode_val = "transcript"
         transcript_id_val = ct.id
 
         try:
-            analysis = await _evaluate_call_transcript_with_gemini_or_raise(
-                api_key=gemini_key,
-                model_name=qc_settings.ai_model or acc.ai_model or "gemini-2.0-flash",
-                transcript_text=transcript_text,
-                rules=rules,
-                system_prompt=qc_settings.system_prompt,
-                duration_sec=eff_dur,
-                company_context=acc.ai_company_context,
-            )
+            if qc_provider == "openai":
+                openai_key = decrypt_token(acc.openai_encrypted_token)
+                openai_model = normalize_openai_model(qc_settings.ai_model)
+                analysis = await _evaluate_call_transcript_with_openai_or_raise(
+                    api_key=openai_key,
+                    model_name=openai_model,
+                    transcript_text=transcript_text,
+                    rules=rules,
+                    system_prompt=qc_settings.system_prompt,
+                    duration_sec=eff_dur,
+                    company_context=acc.ai_company_context,
+                )
+            else:
+                gemini_key = decrypt_token(acc.ai_encrypted_token)
+                analysis = await _evaluate_call_transcript_with_gemini_or_raise(
+                    api_key=gemini_key,
+                    model_name=qc_settings.ai_model or acc.ai_model or "gemini-2.0-flash",
+                    transcript_text=transcript_text,
+                    rules=rules,
+                    system_prompt=qc_settings.system_prompt,
+                    duration_sec=eff_dur,
+                    company_context=acc.ai_company_context,
+                )
         except Exception as e:
             _apply_qc_failure(
                 call_eval,

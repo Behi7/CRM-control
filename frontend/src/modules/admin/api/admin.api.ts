@@ -18,6 +18,7 @@ export interface AiSettingsResponse {
   aiEnabled: boolean;
   aiModel: string;
   hasToken: boolean;
+  hasOpenaiToken?: boolean;
   aiCompanyContext: string;
   chatEnabled?: boolean;
   chatVisibility?: number;
@@ -32,6 +33,7 @@ export interface AiSettingsResponse {
   qcSystemPrompt?: string | null;
   qcDisabledPipelineIds?: number[];
   qcInputSource?: 'audio' | 'transcript';
+  qcAiProvider?: 'gemini' | 'openai';
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
   anomalyAiModel?: string;
@@ -47,6 +49,7 @@ export interface AiSettingsResponse {
   callPinsEnabled?: boolean;
   callPinsVisibility?: number;
   callPinsInputSource?: CallPinInputSource;
+  callPinsAiProvider?: 'gemini' | 'openai';
   transcriptionEnabled?: boolean;
   transcriptionVisibility?: number;
   transcriptionActivatedAt?: string | null;
@@ -67,6 +70,7 @@ export interface PatchAiSettingsDto {
   aiEnabled?: boolean;
   aiModel?: string;
   aiToken?: string;
+  openaiToken?: string;
   aiCompanyContext?: string;
   chatEnabled?: boolean;
   chatVisibility?: number;
@@ -81,6 +85,7 @@ export interface PatchAiSettingsDto {
   qcSystemPrompt?: string | null;
   qcDisabledPipelineIds?: number[];
   qcInputSource?: 'audio' | 'transcript';
+  qcAiProvider?: 'gemini' | 'openai';
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
   anomalyAiModel?: string;
@@ -98,6 +103,7 @@ export interface PatchAiSettingsDto {
   callPinsAutoPostToCrm?: boolean;
   callPinsOutputLanguage?: CallPinOutputLanguage;
   callPinsInputSource?: CallPinInputSource;
+  callPinsAiProvider?: 'gemini' | 'openai';
   callPinsMinDurationSec?: number;
   callPinsAiModel?: string;
   callPinsDisabledPipelineIds?: number[];
@@ -140,6 +146,11 @@ export const adminApi = {
   getAiSettings: (id: number) => baseApi<AiSettingsResponse>(`/admin/accounts/${id}/ai-settings`),
   patchAiSettings: (id: number, data: PatchAiSettingsDto) =>
     baseApi<AiSettingsResponse>(`/admin/accounts/${id}/ai-settings`, { method: 'PATCH', body: JSON.stringify(data) }),
-  testAi: (data: { model: string; token: string }) =>
+  testAi: (data: {
+    provider?: 'gemini' | 'openai';
+    model?: string;
+    token?: string;
+    accountId?: number;
+  }) =>
     baseApi<{ ok: boolean; message: string }>('/admin/ai/test', { method: 'POST', body: JSON.stringify(data) }),
 };

@@ -22,6 +22,11 @@ from app.config import settings
 from app.core.ai_limiter import acquire_gemini_slot
 from app.core.audio_fetch import download_audio_safe, validate_gemini_model_name
 from app.core.database import AsyncSessionLocal
+from app.core.openai_client import (
+    normalize_ai_provider,
+    normalize_openai_model,
+    openai_chat_json,
+)
 from app.core.security import decrypt_token
 from app.models import (
     Account,
@@ -287,6 +292,11 @@ def normalize_input_source(raw: Any) -> str:
 
 
 def _get_effective_model(account: Account, cfg: Dict[str, Any]) -> str:
+    if (
+        normalize_input_source(cfg.get("input_source")) == "transcript"
+        and normalize_ai_provider(cfg.get("ai_provider")) == "openai"
+    ):
+        return normalize_openai_model(cfg.get("ai_model"))
     return (
         str(cfg.get("ai_model") or "").strip()
         or str(account.ai_model or "").strip()
@@ -610,6 +620,20 @@ async def _call_gemini_audio(
     )
 
 
+def _build_transcript_system_prompt(system_prompt: str) -> str:
+    transcript_system_prompt = re.sub(
+        r"listen\s+(?:carefully\s+)?to\s+the\s+call\s+audio",
+        "read the call transcript carefully",
+        system_prompt,
+        flags=re.IGNORECASE,
+    )
+    return (
+        f"{transcript_system_prompt}\n\n"
+        "Note: You are evaluating a speaker-labeled text transcript (not audio). "
+        "Extract facts strictly from the dialogue text."
+    )
+
+
 async def _call_gemini_transcript(
     *,
     api_key: str,
@@ -618,16 +642,11 @@ async def _call_gemini_transcript(
     transcript_text: str,
     max_retries: int = 3,
 ) -> Dict[str, Any]:
-    transcript_system_prompt = re.sub(
-        r"listen\s+(?:carefully\s+)?to\s+the\s+call\s+audio",
-        "read the call transcript carefully",
-        system_prompt,
-        flags=re.IGNORECASE,
-    )
-    transcript_system_prompt = (
-        f"{transcript_system_prompt}\n\n"
-        "Note: You are evaluating a speaker-labeled text transcript (not audio). "
-        "Extract facts strictly from the dialogue text."
+    transcript_system_prompt = _build_transcript_system_prompt(system_prompt)
+    user_text = (
+        "Read this call transcript carefully and extract the structured "
+        "AI Call Pin JSON strictly following the system instructions.\n\n"
+        f"TRANSCRIPT:\n{transcript_text}"
     )
 
     payload = {
@@ -635,15 +654,7 @@ async def _call_gemini_transcript(
         "contents": [
             {
                 "role": "user",
-                "parts": [
-                    {
-                        "text": (
-                            "Read this call transcript carefully and extract the structured "
-                            "AI Call Pin JSON strictly following the system instructions.\n\n"
-                            f"TRANSCRIPT:\n{transcript_text}"
-                        )
-                    }
-                ],
+                "parts": [{"text": user_text}],
             }
         ],
         "generationConfig": {
@@ -656,6 +667,32 @@ async def _call_gemini_transcript(
         api_key=api_key,
         model_name=model_name,
         payload=payload,
+        max_retries=max_retries,
+    )
+
+
+async def _call_openai_transcript(
+    *,
+    api_key: str,
+    model_name: str,
+    system_prompt: str,
+    transcript_text: str,
+    max_retries: int = 3,
+) -> Dict[str, Any]:
+    transcript_system_prompt = _build_transcript_system_prompt(system_prompt)
+    user_text = (
+        "Read this call transcript carefully and extract the structured "
+        "AI Call Pin JSON strictly following the system instructions.\n\n"
+        f"TRANSCRIPT:\n{transcript_text}"
+    )
+
+    return await openai_chat_json(
+        api_key=api_key,
+        model_name=normalize_openai_model(model_name),
+        system_prompt=transcript_system_prompt,
+        user_text=user_text,
+        temperature=0.1,
+        reasoning_effort="low",
         max_retries=max_retries,
     )
 
@@ -1033,11 +1070,23 @@ async def generate_pin_for_call(
             await session.commit()
             return pin, None
 
-    if not account.ai_encrypted_token:
+    ai_provider = (
+        normalize_ai_provider(cfg.get("ai_provider"))
+        if input_source == "transcript"
+        else "gemini"
+    )
+    encrypted_token = (
+        account.openai_encrypted_token
+        if ai_provider == "openai"
+        else account.ai_encrypted_token
+    )
+    token_label = "OpenAI API" if ai_provider == "openai" else "AI"
+
+    if not encrypted_token:
         pin.status = "error"
         pin.source_mode = input_source
         pin.transcript_id = transcript_id
-        pin.error_message = "AI token not configured for account"
+        pin.error_message = f"{token_label} token not configured for account"
         pin.processing_started_at = None
         pin.next_retry_at = None
         pin.updated_at = datetime.now(timezone.utc)
@@ -1045,19 +1094,23 @@ async def generate_pin_for_call(
         return pin, None
 
     try:
-        api_key = decrypt_token(account.ai_encrypted_token)
+        api_key = decrypt_token(encrypted_token)
     except Exception as e:
         pin.status = "error"
         pin.source_mode = input_source
         pin.transcript_id = transcript_id
-        pin.error_message = f"Failed to decrypt AI token: {e}"[:1000]
+        pin.error_message = f"Failed to decrypt {token_label} token: {e}"[:1000]
         pin.processing_started_at = None
         pin.next_retry_at = None
         pin.updated_at = datetime.now(timezone.utc)
         await session.commit()
         return pin, None
 
-    model_name = _get_effective_model(account, cfg)
+    model_name = (
+        normalize_openai_model(cfg.get("ai_model"))
+        if ai_provider == "openai"
+        else _get_effective_model(account, cfg)
+    )
     output_language = normalize_output_language(cfg.get("output_language"))
     template_fields = _get_template_fields(cfg)
     system_prompt = _build_pin_prompt(
@@ -1069,12 +1122,20 @@ async def generate_pin_for_call(
 
     try:
         if input_source == "transcript":
-            parsed = await _call_gemini_transcript(
-                api_key=api_key,
-                model_name=model_name,
-                system_prompt=system_prompt,
-                transcript_text=transcript_text or "",
-            )
+            if ai_provider == "openai":
+                parsed = await _call_openai_transcript(
+                    api_key=api_key,
+                    model_name=model_name,
+                    system_prompt=system_prompt,
+                    transcript_text=transcript_text or "",
+                )
+            else:
+                parsed = await _call_gemini_transcript(
+                    api_key=api_key,
+                    model_name=model_name,
+                    system_prompt=system_prompt,
+                    transcript_text=transcript_text or "",
+                )
             pin.source_mode = "transcript"
             pin.transcript_id = transcript_id
         else:

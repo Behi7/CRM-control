@@ -16,6 +16,12 @@ interface GeneralAiTabProps {
   isTesting: boolean;
   testResult: { ok: boolean; message: string } | null;
   onTestConnection: () => void;
+  openaiToken: string;
+  onOpenaiTokenChange: (value: string) => void;
+  hasOpenaiToken: boolean;
+  isTestingOpenai: boolean;
+  openaiTestResult: { ok: boolean; message: string } | null;
+  onTestOpenaiConnection: () => void;
 }
 
 export default function GeneralAiTab({
@@ -31,10 +37,17 @@ export default function GeneralAiTab({
   isTesting,
   testResult,
   onTestConnection,
+  openaiToken,
+  onOpenaiTokenChange,
+  hasOpenaiToken,
+  isTestingOpenai,
+  openaiTestResult,
+  onTestOpenaiConnection,
 }: GeneralAiTabProps) {
   const { t, lang } = useLanguage();
   const isUz = lang === 'uz';
   const [showToken, setShowToken] = useState(false);
+  const [showOpenaiToken, setShowOpenaiToken] = useState(false);
 
   return (
     <div className="space-y-5">
@@ -132,6 +145,92 @@ export default function GeneralAiTab({
               >
                 {testResult.ok ? <CheckCircle2 size={15} className="shrink-0" /> : <AlertCircle size={15} className="shrink-0" />}
                 <span>{testResult.message}</span>
+              </div>
+            )}
+          </div>
+
+          <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
+            <div className="flex flex-wrap justify-between items-center gap-2">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                OpenAI API Key (GPT)
+              </label>
+              {hasOpenaiToken && (
+                <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium inline-flex items-center gap-1">
+                  <CheckCircle2 size={12} />
+                  {isUz ? 'Kalit saqlangan' : 'Ключ сохранён'}
+                </span>
+              )}
+            </div>
+
+            <div className="relative">
+              <input
+                type={showOpenaiToken ? 'text' : 'password'}
+                value={openaiToken}
+                onChange={(e) => onOpenaiTokenChange(e.target.value)}
+                placeholder={
+                  hasOpenaiToken
+                    ? isUz
+                      ? 'Kalit saqlangan (almashtirish uchun yangisini kiriting)'
+                      : 'Ключ сохранён (введите новый для замены)'
+                    : 'sk-...'
+                }
+                className="ui-control w-full pl-3 pr-9 font-mono text-xs placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setShowOpenaiToken((v) => !v)}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                tabIndex={-1}
+                title={showOpenaiToken ? 'Hide API key' : 'Show API key'}
+              >
+                {showOpenaiToken ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
+
+            <div className="flex flex-wrap justify-between items-center gap-2 pt-0.5">
+              <div className="text-[11px] text-slate-400 dark:text-slate-500 space-y-0.5">
+                <p>AES-256-GCM</p>
+                <p>
+                  {isUz
+                    ? 'SN va Xulosalardagi «Transkript» rejimlari uchun (masalan, gpt-6-luna)'
+                    : 'Для режимов «Транскрипт» в КК и Итогах (напр. gpt-6-luna)'}
+                </p>
+              </div>
+              {(openaiToken.trim() || hasOpenaiToken) && (
+                <button
+                  type="button"
+                  onClick={onTestOpenaiConnection}
+                  disabled={isTestingOpenai}
+                  className="h-8 px-3 rounded-lg border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/70 dark:bg-indigo-500/10 hover:bg-indigo-100/80 dark:hover:bg-indigo-500/20 text-xs font-medium text-indigo-700 dark:text-indigo-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  {isTestingOpenai && <Loader2 size={12} className="animate-spin" />}
+                  <span>
+                    {isTestingOpenai
+                      ? isUz
+                        ? 'Tekshirilmoqda...'
+                        : 'Проверка...'
+                      : isUz
+                        ? 'Tekshirish'
+                        : 'Проверить'}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {openaiTestResult && (
+              <div
+                className={`mt-2 p-2.5 rounded-lg text-xs flex items-center gap-2 border ${
+                  openaiTestResult.ok
+                    ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-900/50'
+                    : 'bg-rose-50 dark:bg-rose-950/50 text-rose-800 dark:text-rose-300 border-rose-200/80 dark:border-rose-900/50'
+                }`}
+              >
+                {openaiTestResult.ok ? (
+                  <CheckCircle2 size={15} className="shrink-0" />
+                ) : (
+                  <AlertCircle size={15} className="shrink-0" />
+                )}
+                <span>{openaiTestResult.message}</span>
               </div>
             )}
           </div>

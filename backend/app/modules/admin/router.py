@@ -12,7 +12,12 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 from app.core.database import get_db
 from app.core.security import (
-    require_admin, hash_password, encrypt_token
+    require_admin, hash_password, encrypt_token, decrypt_token
+)
+from app.core.openai_client import (
+    normalize_ai_provider,
+    normalize_openai_model,
+    openai_test_connection,
 )
 from app.core.module_access import parse_module_settings, parse_qc_settings
 from app.modules.ai_chat.agent import normalize_thinking_level
@@ -573,6 +578,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "aiEnabled": acc.ai_enabled,
         "aiModel": acc.ai_model or "gemini-2.5-flash",
         "hasToken": bool(acc.ai_encrypted_token),
+        "hasOpenaiToken": bool(acc.openai_encrypted_token),
         "aiCompanyContext": acc.ai_company_context or "",
         "chatEnabled": chat_enabled,
         "chatVisibility": chat_vis,
@@ -582,6 +588,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "qcEnabled": qc_enabled,
         "qcVisibility": qc_vis,
         "qcAiModel": qc.ai_model or "" if qc else "",
+        "qcAiProvider": normalize_ai_provider(qc.ai_provider if qc else "gemini"),
         "qcMinDurationSec": qc.min_duration_sec if qc else 20,
         "qcMaxDurationSec": qc.max_duration_sec if qc else 600,
         "qcSystemPrompt": qc.system_prompt if qc else None,
@@ -602,6 +609,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "callPinsEnabled": pins_enabled,
         "callPinsVisibility": pins_vis,
         "callPinsInputSource": normalize_input_source(pins_cfg.get("input_source")),
+        "callPinsAiProvider": normalize_ai_provider(pins_cfg.get("ai_provider")),
         **serialize_transcription_settings_fields(acc.transcription_settings),
         "customFields": custom_fields,
     }
@@ -620,8 +628,10 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         acc.ai_model = dto.aiModel.strip() or "gemini-2.5-flash"
     if dto.aiCompanyContext is not None:
         acc.ai_company_context = dto.aiCompanyContext.strip()
-    if dto.aiToken:
+    if dto.aiToken and dto.aiToken.strip():
         acc.ai_encrypted_token = encrypt_token(dto.aiToken.strip())
+    if dto.openaiToken and dto.openaiToken.strip():
+        acc.openai_encrypted_token = encrypt_token(dto.openaiToken.strip())
 
     now_utc = datetime.now(timezone.utc)
 
@@ -741,6 +751,29 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
             )
         qc.input_source = normalized_qc_input_source
 
+    effective_qc_input_source = (qc.input_source or "audio").strip().lower()
+    if dto.qcAiProvider is not None:
+        normalized_qc_provider = dto.qcAiProvider.strip().lower()
+        if normalized_qc_provider not in ("gemini", "openai"):
+            raise HTTPException(
+                status_code=400,
+                detail="qcAiProvider must be 'gemini' or 'openai'",
+            )
+        if normalized_qc_provider == "openai":
+            if effective_qc_input_source != "transcript":
+                raise HTTPException(
+                    status_code=400,
+                    detail="OpenAI (GPT) provider is supported only in 'transcript' mode",
+                )
+            if not acc.openai_encrypted_token:
+                raise HTTPException(
+                    status_code=400,
+                    detail="OpenAI API key must be configured first",
+                )
+        qc.ai_provider = normalized_qc_provider
+    elif dto.qcInputSource is not None and effective_qc_input_source == "audio":
+        qc.ai_provider = "gemini"
+
     normalized_pins_input_source: Optional[str] = None
     if dto.callPinsInputSource is not None:
         normalized_pins_input_source = dto.callPinsInputSource.strip().lower()
@@ -826,6 +859,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         auto_post_to_crm=dto.callPinsAutoPostToCrm,
         output_language=dto.callPinsOutputLanguage,
         input_source=normalized_pins_input_source,
+        ai_provider=dto.callPinsAiProvider,
         ai_model=dto.callPinsAiModel,
         min_duration_sec=dto.callPinsMinDurationSec,
         disabled_pipeline_ids=dto.callPinsDisabledPipelineIds,
@@ -858,6 +892,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "aiEnabled": acc.ai_enabled,
         "aiModel": acc.ai_model or "gemini-2.5-flash",
         "hasToken": bool(acc.ai_encrypted_token),
+        "hasOpenaiToken": bool(acc.openai_encrypted_token),
         "aiCompanyContext": acc.ai_company_context or "",
         "chatEnabled": chat_enabled,
         "chatVisibility": chat_vis,
@@ -867,6 +902,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "qcEnabled": qc_enabled,
         "qcVisibility": qc_vis,
         "qcAiModel": qc.ai_model or "",
+        "qcAiProvider": normalize_ai_provider(qc.ai_provider),
         "qcMinDurationSec": qc.min_duration_sec,
         "qcMaxDurationSec": qc.max_duration_sec,
         "qcSystemPrompt": qc.system_prompt,
@@ -887,6 +923,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "callPinsEnabled": pins_enabled,
         "callPinsVisibility": pins_vis,
         "callPinsInputSource": normalize_input_source(pins_cfg.get("input_source")),
+        "callPinsAiProvider": normalize_ai_provider(pins_cfg.get("ai_provider")),
         **serialize_transcription_settings_fields(acc.transcription_settings),
     }
 
@@ -921,9 +958,33 @@ async def mark_notification_read(id: int, db: AsyncSession = Depends(get_db)):
     return {"ok": True}
 
 @router.post("/ai/test")
-async def test_ai(body: TestAiDto):
+async def test_ai(body: TestAiDto, db: AsyncSession = Depends(get_db)):
+    provider = normalize_ai_provider(body.provider)
+    api_key = (body.token or "").strip()
+
+    if not api_key and body.accountId is not None:
+        acc = (await db.execute(select(Account).where(Account.id == body.accountId))).scalar_one_or_none()
+        if not acc:
+            return {"ok": False, "message": "Аккаунт не найден"}
+        encrypted = acc.openai_encrypted_token if provider == "openai" else acc.ai_encrypted_token
+        if encrypted:
+            try:
+                api_key = decrypt_token(encrypted).strip()
+            except Exception as e:
+                return {"ok": False, "message": f"Не удалось расшифровать сохраненный ключ: {str(e)}"}
+
+    if not api_key:
+        return {"ok": False, "message": "API ключ не указан"}
+
+    if provider == "openai":
+        ok, message = await openai_test_connection(
+            api_key=api_key,
+            model_name=normalize_openai_model(body.model),
+        )
+        return {"ok": ok, "message": message}
+
     clean_model = (body.model or "gemini-2.5-flash").strip().removeprefix("models/")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent?key={body.token.strip()}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{clean_model}:generateContent?key={api_key}"
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:

@@ -16,6 +16,7 @@ export interface QcSettings {
   maxDurationSec: number;
   disabledPipelineIds?: number[];
   inputSource?: QcInputSource;
+  aiProvider?: 'gemini' | 'openai';
   lastCallSyncedAt?: string | null;
 }
 

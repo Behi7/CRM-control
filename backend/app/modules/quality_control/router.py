@@ -7,6 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from app.core.cache import cache_delete_prefix
 from app.core.database import AsyncSessionLocal
+from app.core.openai_client import normalize_ai_provider
 from app.core.security import get_current_user
 from app.core.module_access import require_module_access_async
 from app.models import (
@@ -94,7 +95,8 @@ async def get_qc_settings(
     return QcSettingsDto(
         accountId=qc.account_id,
         isEnabled=qc.is_enabled,
-        aiModel=qc.ai_model,
+        aiModel=qc.ai_model or "",
+        aiProvider=normalize_ai_provider(qc.ai_provider),
         minDurationSec=qc.min_duration_sec,
         maxDurationSec=qc.max_duration_sec,
         systemPrompt=qc.system_prompt,
@@ -152,6 +154,7 @@ async def update_qc_settings(
         qc.system_prompt = dto.systemPrompt.strip() if dto.systemPrompt else None
     if dto.disabledPipelineIds is not None:
         qc.disabled_pipeline_ids = dto.disabledPipelineIds
+    acc = None
     if dto.inputSource is not None:
         normalized_input_source = dto.inputSource.strip().lower()
         if normalized_input_source not in ("audio", "transcript"):
@@ -170,6 +173,33 @@ async def update_qc_settings(
                 )
         qc.input_source = normalized_input_source
 
+    effective_input_source = (qc.input_source or "audio").strip().lower()
+    if dto.aiProvider is not None:
+        normalized_provider = dto.aiProvider.strip().lower()
+        if normalized_provider not in ("gemini", "openai"):
+            raise HTTPException(
+                status_code=400,
+                detail="aiProvider must be 'gemini' or 'openai'",
+            )
+        if normalized_provider == "openai":
+            if effective_input_source != "transcript":
+                raise HTTPException(
+                    status_code=400,
+                    detail="OpenAI (GPT) provider is supported only in 'transcript' mode",
+                )
+            if acc is None:
+                acc = (
+                    await db.execute(select(Account).where(Account.id == account_id))
+                ).scalar_one_or_none()
+            if not acc or not acc.openai_encrypted_token:
+                raise HTTPException(
+                    status_code=400,
+                    detail="OpenAI API key must be configured first",
+                )
+        qc.ai_provider = normalized_provider
+    elif dto.inputSource is not None and effective_input_source == "audio":
+        qc.ai_provider = "gemini"
+
     qc.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(qc)
@@ -177,7 +207,8 @@ async def update_qc_settings(
     return QcSettingsDto(
         accountId=qc.account_id,
         isEnabled=qc.is_enabled,
-        aiModel=qc.ai_model,
+        aiModel=qc.ai_model or "",
+        aiProvider=normalize_ai_provider(qc.ai_provider),
         minDurationSec=qc.min_duration_sec,
         maxDurationSec=qc.max_duration_sec,
         systemPrompt=qc.system_prompt,
