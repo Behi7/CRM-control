@@ -71,6 +71,8 @@ export interface SemanticTreeResponse {
   totalClassifiedCount?: number;
   lastRunAt?: string | null;
   newlyClassified?: number;
+  partialError?: string | null;
+  treeLanguage?: 'ru' | 'uz';
 }
 
 export interface SemanticTreePanelProps {

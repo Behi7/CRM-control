@@ -49,6 +49,7 @@ _LEGACY_TREE_SCHEDULE_MAP: Dict[str, str] = {
 DEFAULT_TREE_PERIOD_DAYS = 30
 DEFAULT_TREE_SCHEDULE = "7d"
 INCREMENTAL_MAX_EXISTING_PAIRS = 40
+INCREMENTAL_MAX_DYNAMIC_PAIRS = 60
 MAX_TOPIC_TITLE_LEN = 80
 ALLOWED_DEAL_STATUSES: Tuple[str, ...] = ("open", "won", "lost")
 ALL_TIME_LOOKBACK_DAYS = 3650
@@ -62,6 +63,7 @@ MAX_ITEM_TEXT_FOR_LLM = 300
 DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
 _GEMINI_TRANSIENT_STATUSES = {429, 500, 502, 503, 504}
+_GEMINI_429_BACKOFF = (5.0, 15.0, 30.0, 60.0)
 _EMPTY_PLACEHOLDERS = {
     "",
     "-",
@@ -328,6 +330,7 @@ def parse_qc_tree_settings(qc: Optional[QcSettings]) -> Dict[str, Any]:
         period_days = DEFAULT_TREE_PERIOD_DAYS
 
     schedule = normalize_tree_schedule(raw.get("schedule")) or DEFAULT_TREE_SCHEDULE
+    language = normalize_lang(raw.get("language"))
     last_run_at = str(raw.get("last_run_at") or "").strip() or None
 
     return {
@@ -336,6 +339,7 @@ def parse_qc_tree_settings(qc: Optional[QcSettings]) -> Dict[str, Any]:
         "ai_model": ai_model,
         "period_days": period_days,
         "schedule": schedule,
+        "language": language,
         "last_run_at": last_run_at,
     }
 
@@ -429,6 +433,7 @@ async def _resolve_account_and_ai_config(
         "provider": provider,
         "aiModel": ai_model,
         "treeEnabled": tree_enabled,
+        "treeLanguage": tree_cfg["language"] if tree_cfg else "ru",
         "lastRunAt": tree_cfg["last_run_at"] if tree_cfg else None,
     }
 
@@ -798,13 +803,24 @@ def _extract_gemini_text(data: Dict[str, Any]) -> str:
     return raw_text
 
 
+def _parse_retry_after_seconds(resp: httpx.Response) -> Optional[float]:
+    raw = resp.headers.get("retry-after")
+    if not raw:
+        return None
+    try:
+        val = float(raw.strip())
+        return min(max(val, 1.0), 60.0)
+    except (ValueError, TypeError):
+        return None
+
+
 async def _gemini_chat_json(
     *,
     api_key: str,
     model_name: str,
     system_prompt: str,
     user_text: str,
-    max_retries: int = 3,
+    max_retries: int = 5,
     timeout_sec: float = 90.0,
 ) -> Dict[str, Any]:
     clean_model = validate_gemini_model_name(model_name, default=DEFAULT_GEMINI_MODEL)
@@ -839,7 +855,23 @@ async def _gemini_chat_json(
 
                 last_err = f"Gemini HTTP {resp.status_code}: {resp.text[:400]}"
                 if resp.status_code in _GEMINI_TRANSIENT_STATUSES and attempt < max_retries - 1:
-                    await asyncio.sleep(2.0 * (attempt + 1))
+                    if resp.status_code == 429:
+                        scheduled = _GEMINI_429_BACKOFF[min(attempt, len(_GEMINI_429_BACKOFF) - 1)]
+                        retry_after = _parse_retry_after_seconds(resp)
+                        delay = (
+                            min(max(retry_after, scheduled), 60.0)
+                            if retry_after is not None
+                            else scheduled
+                        )
+                        logger.warning(
+                            "Semantic tree Gemini 429, sleeping %.1fs (attempt %d/%d)",
+                            delay,
+                            attempt + 1,
+                            max_retries,
+                        )
+                    else:
+                        delay = 2.0 * (attempt + 1)
+                    await asyncio.sleep(delay)
                     continue
                 raise RuntimeError(last_err)
             except RuntimeError:
@@ -1200,7 +1232,7 @@ Return STRICT JSON ONLY with this schema:
     )
 
 
-async def _run_two_pass(
+async def _build_two_pass_skeleton(
     *,
     items: List[Dict[str, Any]],
     source_type: str,
@@ -1209,13 +1241,11 @@ async def _run_two_pass(
     provider: str,
     api_key: str,
     ai_model: str,
-    assignments_out: Optional[Dict[int, Tuple[str, str]]] = None,
-) -> Dict[str, Any]:
+) -> Tuple[List[Dict[str, Any]], Dict[str, Dict[str, Any]], Dict[str, Tuple[str, str]], List[str]]:
     topic = _source_topic_description(source_type, lang)
     prev_hint = _format_prev_titles_hint(prev_tree)
     sample = _sample_evenly(items, PASS1_SAMPLE_SIZE)
 
-    # Pass 1: Build clean taxonomy skeleton
     p1_system = f"""You are a senior sales analytics taxonomist.
 Analyze the sample of items ({topic}) and design a clean, stable two-level semantic taxonomy skeleton.
 
@@ -1252,6 +1282,7 @@ Return STRICT JSON ONLY with this schema:
     used_cat_keys: set[str] = set()
     used_sub_keys: set[str] = set()
     sub_bucket_by_key: Dict[str, Dict[str, Any]] = {}
+    pair_by_sub_key: Dict[str, Tuple[str, str]] = {}
     taxonomy_lines: List[str] = []
 
     raw_cats = p1_res.get("categories") if isinstance(p1_res, dict) else []
@@ -1286,6 +1317,10 @@ Return STRICT JSON ONLY with this schema:
             sb = {"key": s_key, "title": s_title, "items": []}
             sub_buckets.append(sb)
             sub_bucket_by_key[s_key] = sb
+            pair_by_sub_key[s_key] = (
+                _clean_topic_label(c_title),
+                _clean_topic_label(s_title) or _clean_topic_label(c_title),
+            )
             taxonomy_lines.append(f'- "{s_key}": {c_title} > {s_title}')
 
         if sub_buckets:
@@ -1294,8 +1329,12 @@ Return STRICT JSON ONLY with this schema:
     if not sub_bucket_by_key:
         raise RuntimeError("LLM returned an empty taxonomy skeleton")
 
+    return buckets, sub_bucket_by_key, pair_by_sub_key, taxonomy_lines
+
+
+def _build_two_pass_p2_prompt(taxonomy_lines: List[str], lang: str) -> str:
     taxonomy_block = "\n".join(taxonomy_lines)
-    p2_system = f"""You are a precise text classifier.
+    return f"""You are a precise text classifier.
 Assign EVERY item to the single best matching subcategory key from the fixed taxonomy below, or "other" if none clearly fits.
 
 TAXONOMY (sub_key: Category > Subcategory):
@@ -1307,6 +1346,29 @@ RULES:
 - Use ONLY keys listed above or "other".
 Return STRICT JSON ONLY:
 {{"assignments": [{{"id": 123, "sub_key": "c1_s1"}}]}}"""
+
+
+async def _run_two_pass(
+    *,
+    items: List[Dict[str, Any]],
+    source_type: str,
+    lang: str,
+    prev_tree: Optional[Dict[str, Any]],
+    provider: str,
+    api_key: str,
+    ai_model: str,
+    assignments_out: Optional[Dict[int, Tuple[str, str]]] = None,
+) -> Dict[str, Any]:
+    buckets, sub_bucket_by_key, _, taxonomy_lines = await _build_two_pass_skeleton(
+        items=items,
+        source_type=source_type,
+        lang=lang,
+        prev_tree=prev_tree,
+        provider=provider,
+        api_key=api_key,
+        ai_model=ai_model,
+    )
+    p2_system = _build_two_pass_p2_prompt(taxonomy_lines, lang)
 
     batches = [
         items[i : i + PASS2_BATCH_SIZE]
@@ -1368,15 +1430,10 @@ def _clean_topic_label(raw: Any) -> str:
     return txt[:MAX_TOPIC_TITLE_LEN]
 
 
-async def _classify_incremental_batches(
-    *,
-    items: List[Dict[str, Any]],
+def _build_incremental_prompt(
     existing_pairs: List[Tuple[str, str]],
     lang: str,
-    provider: str,
-    api_key: str,
-    ai_model: str,
-) -> Dict[int, Tuple[str, str]]:
+) -> Tuple[str, Dict[str, Tuple[str, str]]]:
     other_lbl = _other_label(lang)
     pair_by_code: Dict[str, Tuple[str, str]] = {}
     taxonomy_lines: List[str] = []
@@ -1408,58 +1465,86 @@ Return STRICT JSON ONLY:
     {{"id": 125, "code": "other"}}
   ]
 }}"""
+    return system_prompt, pair_by_code
 
-    batches = [
-        items[i : i + PASS2_BATCH_SIZE]
-        for i in range(0, len(items), PASS2_BATCH_SIZE)
-    ]
-    sem = asyncio.Semaphore(3 if provider == "openai" else 2)
 
-    async def _classify_batch(batch: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        async with sem:
-            u_text = f"Items ({len(batch)}):\n{_format_items_for_prompt(batch)}"
-            res = await _call_llm_json(
-                provider=provider,
-                api_key=api_key,
-                model_name=ai_model,
-                system_prompt=system_prompt,
-                user_text=u_text,
-            )
-            raw_a = res.get("assignments") if isinstance(res, dict) else []
-            return raw_a if isinstance(raw_a, list) else []
+def _parse_incremental_batch_assignments(
+    raw_assignments: List[Dict[str, Any]],
+    batch: List[Dict[str, Any]],
+    pair_by_code: Dict[str, Tuple[str, str]],
+    other_lbl: str,
+) -> Tuple[Dict[int, Tuple[str, str]], List[Tuple[str, str]]]:
+    valid_ids = {int(it["itemId"]) for it in batch}
+    batch_map: Dict[int, Tuple[str, str]] = {}
+    new_pairs: List[Tuple[str, str]] = []
 
-    batch_results = await asyncio.gather(*[_classify_batch(b) for b in batches])
-
-    valid_ids = {int(it["itemId"]) for it in items}
-    assignments_map: Dict[int, Tuple[str, str]] = {}
-
-    for assignments in batch_results:
-        for row in assignments:
-            if not isinstance(row, dict):
-                continue
-            iid = _coerce_item_id(row.get("id"))
-            if iid is None or iid not in valid_ids or iid in assignments_map:
-                continue
-            code = str(row.get("code") or "").strip().lower()
-            if code in pair_by_code:
-                assignments_map[iid] = pair_by_code[code]
-            elif code == "new":
-                l1 = _clean_topic_label(row.get("l1"))
-                l2 = _clean_topic_label(row.get("l2"))
-                if l1 and not _is_other_title(l1):
-                    if not l2 or _is_other_title(l2):
-                        l2 = l1
-                    assignments_map[iid] = (l1, l2)
-                else:
-                    assignments_map[iid] = (other_lbl, other_lbl)
+    for row in raw_assignments:
+        if not isinstance(row, dict):
+            continue
+        iid = _coerce_item_id(row.get("id"))
+        if iid is None or iid not in valid_ids or iid in batch_map:
+            continue
+        code = str(row.get("code") or "").strip().lower()
+        if code in pair_by_code:
+            batch_map[iid] = pair_by_code[code]
+        elif code == "new":
+            l1 = _clean_topic_label(row.get("l1"))
+            l2 = _clean_topic_label(row.get("l2"))
+            if l1 and not _is_other_title(l1):
+                if not l2 or _is_other_title(l2):
+                    l2 = l1
+                pair = (l1, l2)
+                batch_map[iid] = pair
+                new_pairs.append(pair)
             else:
-                assignments_map[iid] = (other_lbl, other_lbl)
+                batch_map[iid] = (other_lbl, other_lbl)
+        else:
+            batch_map[iid] = (other_lbl, other_lbl)
 
     for iid in valid_ids:
-        if iid not in assignments_map:
-            assignments_map[iid] = (other_lbl, other_lbl)
+        if iid not in batch_map:
+            batch_map[iid] = (other_lbl, other_lbl)
 
-    return assignments_map
+    return batch_map, new_pairs
+
+
+async def _bulk_save_qc_topics(
+    db: AsyncSession,
+    *,
+    account_id: int,
+    assignments_map: Dict[int, Tuple[str, str]],
+) -> int:
+    if not assignments_map:
+        return 0
+    grouped_ids: Dict[Tuple[str, str], List[int]] = {}
+    for iid, pair in assignments_map.items():
+        grouped_ids.setdefault(pair, []).append(iid)
+
+    for (l1_val, l2_val), id_list in grouped_ids.items():
+        for i in range(0, len(id_list), 500):
+            chunk = id_list[i : i + 500]
+            await db.execute(
+                update(QcCallEvaluation)
+                .where(
+                    QcCallEvaluation.account_id == account_id,
+                    QcCallEvaluation.id.in_(chunk),
+                )
+                .values(topic_l1=l1_val, topic_l2=l2_val)
+            )
+    await db.commit()
+    return len(assignments_map)
+
+
+def _format_partial_error(saved_count: int, total_items: int, exc: Exception) -> str:
+    raw = " ".join(str(exc or "").strip().split())
+    if "429" in raw or "resource_exhausted" in raw.lower() or "rate limit" in raw.lower():
+        short_err = "429: превышен лимит запросов"
+    else:
+        short_err = raw[:140] or exc.__class__.__name__
+    return (
+        f"Размечено {saved_count} из {total_items} записей: ошибка API ({short_err}). "
+        "Готовые записи сохранены — повторите позже."
+    )
 
 
 async def _fetch_qc_topic_percentages(
@@ -1636,6 +1721,8 @@ async def _aggregate_qc_topics_from_db(
             "currentSampleCount": 0,
             "recommendedProvider": cfg["recommendedProvider"],
             "treeEnabled": bool(cfg["treeEnabled"]),
+            "treeLanguage": cfg.get("treeLanguage", "ru"),
+            "partialError": None,
             "unclassifiedCount": unclassified_count,
             "totalClassifiedCount": total_classified_count,
             "lastRunAt": last_run_at,
@@ -1815,7 +1902,7 @@ async def _aggregate_qc_topics_from_db(
         "aiModel": cfg["aiModel"],
         "sampleCount": total_matching,
         "lowSampleWarning": False,
-        "lang": "ru",
+        "lang": cfg.get("treeLanguage", "ru"),
         "categories": categories_out,
         "createdAt": last_run_at or now_utc.isoformat(),
     }
@@ -1828,6 +1915,8 @@ async def _aggregate_qc_topics_from_db(
         "currentSampleCount": total_matching,
         "recommendedProvider": cfg["recommendedProvider"],
         "treeEnabled": bool(cfg["treeEnabled"]),
+        "treeLanguage": cfg.get("treeLanguage", "ru"),
+        "partialError": None,
         "unclassifiedCount": unclassified_count,
         "totalClassifiedCount": total_classified_count,
         "lastRunAt": last_run_at,
@@ -1840,7 +1929,7 @@ async def classify_qc_topics(
     account_id: int,
     mode: str = "incremental",
     provider: Optional[str] = None,
-    lang: str = "ru",
+    lang: Optional[str] = None,
     date_from: Optional[str] = None,
     date_to: Optional[str] = None,
     pipeline_id: Optional[int] = None,
@@ -1851,7 +1940,6 @@ async def classify_qc_topics(
     norm_mode = str(mode or "incremental").strip().lower()
     if norm_mode not in ("incremental", "rebuild"):
         raise SemanticClusterError("mode must be 'incremental' or 'rebuild'")
-    norm_lang = normalize_lang(lang)
     now_utc = datetime.now(timezone.utc)
 
     cfg = await _resolve_account_and_ai_config(
@@ -1860,9 +1948,13 @@ async def classify_qc_topics(
         source_type="qc_bottleneck",
         requested_provider=provider,
     )
+    tree_language = cfg.get("treeLanguage", "ru")
+    norm_lang = normalize_lang(lang) if lang is not None else tree_language
     chosen_provider: str = cfg["provider"]
     ai_model: str = cfg["aiModel"]
     api_key = _resolve_and_decrypt_api_key(cfg)
+    other_lbl = _other_label(norm_lang)
+    batch_gap_sec = 1.5 if chosen_provider == "gemini" else 0.3
 
     conds: List[Any] = [
         QcCallEvaluation.account_id == account_id,
@@ -1899,9 +1991,96 @@ async def classify_qc_topics(
             tag_ids=tag_ids,
         )
         res["newlyClassified"] = 0
+        res["partialError"] = None
+        res["treeLanguage"] = tree_language
         return res
 
-    assignments_map: Dict[int, Tuple[str, str]] = {}
+    total_items = len(items)
+    saved_count = 0
+    partial_error: Optional[str] = None
+    distinct_pairs: set[Tuple[str, str]] = set()
+
+    async def _run_two_pass_sequential(clear_before_first_commit: bool) -> None:
+        nonlocal saved_count, partial_error
+        _, _, pair_by_sub_key, taxonomy_lines = await _build_two_pass_skeleton(
+            items=items,
+            source_type="qc_bottleneck",
+            lang=norm_lang,
+            prev_tree=None,
+            provider=chosen_provider,
+            api_key=api_key,
+            ai_model=ai_model,
+        )
+        p2_system = _build_two_pass_p2_prompt(taxonomy_lines, norm_lang)
+        batches = [
+            items[i : i + PASS2_BATCH_SIZE]
+            for i in range(0, len(items), PASS2_BATCH_SIZE)
+        ]
+
+        if clear_before_first_commit:
+            await db.execute(
+                update(QcCallEvaluation)
+                .where(
+                    QcCallEvaluation.account_id == account_id,
+                    QcCallEvaluation.topic_l1.is_not(None),
+                )
+                .values(topic_l1=None, topic_l2=None)
+            )
+
+        for batch_idx, batch in enumerate(batches):
+            if batch_idx > 0:
+                await asyncio.sleep(batch_gap_sec)
+            try:
+                u_text = f"Items ({len(batch)}):\n{_format_items_for_prompt(batch)}"
+                llm_res = await _call_llm_json(
+                    provider=chosen_provider,
+                    api_key=api_key,
+                    model_name=ai_model,
+                    system_prompt=p2_system,
+                    user_text=u_text,
+                )
+                raw_a = llm_res.get("assignments") if isinstance(llm_res, dict) else []
+                if not isinstance(raw_a, list):
+                    raw_a = []
+                valid_ids = {int(it["itemId"]) for it in batch}
+                batch_map: Dict[int, Tuple[str, str]] = {}
+                for row in raw_a:
+                    if not isinstance(row, dict):
+                        continue
+                    iid = _coerce_item_id(row.get("id"))
+                    if iid is None or iid not in valid_ids or iid in batch_map:
+                        continue
+                    sub_key = str(row.get("sub_key") or "").strip().lower()
+                    batch_map[iid] = pair_by_sub_key.get(sub_key, (other_lbl, other_lbl))
+                for iid in valid_ids:
+                    if iid not in batch_map:
+                        batch_map[iid] = (other_lbl, other_lbl)
+
+                distinct_pairs.update(batch_map.values())
+                saved_count += await _bulk_save_qc_topics(
+                    db,
+                    account_id=account_id,
+                    assignments_map=batch_map,
+                )
+            except Exception as e:
+                logger.warning(
+                    "QC semantic tree batch %d/%d failed account=%d mode=%s saved=%d/%d: %s",
+                    batch_idx + 1,
+                    len(batches),
+                    account_id,
+                    norm_mode,
+                    saved_count,
+                    total_items,
+                    e,
+                )
+                if saved_count > 0:
+                    partial_error = _format_partial_error(saved_count, total_items, e)
+                    break
+                if clear_before_first_commit:
+                    await db.rollback()
+                if isinstance(e, RuntimeError):
+                    raise
+                raise RuntimeError(str(e)) from e
 
     if norm_mode == "incremental":
         existing_stmt = (
@@ -1937,40 +2116,62 @@ async def classify_qc_topics(
             existing_pairs.append((l1, l2))
 
         if existing_pairs:
-            assignments_map = await _classify_incremental_batches(
-                items=items,
-                existing_pairs=existing_pairs,
-                lang=norm_lang,
-                provider=chosen_provider,
-                api_key=api_key,
-                ai_model=ai_model,
-            )
-        else:
-            if len(items) <= SINGLE_PASS_MAX_ITEMS:
-                await _run_single_pass(
-                    items=items,
-                    source_type="qc_bottleneck",
-                    lang=norm_lang,
-                    prev_tree=None,
-                    provider=chosen_provider,
-                    api_key=api_key,
-                    ai_model=ai_model,
-                    assignments_out=assignments_map,
-                )
-            else:
-                await _run_two_pass(
-                    items=items,
-                    source_type="qc_bottleneck",
-                    lang=norm_lang,
-                    prev_tree=None,
-                    provider=chosen_provider,
-                    api_key=api_key,
-                    ai_model=ai_model,
-                    assignments_out=assignments_map,
-                )
-    else:
-        # Rebuild mode: run fresh clustering first; clear old DB labels ONLY after LLM succeeds
-        if len(items) <= SINGLE_PASS_MAX_ITEMS:
+            batches = [
+                items[i : i + PASS2_BATCH_SIZE]
+                for i in range(0, len(items), PASS2_BATCH_SIZE)
+            ]
+            for batch_idx, batch in enumerate(batches):
+                if batch_idx > 0:
+                    await asyncio.sleep(batch_gap_sec)
+                try:
+                    sys_prompt, pair_by_code = _build_incremental_prompt(
+                        existing_pairs, norm_lang
+                    )
+                    u_text = f"Items ({len(batch)}):\n{_format_items_for_prompt(batch)}"
+                    llm_res = await _call_llm_json(
+                        provider=chosen_provider,
+                        api_key=api_key,
+                        model_name=ai_model,
+                        system_prompt=sys_prompt,
+                        user_text=u_text,
+                    )
+                    raw_a = llm_res.get("assignments") if isinstance(llm_res, dict) else []
+                    if not isinstance(raw_a, list):
+                        raw_a = []
+                    batch_map, new_pairs = _parse_incremental_batch_assignments(
+                        raw_a, batch, pair_by_code, other_lbl
+                    )
+                    distinct_pairs.update(batch_map.values())
+                    saved_count += await _bulk_save_qc_topics(
+                        db,
+                        account_id=account_id,
+                        assignments_map=batch_map,
+                    )
+                    for np_l1, np_l2 in new_pairs:
+                        if len(existing_pairs) >= INCREMENTAL_MAX_DYNAMIC_PAIRS:
+                            break
+                        norm_key = (_norm_title(np_l1), _norm_title(np_l2))
+                        if norm_key not in seen_pairs:
+                            seen_pairs.add(norm_key)
+                            existing_pairs.append((np_l1, np_l2))
+                except Exception as e:
+                    logger.warning(
+                        "QC incremental batch %d/%d failed account=%d saved=%d/%d: %s",
+                        batch_idx + 1,
+                        len(batches),
+                        account_id,
+                        saved_count,
+                        total_items,
+                        e,
+                    )
+                    if saved_count > 0:
+                        partial_error = _format_partial_error(saved_count, total_items, e)
+                        break
+                    if isinstance(e, RuntimeError):
+                        raise
+                    raise RuntimeError(str(e)) from e
+        elif len(items) <= SINGLE_PASS_MAX_ITEMS:
+            batch_map: Dict[int, Tuple[str, str]] = {}
             await _run_single_pass(
                 items=items,
                 source_type="qc_bottleneck",
@@ -1979,10 +2180,25 @@ async def classify_qc_topics(
                 provider=chosen_provider,
                 api_key=api_key,
                 ai_model=ai_model,
-                assignments_out=assignments_map,
+                assignments_out=batch_map,
+            )
+            for it in items:
+                iid = int(it["itemId"])
+                if iid not in batch_map:
+                    batch_map[iid] = (other_lbl, other_lbl)
+            distinct_pairs.update(batch_map.values())
+            saved_count = await _bulk_save_qc_topics(
+                db,
+                account_id=account_id,
+                assignments_map=batch_map,
             )
         else:
-            await _run_two_pass(
+            await _run_two_pass_sequential(clear_before_first_commit=False)
+    else:
+        # Rebuild mode: clear old DB labels ONLY after LLM succeeds (or Pass 1 skeleton succeeds)
+        if len(items) <= SINGLE_PASS_MAX_ITEMS:
+            batch_map = {}
+            await _run_single_pass(
                 items=items,
                 source_type="qc_bottleneck",
                 lang=norm_lang,
@@ -1990,40 +2206,33 @@ async def classify_qc_topics(
                 provider=chosen_provider,
                 api_key=api_key,
                 ai_model=ai_model,
-                assignments_out=assignments_map,
+                assignments_out=batch_map,
             )
-        await db.execute(
-            update(QcCallEvaluation)
-            .where(
-                QcCallEvaluation.account_id == account_id,
-                QcCallEvaluation.topic_l1.is_not(None),
-            )
-            .values(topic_l1=None, topic_l2=None)
-        )
-
-    other_lbl = _other_label(norm_lang)
-    for it in items:
-        iid = int(it["itemId"])
-        if iid not in assignments_map:
-            assignments_map[iid] = (other_lbl, other_lbl)
-
-    grouped_ids: Dict[Tuple[str, str], List[int]] = {}
-    for iid, pair in assignments_map.items():
-        grouped_ids.setdefault(pair, []).append(iid)
-
-    for (l1_val, l2_val), id_list in grouped_ids.items():
-        for i in range(0, len(id_list), 500):
-            chunk = id_list[i : i + 500]
+            for it in items:
+                iid = int(it["itemId"])
+                if iid not in batch_map:
+                    batch_map[iid] = (other_lbl, other_lbl)
             await db.execute(
                 update(QcCallEvaluation)
                 .where(
                     QcCallEvaluation.account_id == account_id,
-                    QcCallEvaluation.id.in_(chunk),
+                    QcCallEvaluation.topic_l1.is_not(None),
                 )
-                .values(topic_l1=l1_val, topic_l2=l2_val)
+                .values(topic_l1=None, topic_l2=None)
             )
+            distinct_pairs.update(batch_map.values())
+            saved_count = await _bulk_save_qc_topics(
+                db,
+                account_id=account_id,
+                assignments_map=batch_map,
+            )
+        else:
+            await _run_two_pass_sequential(clear_before_first_commit=True)
 
-    qc: Optional[QcSettings] = cfg.get("qc")
+    # Re-fetch QcSettings after per-batch commits to avoid expired ORM attribute access
+    qc = (
+        await db.execute(select(QcSettings).where(QcSettings.account_id == account_id))
+    ).scalar_one_or_none()
     if qc is None:
         qc = QcSettings(account_id=account_id)
         db.add(qc)
@@ -2031,13 +2240,13 @@ async def classify_qc_topics(
     cur_tree["last_run_at"] = now_utc.isoformat()
     qc.tree_settings = cur_tree
     flag_modified(qc, "tree_settings")
-
     await db.commit()
 
     logger.info(
-        f"Classified QC topics account={account_id} mode={norm_mode} "
+        f"Classified QC topics account={account_id} mode={norm_mode} lang={norm_lang} "
         f"provider={chosen_provider} model={ai_model} "
-        f"classified={len(items)} distinct_pairs={len(grouped_ids)}"
+        f"saved={saved_count}/{total_items} distinct_pairs={len(distinct_pairs)} "
+        f"partial={bool(partial_error)}"
     )
 
     res = await get_latest_semantic_tree(
@@ -2051,7 +2260,9 @@ async def classify_qc_topics(
         deal_status=deal_status,
         tag_ids=tag_ids,
     )
-    res["newlyClassified"] = len(items)
+    res["newlyClassified"] = saved_count
+    res["partialError"] = partial_error
+    res["treeLanguage"] = tree_language
     return res
 
 
@@ -2145,7 +2356,7 @@ async def build_semantic_tree(
     deal_status: Optional[str] = None,
     tag_ids: Optional[List[int]] = None,
     provider: Optional[str] = None,
-    lang: Optional[str] = "ru",
+    lang: Optional[str] = None,
     mode: Optional[str] = "incremental",
 ) -> Dict[str, Any]:
     norm_source = normalize_source_type(source_type)
@@ -2155,7 +2366,7 @@ async def build_semantic_tree(
             account_id=account_id,
             mode=mode or "incremental",
             provider=provider,
-            lang=normalize_lang(lang),
+            lang=lang,
             date_from=date_from,
             date_to=date_to,
             pipeline_id=pipeline_id,
@@ -2369,7 +2580,7 @@ async def run_scheduled_semantic_trees_tick() -> int:
                     account_id=acc_id,
                     mode="incremental",
                     provider=tree_cfg["ai_provider"],
-                    lang="ru",
+                    lang=tree_cfg["language"],
                 )
                 rebuilt += 1
                 logger.info(

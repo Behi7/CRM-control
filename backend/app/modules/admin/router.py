@@ -605,6 +605,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "qcTreeAiModel": tree_cfg["ai_model"] or "",
         "qcTreePeriodDays": tree_cfg["period_days"],
         "qcTreeSchedule": tree_cfg["schedule"],
+        "qcTreeLanguage": tree_cfg["language"],
         "qcTreeLastRunAt": tree_cfg["last_run_at"],
         "anomalyEnabled": anom_enabled,
         "anomalyVisibility": anom_vis,
@@ -825,6 +826,15 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
             )
         cur_tree["schedule"] = normalized_tree_schedule
         tree_changed = True
+    if dto.qcTreeLanguage is not None:
+        normalized_tree_lang = dto.qcTreeLanguage.strip().lower()
+        if normalized_tree_lang not in ("ru", "uz"):
+            raise HTTPException(
+                status_code=400,
+                detail="qcTreeLanguage must be 'ru' or 'uz'",
+            )
+        cur_tree["language"] = normalized_tree_lang
+        tree_changed = True
     if tree_changed:
         qc.tree_settings = cur_tree
         flag_modified(qc, "tree_settings")
@@ -969,6 +979,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "qcTreeAiModel": tree_cfg["ai_model"] or "",
         "qcTreePeriodDays": tree_cfg["period_days"],
         "qcTreeSchedule": tree_cfg["schedule"],
+        "qcTreeLanguage": tree_cfg["language"],
         "qcTreeLastRunAt": tree_cfg["last_run_at"],
         "anomalyEnabled": anom_enabled,
         "anomalyVisibility": anom_vis,

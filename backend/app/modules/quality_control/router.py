@@ -114,6 +114,7 @@ async def get_qc_settings(
         treeAiModel=tree_cfg["ai_model"] or "",
         treePeriodDays=tree_cfg["period_days"],
         treeSchedule=tree_cfg["schedule"],
+        treeLanguage=tree_cfg["language"],
         lastCallSyncedAt=qc.last_call_synced_at,
         activatedAt=qc.activated_at,
     )
@@ -232,6 +233,7 @@ async def update_qc_settings(
         treeAiModel=tree_cfg["ai_model"] or "",
         treePeriodDays=tree_cfg["period_days"],
         treeSchedule=tree_cfg["schedule"],
+        treeLanguage=tree_cfg["language"],
         lastCallSyncedAt=qc.last_call_synced_at,
         activatedAt=qc.activated_at,
     )

@@ -39,6 +39,7 @@ export interface AiSettingsResponse {
   qcTreeAiModel?: string;
   qcTreePeriodDays?: 7 | 30 | 90;
   qcTreeSchedule?: 'manual' | '1d' | '7d' | '30d' | 'daily' | 'weekly' | 'monthly';
+  qcTreeLanguage?: 'ru' | 'uz';
   qcTreeLastRunAt?: string | null;
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
@@ -97,6 +98,7 @@ export interface PatchAiSettingsDto {
   qcTreeAiModel?: string;
   qcTreePeriodDays?: 7 | 30 | 90;
   qcTreeSchedule?: 'manual' | '1d' | '7d' | '30d';
+  qcTreeLanguage?: 'ru' | 'uz';
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
   anomalyAiModel?: string;

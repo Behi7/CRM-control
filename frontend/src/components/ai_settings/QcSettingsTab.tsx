@@ -43,6 +43,8 @@ interface QcSettingsTabProps {
   onTreeAiModelChange: (v: string) => void;
   treeSchedule: QcTreeSchedule;
   onTreeScheduleChange: (v: QcTreeSchedule) => void;
+  treeLanguage: 'ru' | 'uz';
+  onTreeLanguageChange: (v: 'ru' | 'uz') => void;
   treeLastRunAt?: string | null;
   treeIsDirty?: boolean;
 }
@@ -82,6 +84,8 @@ export default function QcSettingsTab({
   onTreeAiModelChange,
   treeSchedule,
   onTreeScheduleChange,
+  treeLanguage,
+  onTreeLanguageChange,
   treeLastRunAt,
   treeIsDirty,
 }: QcSettingsTabProps) {
@@ -358,6 +362,8 @@ export default function QcSettingsTab({
           onAiModelChange={onTreeAiModelChange}
           schedule={treeSchedule}
           onScheduleChange={onTreeScheduleChange}
+          language={treeLanguage}
+          onLanguageChange={onTreeLanguageChange}
           lastRunAt={treeLastRunAt}
           isDirty={treeIsDirty}
         />

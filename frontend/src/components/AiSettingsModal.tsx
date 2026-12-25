@@ -85,6 +85,7 @@ export default function AiSettingsModal({
   const [qcTreeAiProvider, setQcTreeAiProvider] = useState<AiProvider>('gemini');
   const [qcTreeAiModel, setQcTreeAiModel] = useState('');
   const [qcTreeSchedule, setQcTreeSchedule] = useState<QcTreeSchedule>('7d');
+  const [qcTreeLanguage, setQcTreeLanguage] = useState<'ru' | 'uz'>('ru');
 
   // Anomaly Deals settings
   const [anomalyEnabled, setAnomalyEnabled] = useState(false);
@@ -236,6 +237,7 @@ export default function AiSettingsModal({
     setQcTreeAiProvider(d.qcTreeAiProvider === 'openai' ? 'openai' : 'gemini');
     setQcTreeAiModel(d.qcTreeAiModel || '');
     setQcTreeSchedule(normalizeQcTreeSchedule(d.qcTreeSchedule));
+    setQcTreeLanguage(d.qcTreeLanguage === 'uz' ? 'uz' : 'ru');
 
     setAnomalyEnabled(d.anomalyEnabled ?? false);
     setAnomalyModel(d.anomalyAiModel || '');
@@ -451,6 +453,7 @@ export default function AiSettingsModal({
         qcTreeAiProvider,
         qcTreeAiModel: qcTreeAiModel.trim(),
         qcTreeSchedule,
+        qcTreeLanguage,
         anomalyEnabled,
         anomalyVisibility,
         anomalyAiModel: anomalyModel.trim() || null,
@@ -520,12 +523,15 @@ export default function AiSettingsModal({
   const savedTreeSchedule: QcTreeSchedule = normalizeQcTreeSchedule(
     qcTreeSettingsData?.qcTreeSchedule
   );
+  const savedTreeLanguage: 'ru' | 'uz' =
+    qcTreeSettingsData?.qcTreeLanguage === 'uz' ? 'uz' : 'ru';
   const qcTreeIsDirty =
     Boolean(qcTreeSettingsData) &&
     (qcTreeEnabled !== (qcTreeSettingsData?.qcTreeEnabled ?? false) ||
       qcTreeAiProvider !== (qcTreeSettingsData?.qcTreeAiProvider === 'openai' ? 'openai' : 'gemini') ||
       qcTreeAiModel.trim() !== (qcTreeSettingsData?.qcTreeAiModel || '') ||
-      qcTreeSchedule !== savedTreeSchedule);
+      qcTreeSchedule !== savedTreeSchedule ||
+      qcTreeLanguage !== savedTreeLanguage);
   const showsImmediateSaveNote =
     (activeTab === 'qc' && qcSubTab === 'rules') || activeTab === 'telegram_bots';
 
@@ -696,6 +702,8 @@ export default function AiSettingsModal({
                       onTreeAiModelChange={setQcTreeAiModel}
                       treeSchedule={qcTreeSchedule}
                       onTreeScheduleChange={setQcTreeSchedule}
+                      treeLanguage={qcTreeLanguage}
+                      onTreeLanguageChange={setQcTreeLanguage}
                       treeLastRunAt={qcTreeSettingsData?.qcTreeLastRunAt}
                       treeIsDirty={qcTreeIsDirty}
                     />

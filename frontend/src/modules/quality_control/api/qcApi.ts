@@ -23,6 +23,7 @@ export interface QcSettings {
   aiProvider?: 'gemini' | 'openai';
   lastCallSyncedAt?: string | null;
   treeEnabled?: boolean;
+  treeLanguage?: 'ru' | 'uz';
 }
 
 export interface QcRule {
@@ -264,7 +265,10 @@ export const qcApi = {
 
   buildSemanticTree: async (
     accountId: number,
-    body: SemanticTreeFilterParams & { mode?: 'incremental' | 'rebuild' } = {}
+    body: Omit<SemanticTreeFilterParams, 'lang'> & {
+      lang?: 'ru' | 'uz';
+      mode?: 'incremental' | 'rebuild';
+    } = {}
   ): Promise<SemanticTreeResponse> => {
     const payload: Record<string, unknown> = {};
     if (body.periodDays !== undefined) payload.periodDays = body.periodDays;

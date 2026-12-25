@@ -19,6 +19,7 @@ class QcSettingsDto(BaseModel):
     treeAiModel: str = ""
     treePeriodDays: int = 30
     treeSchedule: str = "7d"  # "manual" | "1d" | "7d" | "30d"
+    treeLanguage: str = "ru"
     lastCallSyncedAt: Optional[datetime] = None
     activatedAt: Optional[datetime] = None
 
@@ -131,6 +132,6 @@ class BuildSemanticTreeDto(BaseModel):
     dealStatus: Optional[str] = None
     tags: Optional[List[int]] = None
     provider: Optional[str] = None
-    lang: Optional[str] = "ru"
+    lang: Optional[str] = None
     mode: Optional[str] = "incremental"  # "incremental" | "rebuild"
 

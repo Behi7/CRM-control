@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Clock,
   GitBranch,
   Info,
+  Languages,
   Layers,
   Loader2,
   RefreshCw,
@@ -41,6 +43,8 @@ interface QcTreeSettingsSubTabProps {
   onAiModelChange: (v: string) => void;
   schedule: QcTreeSchedule;
   onScheduleChange: (v: QcTreeSchedule) => void;
+  language: 'ru' | 'uz';
+  onLanguageChange: (v: 'ru' | 'uz') => void;
   lastRunAt?: string | null;
   isDirty?: boolean;
 }
@@ -57,6 +61,8 @@ export default function QcTreeSettingsSubTab({
   onAiModelChange,
   schedule,
   onScheduleChange,
+  language,
+  onLanguageChange,
   lastRunAt: lastRunAtProp,
   isDirty = false,
 }: QcTreeSettingsSubTabProps) {
@@ -70,6 +76,7 @@ export default function QcTreeSettingsSubTab({
     newlyClassified: number;
     date: string;
   } | null>(null);
+  const [partialError, setPartialError] = useState<string | null>(null);
   const [buildError, setBuildError] = useState<string | null>(null);
 
   const statusQueryKey = ['admin-qc-tree-status', accountId] as const;
@@ -82,28 +89,37 @@ export default function QcTreeSettingsSubTab({
 
   const buildMutation = useMutation({
     mutationFn: (mode: 'incremental' | 'rebuild') =>
-      qcApi.buildSemanticTree(accountId, { mode, lang }),
+      qcApi.buildSemanticTree(accountId, { mode, lang: language }),
     onMutate: (mode) => {
       setActiveMode(mode);
       setBuildSuccess(null);
+      setPartialError(null);
       setBuildError(null);
     },
     onSuccess: (data, mode) => {
       setBuildError(null);
       queryClient.setQueryData(statusQueryKey, data);
+      queryClient.invalidateQueries({ queryKey: statusQueryKey });
       queryClient.invalidateQueries({ queryKey: ['qc-semantic-tree', accountId] });
-      const classifiedCount =
-        typeof data.newlyClassified === 'number'
-          ? data.newlyClassified
-          : data.totalClassifiedCount ?? data.snapshot?.sampleCount ?? 0;
-      setBuildSuccess({
-        mode,
-        newlyClassified: classifiedCount,
-        date: data.lastRunAt || data.snapshot?.createdAt || new Date().toISOString(),
-      });
+      if (data.partialError) {
+        setBuildSuccess(null);
+        setPartialError(data.partialError);
+      } else {
+        setPartialError(null);
+        const classifiedCount =
+          typeof data.newlyClassified === 'number'
+            ? data.newlyClassified
+            : data.totalClassifiedCount ?? data.snapshot?.sampleCount ?? 0;
+        setBuildSuccess({
+          mode,
+          newlyClassified: classifiedCount,
+          date: data.lastRunAt || data.snapshot?.createdAt || new Date().toISOString(),
+        });
+      }
     },
     onError: (err: unknown) => {
       setBuildSuccess(null);
+      setPartialError(null);
       setBuildError(
         err instanceof Error
           ? err.message
@@ -133,6 +149,11 @@ export default function QcTreeSettingsSubTab({
     { value: '1d', label: isUz ? '1 kun' : '1 день' },
     { value: '7d', label: isUz ? '7 kun' : '7 дней' },
     { value: '30d', label: isUz ? '30 kun' : '30 дней' },
+  ];
+
+  const languageOptions: Array<{ value: 'ru' | 'uz'; label: string }> = [
+    { value: 'ru', label: 'Русский' },
+    { value: 'uz', label: "O'zbek" },
   ];
 
   const handleRebuild = () => {
@@ -234,33 +255,63 @@ export default function QcTreeSettingsSubTab({
         </div>
       </div>
 
-      {/* Auto-Update Schedule */}
-      <div className="ui-card p-5 space-y-2.5">
-        <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-          <Clock size={14} className="text-indigo-600 dark:text-indigo-400" />
-          {isUz ? 'Avtomatik yangilanish jadvali' : 'Расписание автообновления'}
-        </span>
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
-          {scheduleOptions.map((opt) => (
-            <button
-              key={opt.value}
-              type="button"
-              onClick={() => onScheduleChange(opt.value)}
-              className={`h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-                schedule === opt.value
-                  ? 'bg-indigo-600 text-white shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+      {/* Auto-Update Schedule & Tree Language */}
+      <div className="ui-card p-5 space-y-4">
+        <div className="space-y-2.5">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <Clock size={14} className="text-indigo-600 dark:text-indigo-400" />
+            {isUz ? 'Avtomatik yangilanish jadvali' : 'Расписание автообновления'}
+          </span>
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
+            {scheduleOptions.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => onScheduleChange(opt.value)}
+                className={`h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
+                  schedule === opt.value
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {isUz
+              ? "Faqat yangi qo'ng'iroqlar qayta ishlanadi — eski bo'limlar kontekst sifatida uzatiladi. Filterlar darhol ishlaydi."
+              : 'В обработку попадают только новые звонки — старые ветки передаются как контекст. Фильтры на странице КК работают мгновенно.'}
+          </p>
         </div>
-        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          {isUz
-            ? "Faqat yangi qo'ng'iroqlar qayta ishlanadi — eski bo'limlar kontekst sifatida uzatiladi. Filterlar darhol ishlaydi."
-            : 'В обработку попадают только новые звонки — старые ветки передаются как контекст. Фильтры на странице КК работают мгновенно.'}
-        </p>
+
+        <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-2.5">
+          <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+            <Languages size={14} className="text-indigo-600 dark:text-indigo-400" />
+            {isUz ? 'Daraxt tili' : 'Язык дерева тем'}
+          </span>
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
+            {languageOptions.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => onLanguageChange(opt.value)}
+                className={`h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
+                  language === opt.value
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {isUz
+              ? 'Mavzular va kichik mavzular nomlari tanlangan tilda shakllantiriladi.'
+              : 'Названия тем и подтем будут формироваться на выбранном языке.'}
+          </p>
+        </div>
       </div>
 
       {/* Status Strip & Admin Actions */}
@@ -402,6 +453,13 @@ export default function QcTreeSettingsSubTab({
                 ? "O'zgartirilgan sozlamalar qo'llanishi uchun avval «Saqlash» tugmasini bosing."
                 : 'Сохраните изменения настроек кнопкой «Сохранить», чтобы обработка использовала новые параметры.'}
             </span>
+          </div>
+        )}
+
+        {partialError && (
+          <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-800/60 text-[11px] text-amber-800 dark:text-amber-200">
+            <AlertTriangle size={13} className="shrink-0 mt-0.5 text-amber-500 dark:text-amber-400" />
+            <span>{partialError}</span>
           </div>
         )}
 

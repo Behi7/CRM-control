@@ -12,6 +12,7 @@ OPENAI_CHAT_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
 DEFAULT_OPENAI_MODEL = "gpt-6-luna"
 
 _TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+_OPENAI_429_BACKOFF = (5.0, 15.0, 30.0)
 _CODE_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
 _UNSUPPORTED_HINTS = (
     "unsupported",
@@ -82,7 +83,7 @@ def _extract_retry_after(resp: httpx.Response, default_delay: float) -> float:
         return default_delay
     try:
         val = float(raw.strip())
-        return min(max(val, 0.5), 30.0)
+        return min(max(val, 1.0), 60.0)
     except (ValueError, TypeError):
         return default_delay
 
@@ -143,7 +144,7 @@ async def openai_chat_json(
     temperature: float = 0.1,
     reasoning_effort: Optional[str] = "low",
     max_completion_tokens: int = 8192,
-    max_retries: int = 3,
+    max_retries: int = 4,
     timeout_sec: float = 90.0,
 ) -> Dict[str, Any]:
     clean_key = (api_key or "").strip()
@@ -207,8 +208,12 @@ async def openai_chat_json(
                 err_msg = _extract_error_message(resp)
                 last_err = f"OpenAI HTTP {resp.status_code}: {err_msg}"
                 if attempt <= max_retries:
-                    default_delay = min(2.0 * (2 ** (attempt - 1)), 20.0)
-                    delay = _extract_retry_after(resp, default_delay)
+                    if resp.status_code == 429:
+                        scheduled = _OPENAI_429_BACKOFF[min(attempt - 1, len(_OPENAI_429_BACKOFF) - 1)]
+                        delay = min(max(_extract_retry_after(resp, scheduled), scheduled), 60.0)
+                    else:
+                        default_delay = min(2.0 * (2 ** (attempt - 1)), 20.0)
+                        delay = _extract_retry_after(resp, default_delay)
                     logger.warning(
                         f"OpenAI transient HTTP {resp.status_code} (model={clean_model}, "
                         f"attempt={attempt}/{max_retries}, retry in {delay:.1f}s): {err_msg}"
