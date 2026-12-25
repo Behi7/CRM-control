@@ -18,7 +18,12 @@ from app.modules.quality_control.schemas import (
     QcSettingsDto, UpdateQcSettingsDto,
     QcRuleDto, CreateQcRuleDto, UpdateQcRuleDto,
     CallEvaluationItemDto, CallEvaluationDetailDto,
-    QcStatsDto
+    QcStatsDto, BuildSemanticTreeDto,
+)
+from app.core.semantic_clusters import (
+    SemanticClusterError,
+    build_semantic_tree,
+    get_latest_semantic_tree,
 )
 from app.modules.quality_control.service import (
     fetch_qc_calls,
@@ -670,4 +675,54 @@ async def recalculate_scores(
     await db.commit()
     await cache_delete_prefix(f"qc_stats:{account_id}:")
     return {"ok": True, "updatedCount": updated}
+
+
+# ==========================================
+# 7. SEMANTIC CLUSTERING TREE
+# ==========================================
+
+@router.get("/accounts/{account_id}/qc/semantic-tree")
+async def get_qc_semantic_tree(
+    account_id: int,
+    periodDays: int = Query(default=30),
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    check_account_access(user, account_id)
+    await require_module_access_async(db, account_id, user, "qc")
+    try:
+        return await get_latest_semantic_tree(
+            db,
+            account_id=account_id,
+            source_type="qc_bottleneck",
+            period_days=periodDays,
+        )
+    except SemanticClusterError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/accounts/{account_id}/qc/semantic-tree/build")
+async def build_qc_semantic_tree(
+    account_id: int,
+    dto: BuildSemanticTreeDto = BuildSemanticTreeDto(),
+    user: dict = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can build semantic tree")
+    await require_module_access_async(db, account_id, user, "qc")
+    try:
+        return await build_semantic_tree(
+            db,
+            account_id=account_id,
+            source_type="qc_bottleneck",
+            period_days=dto.periodDays,
+            provider=dto.provider,
+            lang=dto.lang,
+        )
+    except SemanticClusterError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
 

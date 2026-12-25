@@ -1,5 +1,10 @@
 import { baseApi } from '../../../shared/api/base-client';
 import type {
+  SemanticTreePeriodDays,
+  SemanticTreeProvider,
+  SemanticTreeResponse,
+} from '../../../shared/components/SemanticTreePanel';
+import type {
   AggregatedSpeechMetrics,
   SpeechMetrics,
 } from '../../transcription/api/transcriptionApi';
@@ -236,5 +241,31 @@ export const qcApi = {
     }
     const qStr = qs.toString();
     return baseApi<QcStats>(`/accounts/${accountId}/qc/stats${qStr ? `?${qStr}` : ''}`);
+  },
+
+  getSemanticTree: async (
+    accountId: number,
+    periodDays: SemanticTreePeriodDays = 30
+  ): Promise<SemanticTreeResponse> => {
+    return baseApi<SemanticTreeResponse>(
+      `/accounts/${accountId}/qc/semantic-tree?periodDays=${periodDays}`
+    );
+  },
+
+  buildSemanticTree: async (
+    accountId: number,
+    body: {
+      periodDays: SemanticTreePeriodDays;
+      provider?: SemanticTreeProvider;
+      lang?: string;
+    }
+  ): Promise<SemanticTreeResponse> => {
+    return baseApi<SemanticTreeResponse>(
+      `/accounts/${accountId}/qc/semantic-tree/build`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
+    );
   },
 };

@@ -107,3 +107,10 @@ class PushPinResponseDto(BaseModel):
     pinId: int
     outboxId: int
     outboxStatus: str
+
+
+class BuildCallPinSemanticTreeDto(BaseModel):
+    sourceType: str = "call_pins_objections"
+    periodDays: int = 30
+    provider: Optional[str] = None
+    lang: Optional[str] = "ru"

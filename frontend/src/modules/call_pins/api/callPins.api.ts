@@ -1,4 +1,9 @@
 import { baseApi } from '../../../shared/api/base-client';
+import type {
+  SemanticTreePeriodDays,
+  SemanticTreeProvider,
+  SemanticTreeResponse,
+} from '../../../shared/components/SemanticTreePanel';
 
 export type CallPinOutputLanguage = 'auto' | 'ru' | 'uz';
 export type CallPinInputSource = 'audio' | 'transcript';
@@ -148,5 +153,33 @@ export const callPinsApi = {
     baseApi<{ ok: boolean; pinId: number; outboxId: number; outboxStatus: string }>(
       `/accounts/${accountId}/call-pins/${pinId}/push`,
       { method: 'POST' }
+    ),
+
+  getSemanticTree: (
+    accountId: number,
+    params: {
+      sourceType: 'call_pins_objections' | 'call_pins_request';
+      periodDays: SemanticTreePeriodDays;
+    }
+  ) =>
+    baseApi<SemanticTreeResponse>(
+      `/accounts/${accountId}/call-pins/semantic-tree?sourceType=${params.sourceType}&periodDays=${params.periodDays}`
+    ),
+
+  buildSemanticTree: (
+    accountId: number,
+    body: {
+      sourceType: 'call_pins_objections' | 'call_pins_request';
+      periodDays: SemanticTreePeriodDays;
+      provider?: SemanticTreeProvider;
+      lang?: string;
+    }
+  ) =>
+    baseApi<SemanticTreeResponse>(
+      `/accounts/${accountId}/call-pins/semantic-tree/build`,
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      }
     ),
 };

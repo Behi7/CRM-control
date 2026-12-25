@@ -122,6 +122,20 @@ FROM qc_settings qs
 WHERE qs.account_id = css.account_id
   AND css.last_call_synced_at IS NULL
   AND qs.last_call_synced_at IS NOT NULL""",
+    """CREATE TABLE IF NOT EXISTS semantic_cluster_snapshots (
+    id SERIAL PRIMARY KEY,
+    account_id INT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    source_type TEXT NOT NULL,
+    period_days INT NOT NULL DEFAULT 30,
+    period_from TIMESTAMPTZ NOT NULL,
+    period_to TIMESTAMPTZ NOT NULL,
+    provider TEXT NOT NULL DEFAULT 'gemini',
+    ai_model TEXT NULL,
+    sample_count INT NOT NULL DEFAULT 0,
+    tree_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+)""",
+    "CREATE INDEX IF NOT EXISTS ix_semantic_cluster_snapshots_lookup ON semantic_cluster_snapshots (account_id, source_type, period_days, created_at)",
 )
 
 

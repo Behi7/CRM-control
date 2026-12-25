@@ -116,3 +116,9 @@ class QcStatsDto(BaseModel):
     managersStats: List[QcManagerStatDto] = []
     speechMetrics: Optional[AggregatedSpeechMetricsDto] = None
 
+
+class BuildSemanticTreeDto(BaseModel):
+    periodDays: int = 30
+    provider: Optional[str] = None
+    lang: Optional[str] = "ru"
+

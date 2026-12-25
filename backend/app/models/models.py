@@ -784,3 +784,23 @@ class CallSyncState(Base):
     )
 
 
+class SemanticClusterSnapshot(Base):
+    __tablename__ = "semantic_cluster_snapshots"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    account_id = Column(Integer, ForeignKey("accounts.id", ondelete="CASCADE"), nullable=False)
+    source_type = Column(Text, nullable=False)
+    period_days = Column(Integer, nullable=False, default=30)
+    period_from = Column(DateTime(timezone=True), nullable=False)
+    period_to = Column(DateTime(timezone=True), nullable=False)
+    provider = Column(Text, nullable=False, default="gemini")
+    ai_model = Column(Text, nullable=True)
+    sample_count = Column(Integer, nullable=False, default=0)
+    tree_json = Column(JSONB, nullable=False, default=dict)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=lambda: datetime.now(timezone.utc))
+
+    __table_args__ = (
+        Index("ix_semantic_cluster_snapshots_lookup", "account_id", "source_type", "period_days", "created_at"),
+    )
+
+

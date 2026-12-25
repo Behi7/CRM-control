@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Headphones,
   ChevronLeft,
@@ -11,6 +11,7 @@ import {
   PhoneCall,
   ArrowLeft,
   Hexagon,
+  GitBranch,
 } from 'lucide-react';
 import { qcApi } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
@@ -19,6 +20,10 @@ import { adminApi, py2Api } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
+import SemanticTreePanel, {
+  type SemanticTreePeriodDays,
+  type SemanticTreeProvider,
+} from '../../../shared/components/SemanticTreePanel';
 import QcManagerCards from '../components/QcManagerCards';
 import CallsTable from '../components/CallsTable';
 import CallDetailModal from '../components/CallDetailModal';
@@ -26,7 +31,9 @@ import ManagerRulesRadarModal from '../components/ManagerRulesRadarModal';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 
 export default function QualityControlPage() {
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const isUz = lang === 'uz';
+  const queryClient = useQueryClient();
   const params = useParams<{ accountId?: string }>();
 
   const {
@@ -62,6 +69,12 @@ export default function QualityControlPage() {
   const [draftSearch, setDraftSearch] = useState('');
   const [appliedSearch, setAppliedSearch] = useState('');
 
+  const [activeTab, setActiveTab] = useState<'calls' | 'topics'>('calls');
+  const [treePeriod, setTreePeriod] = useState<SemanticTreePeriodDays>(30);
+  const [treeProvider, setTreeProvider] = useState<SemanticTreeProvider>('openai');
+  const [treeBuildError, setTreeBuildError] = useState<string | null>(null);
+  const treeSyncedAccountRef = useRef<number | null>(null);
+
   const [page, setPage] = useState(1);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
   const [selectedManagerId, setSelectedManagerId] = useState<number | null>(null);
@@ -75,8 +88,46 @@ export default function QualityControlPage() {
       setSelectedCallId(null);
       setSelectedManagerId(null);
       setRadarManagerIndex(null);
+      setTreeBuildError(null);
+      treeSyncedAccountRef.current = null;
     }
   }, [accountId]);
+
+  useEffect(() => {
+    setTreeBuildError(null);
+  }, [treePeriod]);
+
+  const semanticTreeQuery = useQuery({
+    queryKey: ['qc-semantic-tree', accountId, treePeriod],
+    queryFn: () => qcApi.getSemanticTree(accountId, treePeriod),
+    enabled: !isQcDisabled && activeTab === 'topics',
+  });
+
+  useEffect(() => {
+    if (
+      semanticTreeQuery.data?.recommendedProvider &&
+      treeSyncedAccountRef.current !== accountId
+    ) {
+      treeSyncedAccountRef.current = accountId;
+      setTreeProvider(semanticTreeQuery.data.recommendedProvider);
+    }
+  }, [semanticTreeQuery.data?.recommendedProvider, accountId]);
+
+  const buildTreeMutation = useMutation({
+    mutationFn: (vars: { periodDays: SemanticTreePeriodDays; provider: SemanticTreeProvider }) =>
+      qcApi.buildSemanticTree(accountId, {
+        periodDays: vars.periodDays,
+        provider: vars.provider,
+        lang,
+      }),
+    onSuccess: (data, vars) => {
+      setTreeBuildError(null);
+      queryClient.setQueryData(['qc-semantic-tree', accountId, vars.periodDays], data);
+    },
+    onError: (err: unknown) => {
+      setTreeBuildError(err instanceof Error ? err.message : String(err));
+    },
+  });
 
   const isExtraDirty =
     draftScoreFilter !== appliedScoreFilter ||
@@ -232,8 +283,36 @@ export default function QualityControlPage() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          {managers.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* View Tab Switcher */}
+          <div className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
+            <button
+              type="button"
+              onClick={() => setActiveTab('calls')}
+              className={`px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'calls'
+                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <PhoneCall size={13} />
+              <span>{isUz ? "Qo'ng'iroqlar" : 'Звонки'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('topics')}
+              className={`px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                activeTab === 'topics'
+                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <GitBranch size={13} />
+              <span>{isUz ? 'Xatolar mavzulari' : 'Темы ошибок'}</span>
+            </button>
+          </div>
+
+          {activeTab === 'calls' && managers.length > 0 && (
             <button
               type="button"
               onClick={() => setRadarManagerIndex(selectedManagerIdx >= 0 ? selectedManagerIdx : 0)}
@@ -245,6 +324,33 @@ export default function QualityControlPage() {
           )}
         </div>
       </header>
+
+      {activeTab === 'topics' ? (
+        <SemanticTreePanel
+          title={isUz ? 'Xatolar mavzulari daraxti' : 'Дерево тем ошибок'}
+          subtitle={
+            isUz
+              ? "Menejerlar yo'l qo'yayotgan asosiy muammolar va kichik mavzular guruhi"
+              : 'Двухуровневая кластеризация узких мест и ошибок менеджеров по звонкам'
+          }
+          data={semanticTreeQuery.data}
+          isLoading={semanticTreeQuery.isLoading}
+          isError={semanticTreeQuery.isError}
+          isBuilding={buildTreeMutation.isPending}
+          buildError={treeBuildError}
+          periodDays={treePeriod}
+          onPeriodDaysChange={setTreePeriod}
+          selectedProvider={treeProvider}
+          onSelectedProviderChange={setTreeProvider}
+          onBuild={() =>
+            buildTreeMutation.mutate({ periodDays: treePeriod, provider: treeProvider })
+          }
+          onExampleClick={(ex) => {
+            if (ex.callId) setSelectedCallId(ex.callId);
+          }}
+        />
+      ) : (
+        <>
 
       {/* 1. Unified FilterBar with integrated Call Filters */}
       <FilterBar
@@ -410,6 +516,8 @@ export default function QualityControlPage() {
           </div>
         )}
       </section>
+        </>
+      )}
 
       {/* Call Detail Modal */}
       {selectedCallId && (

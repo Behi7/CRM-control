@@ -14,6 +14,7 @@ from app.core.openai_client import normalize_ai_provider
 from app.core.security import get_current_user
 from app.models import Account, CallPin
 from app.modules.call_pins.schemas import (
+    BuildCallPinSemanticTreeDto,
     CallPinListResponseDto,
     CallPinPresetDto,
     CallPinsSettingsDto,
@@ -21,6 +22,11 @@ from app.modules.call_pins.schemas import (
     GeneratePinResponseDto,
     PushPinResponseDto,
     UpdateCallPinsSettingsDto,
+)
+from app.core.semantic_clusters import (
+    SemanticClusterError,
+    build_semantic_tree,
+    get_latest_semantic_tree,
 )
 from app.modules.call_pins.service import (
     NICHE_PRESETS,
@@ -366,3 +372,65 @@ async def push_call_pin_endpoint(
         outboxId=outbox.id,
         outboxStatus=outbox.status,
     )
+
+
+_ALLOWED_CALL_PIN_SOURCE_TYPES = ("call_pins_objections", "call_pins_request")
+
+
+@router.get("/accounts/{account_id}/call-pins/semantic-tree")
+async def get_call_pins_semantic_tree(
+    account_id: int,
+    sourceType: str = Query(default="call_pins_objections"),
+    periodDays: int = Query(default=30),
+    session: AsyncSession = Depends(get_db),
+    user: dict = Depends(get_current_user),
+):
+    check_account_access(user, account_id)
+    await require_module_access_async(session, account_id, user, "call_pins")
+    norm_source = str(sourceType or "").strip().lower()
+    if norm_source not in _ALLOWED_CALL_PIN_SOURCE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"sourceType must be one of: {', '.join(_ALLOWED_CALL_PIN_SOURCE_TYPES)}",
+        )
+    try:
+        return await get_latest_semantic_tree(
+            session,
+            account_id=account_id,
+            source_type=norm_source,
+            period_days=periodDays,
+        )
+    except SemanticClusterError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.post("/accounts/{account_id}/call-pins/semantic-tree/build")
+async def build_call_pins_semantic_tree(
+    account_id: int,
+    dto: BuildCallPinSemanticTreeDto = BuildCallPinSemanticTreeDto(),
+    session: AsyncSession = Depends(get_db),
+    user: dict = Depends(get_current_user),
+):
+    check_account_access(user, account_id)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Only admin can build semantic tree")
+    await require_module_access_async(session, account_id, user, "call_pins")
+    norm_source = str(dto.sourceType or "").strip().lower()
+    if norm_source not in _ALLOWED_CALL_PIN_SOURCE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"sourceType must be one of: {', '.join(_ALLOWED_CALL_PIN_SOURCE_TYPES)}",
+        )
+    try:
+        return await build_semantic_tree(
+            session,
+            account_id=account_id,
+            source_type=norm_source,
+            period_days=dto.periodDays,
+            provider=dto.provider,
+            lang=dto.lang,
+        )
+    except SemanticClusterError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
