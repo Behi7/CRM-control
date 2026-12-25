@@ -248,31 +248,34 @@ export const qcApi = {
     params: SemanticTreeFilterParams = {}
   ): Promise<SemanticTreeResponse> => {
     const qs = new URLSearchParams();
-    qs.set('periodDays', String(params.periodDays ?? 30));
+    if (params.periodDays !== undefined) qs.set('periodDays', String(params.periodDays));
     if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
     if (params.dateTo) qs.set('dateTo', params.dateTo);
     if (params.pipelineId) qs.set('pipelineId', String(params.pipelineId));
     if (params.managers && params.managers.length > 0) qs.set('managers', params.managers.join(','));
     if (params.dealStatus && params.dealStatus !== 'all') qs.set('dealStatus', params.dealStatus);
+    if (params.tags && params.tags.length > 0) qs.set('tags', params.tags.join(','));
     if (params.lang) qs.set('lang', params.lang);
+    const qStr = qs.toString();
     return baseApi<SemanticTreeResponse>(
-      `/accounts/${accountId}/qc/semantic-tree?${qs.toString()}`
+      `/accounts/${accountId}/qc/semantic-tree${qStr ? `?${qStr}` : ''}`
     );
   },
 
   buildSemanticTree: async (
     accountId: number,
-    body: SemanticTreeFilterParams = {}
+    body: SemanticTreeFilterParams & { mode?: 'incremental' | 'rebuild' } = {}
   ): Promise<SemanticTreeResponse> => {
-    const payload: Record<string, unknown> = {
-      periodDays: body.periodDays ?? 30,
-    };
+    const payload: Record<string, unknown> = {};
+    if (body.periodDays !== undefined) payload.periodDays = body.periodDays;
     if (body.dateFrom) payload.dateFrom = body.dateFrom;
     if (body.dateTo) payload.dateTo = body.dateTo;
     if (body.pipelineId) payload.pipelineId = body.pipelineId;
     if (body.managers && body.managers.length > 0) payload.managers = body.managers;
     if (body.dealStatus && body.dealStatus !== 'all') payload.dealStatus = body.dealStatus;
+    if (body.tags && body.tags.length > 0) payload.tags = body.tags;
     if (body.lang) payload.lang = body.lang;
+    if (body.mode) payload.mode = body.mode;
     return baseApi<SemanticTreeResponse>(
       `/accounts/${accountId}/qc/semantic-tree/build`,
       {

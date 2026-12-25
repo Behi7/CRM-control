@@ -710,11 +710,12 @@ async def get_qc_semantic_tree(
     check_account_access(user, account_id)
     await require_module_access_async(db, account_id, user, "qc")
     try:
+        has_dates = bool((dateFrom or "").strip()) or bool((dateTo or "").strip())
         return await get_latest_semantic_tree(
             db,
             account_id=account_id,
             source_type="qc_bottleneck",
-            period_days=periodDays,
+            period_days=None if has_dates else periodDays,
             date_from=dateFrom,
             date_to=dateTo,
             pipeline_id=pipelineId,
@@ -737,20 +738,15 @@ async def build_qc_semantic_tree(
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Only admin can build semantic tree")
     await require_module_access_async(db, account_id, user, "qc")
+    mode = str(dto.mode or "incremental").strip().lower()
+    if mode not in ("incremental", "rebuild"):
+        raise HTTPException(status_code=400, detail="mode must be 'incremental' or 'rebuild'")
     try:
-        effective_period_days = dto.periodDays
-        has_dates = bool((dto.dateFrom or "").strip()) or bool((dto.dateTo or "").strip())
-        if effective_period_days is None and not has_dates:
-            qc = (
-                await db.execute(select(QcSettings).where(QcSettings.account_id == account_id))
-            ).scalar_one_or_none()
-            tree_cfg = parse_qc_tree_settings(qc)
-            effective_period_days = tree_cfg["period_days"]
         return await build_semantic_tree(
             db,
             account_id=account_id,
             source_type="qc_bottleneck",
-            period_days=effective_period_days,
+            period_days=dto.periodDays,
             date_from=dto.dateFrom,
             date_to=dto.dateTo,
             pipeline_id=dto.pipelineId,
@@ -759,6 +755,7 @@ async def build_qc_semantic_tree(
             tag_ids=dto.tags,
             provider=dto.provider,
             lang=dto.lang,
+            mode=mode,
         )
     except SemanticClusterError as e:
         raise HTTPException(status_code=400, detail=str(e))

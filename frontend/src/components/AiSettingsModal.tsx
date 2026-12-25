@@ -34,7 +34,10 @@ import ChatAiTab from './ai_settings/ChatAiTab';
 import GeneralAiTab from './ai_settings/GeneralAiTab';
 import ModuleStatusCard from './ai_settings/ModuleStatusCard';
 import QcSettingsTab from './ai_settings/QcSettingsTab';
-import type { QcTreeSchedule } from './ai_settings/QcTreeSettingsSubTab';
+import {
+  normalizeQcTreeSchedule,
+  type QcTreeSchedule,
+} from './ai_settings/QcTreeSettingsSubTab';
 import TranscriptionSettingsTab, { parseCustomVocabulary } from './ai_settings/TranscriptionSettingsTab';
 import type {
   AiSettingsModalProps,
@@ -81,8 +84,7 @@ export default function AiSettingsModal({
   const [qcTreeEnabled, setQcTreeEnabled] = useState(false);
   const [qcTreeAiProvider, setQcTreeAiProvider] = useState<AiProvider>('gemini');
   const [qcTreeAiModel, setQcTreeAiModel] = useState('');
-  const [qcTreePeriodDays, setQcTreePeriodDays] = useState<7 | 30 | 90>(30);
-  const [qcTreeSchedule, setQcTreeSchedule] = useState<QcTreeSchedule>('weekly');
+  const [qcTreeSchedule, setQcTreeSchedule] = useState<QcTreeSchedule>('7d');
 
   // Anomaly Deals settings
   const [anomalyEnabled, setAnomalyEnabled] = useState(false);
@@ -233,20 +235,7 @@ export default function AiSettingsModal({
     setQcTreeEnabled(d.qcTreeEnabled ?? false);
     setQcTreeAiProvider(d.qcTreeAiProvider === 'openai' ? 'openai' : 'gemini');
     setQcTreeAiModel(d.qcTreeAiModel || '');
-    const loadedTreePeriod = d.qcTreePeriodDays;
-    setQcTreePeriodDays(
-      loadedTreePeriod === 7 || loadedTreePeriod === 30 || loadedTreePeriod === 90
-        ? loadedTreePeriod
-        : 30
-    );
-    const loadedTreeSchedule = d.qcTreeSchedule;
-    setQcTreeSchedule(
-      loadedTreeSchedule === 'manual' ||
-        loadedTreeSchedule === 'daily' ||
-        loadedTreeSchedule === 'weekly'
-        ? loadedTreeSchedule
-        : 'weekly'
-    );
+    setQcTreeSchedule(normalizeQcTreeSchedule(d.qcTreeSchedule));
 
     setAnomalyEnabled(d.anomalyEnabled ?? false);
     setAnomalyModel(d.anomalyAiModel || '');
@@ -461,7 +450,6 @@ export default function AiSettingsModal({
         qcTreeEnabled,
         qcTreeAiProvider,
         qcTreeAiModel: qcTreeAiModel.trim(),
-        qcTreePeriodDays,
         qcTreeSchedule,
         anomalyEnabled,
         anomalyVisibility,
@@ -529,24 +517,14 @@ export default function AiSettingsModal({
   const pipelines = pipelinesQuery.data?.items || [];
   const hasOpenaiKey = hasOpenaiToken || Boolean(openaiToken.trim());
   const qcTreeSettingsData = settingsQuery.data;
-  const savedTreePeriod =
-    qcTreeSettingsData?.qcTreePeriodDays === 7 ||
-    qcTreeSettingsData?.qcTreePeriodDays === 30 ||
-    qcTreeSettingsData?.qcTreePeriodDays === 90
-      ? qcTreeSettingsData.qcTreePeriodDays
-      : 30;
-  const savedTreeSchedule: QcTreeSchedule =
-    qcTreeSettingsData?.qcTreeSchedule === 'manual' ||
-    qcTreeSettingsData?.qcTreeSchedule === 'daily' ||
-    qcTreeSettingsData?.qcTreeSchedule === 'weekly'
-      ? qcTreeSettingsData.qcTreeSchedule
-      : 'weekly';
+  const savedTreeSchedule: QcTreeSchedule = normalizeQcTreeSchedule(
+    qcTreeSettingsData?.qcTreeSchedule
+  );
   const qcTreeIsDirty =
     Boolean(qcTreeSettingsData) &&
     (qcTreeEnabled !== (qcTreeSettingsData?.qcTreeEnabled ?? false) ||
       qcTreeAiProvider !== (qcTreeSettingsData?.qcTreeAiProvider === 'openai' ? 'openai' : 'gemini') ||
       qcTreeAiModel.trim() !== (qcTreeSettingsData?.qcTreeAiModel || '') ||
-      qcTreePeriodDays !== savedTreePeriod ||
       qcTreeSchedule !== savedTreeSchedule);
   const showsImmediateSaveNote =
     (activeTab === 'qc' && qcSubTab === 'rules') || activeTab === 'telegram_bots';
@@ -716,10 +694,9 @@ export default function AiSettingsModal({
                       onTreeAiProviderChange={setQcTreeAiProvider}
                       treeAiModel={qcTreeAiModel}
                       onTreeAiModelChange={setQcTreeAiModel}
-                      treePeriodDays={qcTreePeriodDays}
-                      onTreePeriodDaysChange={setQcTreePeriodDays}
                       treeSchedule={qcTreeSchedule}
                       onTreeScheduleChange={setQcTreeSchedule}
+                      treeLastRunAt={qcTreeSettingsData?.qcTreeLastRunAt}
                       treeIsDirty={qcTreeIsDirty}
                     />
                   )}

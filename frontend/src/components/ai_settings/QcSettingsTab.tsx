@@ -41,10 +41,9 @@ interface QcSettingsTabProps {
   onTreeAiProviderChange: (v: AiProvider) => void;
   treeAiModel: string;
   onTreeAiModelChange: (v: string) => void;
-  treePeriodDays: 7 | 30 | 90;
-  onTreePeriodDaysChange: (v: 7 | 30 | 90) => void;
   treeSchedule: QcTreeSchedule;
   onTreeScheduleChange: (v: QcTreeSchedule) => void;
+  treeLastRunAt?: string | null;
   treeIsDirty?: boolean;
 }
 
@@ -81,10 +80,9 @@ export default function QcSettingsTab({
   onTreeAiProviderChange,
   treeAiModel,
   onTreeAiModelChange,
-  treePeriodDays,
-  onTreePeriodDaysChange,
   treeSchedule,
   onTreeScheduleChange,
+  treeLastRunAt,
   treeIsDirty,
 }: QcSettingsTabProps) {
   const { t, lang } = useLanguage();
@@ -358,10 +356,9 @@ export default function QcSettingsTab({
           onAiProviderChange={onTreeAiProviderChange}
           aiModel={treeAiModel}
           onAiModelChange={onTreeAiModelChange}
-          periodDays={treePeriodDays}
-          onPeriodDaysChange={onTreePeriodDaysChange}
           schedule={treeSchedule}
           onScheduleChange={onTreeScheduleChange}
+          lastRunAt={treeLastRunAt}
           isDirty={treeIsDirty}
         />
       ) : pipelinesLoading ? (

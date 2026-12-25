@@ -15,6 +15,7 @@ export interface SemanticTreeFilterParams {
   pipelineId?: number;
   managers?: number[];
   dealStatus?: string;
+  tags?: number[];
   lang?: string;
 }
 
@@ -66,6 +67,10 @@ export interface SemanticTreeResponse {
   hasGeminiKey?: boolean;
   currentSampleCount: number;
   treeEnabled?: boolean;
+  unclassifiedCount?: number;
+  totalClassifiedCount?: number;
+  lastRunAt?: string | null;
+  newlyClassified?: number;
 }
 
 export interface SemanticTreePanelProps {

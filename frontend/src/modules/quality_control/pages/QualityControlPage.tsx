@@ -101,28 +101,37 @@ export default function QualityControlPage() {
     }
   }, [activeTab, qcSettingsQuery.isFetched, isTreeEnabled]);
 
-  const treePeriodDays = derivePeriodDays(applied.dateFrom, applied.dateTo, applied.datePreset);
-  const treeDateRangeLabel = formatDateRangeLabel(applied.dateFrom, applied.dateTo, isUz);
+  const hasDateFilter =
+    applied.datePreset !== 'all' && Boolean(applied.dateFrom || applied.dateTo);
+  const treePeriodDays = hasDateFilter
+    ? derivePeriodDays(applied.dateFrom, applied.dateTo, applied.datePreset)
+    : undefined;
+  const treeDateRangeLabel = hasDateFilter
+    ? formatDateRangeLabel(applied.dateFrom, applied.dateTo, isUz)
+    : undefined;
 
   const treeFilterParams: SemanticTreeFilterParams = {
     periodDays: treePeriodDays,
-    dateFrom: applied.dateFrom || undefined,
-    dateTo: applied.dateTo || undefined,
+    dateFrom: hasDateFilter ? applied.dateFrom || undefined : undefined,
+    dateTo: hasDateFilter ? applied.dateTo || undefined : undefined,
     pipelineId: applied.pipelineId || undefined,
     managers: applied.managerIds.length > 0 ? applied.managerIds : undefined,
     dealStatus: applied.status !== 'all' ? applied.status : undefined,
+    tags: applied.tagIds.length > 0 ? applied.tagIds : undefined,
     lang,
   };
 
   const treeQueryKey = [
     'qc-semantic-tree',
     accountId,
+    applied.datePreset,
     treePeriodDays,
     applied.pipelineId,
     applied.managerIds,
+    applied.tagIds,
     applied.status,
-    applied.dateFrom,
-    applied.dateTo,
+    hasDateFilter ? applied.dateFrom : undefined,
+    hasDateFilter ? applied.dateTo : undefined,
   ] as const;
 
   const semanticTreeQuery = useQuery({

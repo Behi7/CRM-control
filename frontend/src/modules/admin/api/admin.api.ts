@@ -38,7 +38,8 @@ export interface AiSettingsResponse {
   qcTreeAiProvider?: 'gemini' | 'openai';
   qcTreeAiModel?: string;
   qcTreePeriodDays?: 7 | 30 | 90;
-  qcTreeSchedule?: 'manual' | 'daily' | 'weekly';
+  qcTreeSchedule?: 'manual' | '1d' | '7d' | '30d' | 'daily' | 'weekly' | 'monthly';
+  qcTreeLastRunAt?: string | null;
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
   anomalyAiModel?: string;
@@ -95,7 +96,7 @@ export interface PatchAiSettingsDto {
   qcTreeAiProvider?: 'gemini' | 'openai';
   qcTreeAiModel?: string;
   qcTreePeriodDays?: 7 | 30 | 90;
-  qcTreeSchedule?: 'manual' | 'daily' | 'weekly';
+  qcTreeSchedule?: 'manual' | '1d' | '7d' | '30d';
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
   anomalyAiModel?: string;

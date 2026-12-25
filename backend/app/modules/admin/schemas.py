@@ -39,7 +39,7 @@ class UpdateAiSettingsDto(BaseModel):
     qcTreeAiProvider: Optional[str] = None
     qcTreeAiModel: Optional[str] = None
     qcTreePeriodDays: Optional[int] = None
-    qcTreeSchedule: Optional[str] = None
+    qcTreeSchedule: Optional[str] = None  # "manual" | "1d" | "7d" | "30d" (legacy aliases accepted)
     anomalyEnabled: Optional[bool] = None
     anomalyVisibility: Optional[int] = None
     anomalyAiModel: Optional[str] = None

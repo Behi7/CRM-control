@@ -21,7 +21,7 @@ from app.core.openai_client import (
 )
 from app.core.semantic_clusters import (
     ALLOWED_PERIOD_DAYS,
-    ALLOWED_TREE_SCHEDULES,
+    normalize_tree_schedule,
     parse_qc_tree_settings,
 )
 from app.core.module_access import parse_module_settings, parse_qc_settings
@@ -605,6 +605,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "qcTreeAiModel": tree_cfg["ai_model"] or "",
         "qcTreePeriodDays": tree_cfg["period_days"],
         "qcTreeSchedule": tree_cfg["schedule"],
+        "qcTreeLastRunAt": tree_cfg["last_run_at"],
         "anomalyEnabled": anom_enabled,
         "anomalyVisibility": anom_vis,
         "anomalyAiModel": anomaly_cfg.get("ai_model") or "",
@@ -816,11 +817,11 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         cur_tree["period_days"] = int(dto.qcTreePeriodDays)
         tree_changed = True
     if dto.qcTreeSchedule is not None:
-        normalized_tree_schedule = dto.qcTreeSchedule.strip().lower()
-        if normalized_tree_schedule not in ALLOWED_TREE_SCHEDULES:
+        normalized_tree_schedule = normalize_tree_schedule(dto.qcTreeSchedule)
+        if normalized_tree_schedule is None:
             raise HTTPException(
                 status_code=400,
-                detail="qcTreeSchedule must be one of 'manual', 'daily', 'weekly'",
+                detail="qcTreeSchedule must be one of 'manual', '1d', '7d', '30d'",
             )
         cur_tree["schedule"] = normalized_tree_schedule
         tree_changed = True
@@ -968,6 +969,7 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         "qcTreeAiModel": tree_cfg["ai_model"] or "",
         "qcTreePeriodDays": tree_cfg["period_days"],
         "qcTreeSchedule": tree_cfg["schedule"],
+        "qcTreeLastRunAt": tree_cfg["last_run_at"],
         "anomalyEnabled": anom_enabled,
         "anomalyVisibility": anom_vis,
         "anomalyAiModel": anomaly_cfg.get("ai_model") or "",

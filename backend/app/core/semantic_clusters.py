@@ -6,8 +6,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import desc, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.ai_limiter import acquire_gemini_slot
 from app.core.audio_fetch import validate_gemini_model_name
@@ -39,9 +40,16 @@ ALLOWED_SOURCE_TYPES: Tuple[str, ...] = (
     "call_pins_request",
 )
 ALLOWED_PERIOD_DAYS: Tuple[int, ...] = (7, 30, 90)
-ALLOWED_TREE_SCHEDULES: Tuple[str, ...] = ("manual", "daily", "weekly")
+ALLOWED_TREE_SCHEDULES: Tuple[str, ...] = ("manual", "1d", "7d", "30d")
+_LEGACY_TREE_SCHEDULE_MAP: Dict[str, str] = {
+    "daily": "1d",
+    "weekly": "7d",
+    "monthly": "30d",
+}
 DEFAULT_TREE_PERIOD_DAYS = 30
-DEFAULT_TREE_SCHEDULE = "weekly"
+DEFAULT_TREE_SCHEDULE = "7d"
+INCREMENTAL_MAX_EXISTING_PAIRS = 40
+MAX_TOPIC_TITLE_LEN = 80
 ALLOWED_DEAL_STATUSES: Tuple[str, ...] = ("open", "won", "lost")
 ALL_TIME_LOOKBACK_DAYS = 3650
 LOW_SAMPLE_THRESHOLD = 30
@@ -294,6 +302,17 @@ def _source_topic_description(source_type: str, lang: str) -> str:
     )
 
 
+def normalize_tree_schedule(raw: Optional[str]) -> Optional[str]:
+    if raw is None:
+        return None
+    val = str(raw).strip().lower()
+    if val in _LEGACY_TREE_SCHEDULE_MAP:
+        return _LEGACY_TREE_SCHEDULE_MAP[val]
+    if val in ALLOWED_TREE_SCHEDULES:
+        return val
+    return None
+
+
 def parse_qc_tree_settings(qc: Optional[QcSettings]) -> Dict[str, Any]:
     raw = qc.tree_settings if (qc and isinstance(qc.tree_settings, dict)) else {}
     is_enabled = bool(raw.get("is_enabled", False))
@@ -308,8 +327,8 @@ def parse_qc_tree_settings(qc: Optional[QcSettings]) -> Dict[str, Any]:
     if period_days not in ALLOWED_PERIOD_DAYS:
         period_days = DEFAULT_TREE_PERIOD_DAYS
 
-    raw_schedule = str(raw.get("schedule") or DEFAULT_TREE_SCHEDULE).strip().lower()
-    schedule = raw_schedule if raw_schedule in ALLOWED_TREE_SCHEDULES else DEFAULT_TREE_SCHEDULE
+    schedule = normalize_tree_schedule(raw.get("schedule")) or DEFAULT_TREE_SCHEDULE
+    last_run_at = str(raw.get("last_run_at") or "").strip() or None
 
     return {
         "is_enabled": is_enabled,
@@ -317,6 +336,7 @@ def parse_qc_tree_settings(qc: Optional[QcSettings]) -> Dict[str, Any]:
         "ai_model": ai_model,
         "period_days": period_days,
         "schedule": schedule,
+        "last_run_at": last_run_at,
     }
 
 
@@ -402,13 +422,41 @@ async def _resolve_account_and_ai_config(
 
     return {
         "account": acc,
+        "qc": qc,
         "hasOpenaiKey": has_openai_key,
         "hasGeminiKey": has_gemini_key,
         "recommendedProvider": recommended_provider,
         "provider": provider,
         "aiModel": ai_model,
         "treeEnabled": tree_enabled,
+        "lastRunAt": tree_cfg["last_run_at"] if tree_cfg else None,
     }
+
+
+def _resolve_and_decrypt_api_key(cfg: Dict[str, Any]) -> str:
+    chosen_provider: str = cfg["provider"]
+    acc: Account = cfg["account"]
+    try:
+        if chosen_provider == "openai":
+            if not cfg["hasOpenaiKey"]:
+                raise SemanticClusterError("OpenAI API ключ не настроен для этого аккаунта")
+            api_key = decrypt_token(acc.openai_encrypted_token)
+        else:
+            if not cfg["hasGeminiKey"]:
+                raise SemanticClusterError("Gemini API ключ не настроен для этого аккаунта")
+            api_key = decrypt_token(acc.ai_encrypted_token)
+    except SemanticClusterError:
+        raise
+    except Exception as e:
+        raise SemanticClusterError(
+            f"Не удалось расшифровать API ключ для провайдера '{chosen_provider}': {e}"
+        ) from e
+
+    if not api_key or not api_key.strip():
+        raise SemanticClusterError(
+            f"Не удалось расшифровать API ключ для провайдера '{chosen_provider}'"
+        )
+    return api_key
 
 
 def _build_qc_filter_conditions(
@@ -922,6 +970,7 @@ def _finalize_tree(
     total_count: int,
     lang: str,
     prev_tree: Optional[Dict[str, Any]],
+    assignments_out: Optional[Dict[int, Tuple[str, str]]] = None,
 ) -> Dict[str, Any]:
     prev_cats_map: Dict[str, Dict[str, Any]] = {}
     if isinstance(prev_tree, dict):
@@ -950,6 +999,9 @@ def _finalize_tree(
             sub_count = len(sub_items)
             sub_pct = round(sub_count * 100.0 / total_count, 1) if total_count > 0 else 0.0
             sub_title = str(sub["title"]).strip()
+            if assignments_out is not None:
+                for it in sub_items:
+                    assignments_out[int(it["itemId"])] = (cat_title, sub_title)
             prev_sub = prev_subs_map.get(_norm_title(sub_title))
             sub_delta = (
                 round(sub_pct - float(prev_sub.get("percent", 0.0)), 1)
@@ -991,6 +1043,9 @@ def _finalize_tree(
         )
 
     if other_items:
+        if assignments_out is not None:
+            for it in other_items:
+                assignments_out[int(it["itemId"])] = (other_title, other_title)
         other_count = len(other_items)
         other_pct = round(other_count * 100.0 / total_count, 1) if total_count > 0 else 0.0
         prev_other = prev_cats_map.get(_norm_title(other_title))
@@ -1034,6 +1089,7 @@ async def _run_single_pass(
     provider: str,
     api_key: str,
     ai_model: str,
+    assignments_out: Optional[Dict[int, Tuple[str, str]]] = None,
 ) -> Dict[str, Any]:
     topic = _source_topic_description(source_type, lang)
     prev_hint = _format_prev_titles_hint(prev_tree)
@@ -1140,6 +1196,7 @@ Return STRICT JSON ONLY with this schema:
         total_count=len(items),
         lang=lang,
         prev_tree=prev_tree,
+        assignments_out=assignments_out,
     )
 
 
@@ -1152,6 +1209,7 @@ async def _run_two_pass(
     provider: str,
     api_key: str,
     ai_model: str,
+    assignments_out: Optional[Dict[int, Tuple[str, str]]] = None,
 ) -> Dict[str, Any]:
     topic = _source_topic_description(source_type, lang)
     prev_hint = _format_prev_titles_hint(prev_tree)
@@ -1301,7 +1359,700 @@ Return STRICT JSON ONLY:
         total_count=len(items),
         lang=lang,
         prev_tree=prev_tree,
+        assignments_out=assignments_out,
     )
+
+
+def _clean_topic_label(raw: Any) -> str:
+    txt = " ".join(str(raw or "").strip().split())
+    return txt[:MAX_TOPIC_TITLE_LEN]
+
+
+async def _classify_incremental_batches(
+    *,
+    items: List[Dict[str, Any]],
+    existing_pairs: List[Tuple[str, str]],
+    lang: str,
+    provider: str,
+    api_key: str,
+    ai_model: str,
+) -> Dict[int, Tuple[str, str]]:
+    other_lbl = _other_label(lang)
+    pair_by_code: Dict[str, Tuple[str, str]] = {}
+    taxonomy_lines: List[str] = []
+    for idx, (l1, l2) in enumerate(existing_pairs, start=1):
+        code = f"t{idx}"
+        pair_by_code[code] = (l1, l2)
+        taxonomy_lines.append(f'- "{code}": {l1} > {l2}')
+
+    taxonomy_block = "\n".join(taxonomy_lines)
+    system_prompt = f"""You are a precise sales analytics classifier.
+Assign EVERY item (call bottleneck) to the single best matching existing topic code below.
+
+EXISTING TAXONOMY (code: L1 > L2):
+{taxonomy_block}
+- "other": {other_lbl}
+
+RULES:
+- {_lang_instruction(lang)}
+- Prefer existing codes whenever an item reasonably matches.
+- Use "new" with concise new "l1" and "l2" titles (2-5 words each) ONLY if an item clearly represents a recurring distinct business issue that does NOT fit any existing code.
+- Use "other" for vague, noise, or one-off unclassifiable items.
+- Assign every provided item id EXACTLY once. Do NOT invent ids.
+
+Return STRICT JSON ONLY:
+{{
+  "assignments": [
+    {{"id": 123, "code": "t1"}},
+    {{"id": 124, "code": "new", "l1": "New L1", "l2": "New L2"}},
+    {{"id": 125, "code": "other"}}
+  ]
+}}"""
+
+    batches = [
+        items[i : i + PASS2_BATCH_SIZE]
+        for i in range(0, len(items), PASS2_BATCH_SIZE)
+    ]
+    sem = asyncio.Semaphore(3 if provider == "openai" else 2)
+
+    async def _classify_batch(batch: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        async with sem:
+            u_text = f"Items ({len(batch)}):\n{_format_items_for_prompt(batch)}"
+            res = await _call_llm_json(
+                provider=provider,
+                api_key=api_key,
+                model_name=ai_model,
+                system_prompt=system_prompt,
+                user_text=u_text,
+            )
+            raw_a = res.get("assignments") if isinstance(res, dict) else []
+            return raw_a if isinstance(raw_a, list) else []
+
+    batch_results = await asyncio.gather(*[_classify_batch(b) for b in batches])
+
+    valid_ids = {int(it["itemId"]) for it in items}
+    assignments_map: Dict[int, Tuple[str, str]] = {}
+
+    for assignments in batch_results:
+        for row in assignments:
+            if not isinstance(row, dict):
+                continue
+            iid = _coerce_item_id(row.get("id"))
+            if iid is None or iid not in valid_ids or iid in assignments_map:
+                continue
+            code = str(row.get("code") or "").strip().lower()
+            if code in pair_by_code:
+                assignments_map[iid] = pair_by_code[code]
+            elif code == "new":
+                l1 = _clean_topic_label(row.get("l1"))
+                l2 = _clean_topic_label(row.get("l2"))
+                if l1 and not _is_other_title(l1):
+                    if not l2 or _is_other_title(l2):
+                        l2 = l1
+                    assignments_map[iid] = (l1, l2)
+                else:
+                    assignments_map[iid] = (other_lbl, other_lbl)
+            else:
+                assignments_map[iid] = (other_lbl, other_lbl)
+
+    for iid in valid_ids:
+        if iid not in assignments_map:
+            assignments_map[iid] = (other_lbl, other_lbl)
+
+    return assignments_map
+
+
+async def _fetch_qc_topic_percentages(
+    db: AsyncSession,
+    *,
+    account_id: int,
+    date_from: Optional[datetime],
+    date_to: Optional[datetime],
+    pipeline_id: Optional[int],
+    manager_ids: List[int],
+    deal_statuses: List[str],
+    tag_ids: List[int],
+) -> Tuple[int, Dict[str, float], Dict[Tuple[str, str], float]]:
+    conds = _build_qc_filter_conditions(
+        account_id=account_id,
+        date_from=date_from,
+        date_to=date_to,
+        pipeline_id=pipeline_id,
+        manager_ids=manager_ids,
+        deal_statuses=deal_statuses,
+        tag_ids=tag_ids,
+    )
+    conds.extend(
+        [
+            QcCallEvaluation.topic_l1.is_not(None),
+            func.btrim(QcCallEvaluation.topic_l1) != "",
+        ]
+    )
+    stmt = (
+        select(
+            QcCallEvaluation.topic_l1,
+            QcCallEvaluation.topic_l2,
+            func.count(QcCallEvaluation.id).label("cnt"),
+        )
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .where(*conds)
+        .group_by(QcCallEvaluation.topic_l1, QcCallEvaluation.topic_l2)
+    )
+    rows = (await db.execute(stmt)).all()
+    total = 0
+    l1_counts: Dict[str, int] = {}
+    l2_counts: Dict[Tuple[str, str], int] = {}
+    for raw_l1, raw_l2, cnt_raw in rows:
+        cnt = int(cnt_raw or 0)
+        if cnt <= 0:
+            continue
+        l1_disp = str(raw_l1 or "").strip()
+        if not l1_disp:
+            continue
+        l2_disp = str(raw_l2 or "").strip() or l1_disp
+        nl1 = _norm_title(l1_disp)
+        nl2 = _norm_title(l2_disp)
+        total += cnt
+        l1_counts[nl1] = l1_counts.get(nl1, 0) + cnt
+        l2_counts[(nl1, nl2)] = l2_counts.get((nl1, nl2), 0) + cnt
+
+    if total <= 0:
+        return 0, {}, {}
+    l1_pcts = {k: v * 100.0 / total for k, v in l1_counts.items()}
+    l2_pcts = {k: v * 100.0 / total for k, v in l2_counts.items()}
+    return total, l1_pcts, l2_pcts
+
+
+async def _aggregate_qc_topics_from_db(
+    db: AsyncSession,
+    *,
+    account_id: int,
+    date_from: Optional[datetime],
+    date_to: Optional[datetime],
+    pipeline_id: Optional[int],
+    manager_ids: List[int],
+    deal_statuses: List[str],
+    tag_ids: List[int],
+    cfg: Dict[str, Any],
+) -> Dict[str, Any]:
+    now_utc = datetime.now(timezone.utc)
+    last_run_at: Optional[str] = cfg.get("lastRunAt")
+
+    base_conds = _build_qc_filter_conditions(
+        account_id=account_id,
+        date_from=date_from,
+        date_to=date_to,
+        pipeline_id=pipeline_id,
+        manager_ids=manager_ids,
+        deal_statuses=deal_statuses,
+        tag_ids=tag_ids,
+    )
+    base_conds.extend(
+        [
+            QcCallEvaluation.topic_l1.is_not(None),
+            func.btrim(QcCallEvaluation.topic_l1) != "",
+        ]
+    )
+
+    grp_stmt = (
+        select(
+            QcCallEvaluation.topic_l1,
+            QcCallEvaluation.topic_l2,
+            func.count(QcCallEvaluation.id).label("cnt"),
+            func.min(QcCallEvaluation.call_date).label("min_dt"),
+            func.max(QcCallEvaluation.call_date).label("max_dt"),
+        )
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .where(*base_conds)
+        .group_by(QcCallEvaluation.topic_l1, QcCallEvaluation.topic_l2)
+    )
+    rows = (await db.execute(grp_stmt)).all()
+
+    total_matching = 0
+    min_call_dt: Optional[datetime] = None
+    max_call_dt: Optional[datetime] = None
+
+    # Structure: norm_l1 -> {"title_counts": {str: int}, "count": int, "subs": {norm_l2: {"title_counts": {str: int}, "count": int}}}
+    l1_agg: Dict[str, Dict[str, Any]] = {}
+    for raw_l1, raw_l2, cnt_raw, r_min, r_max in rows:
+        cnt = int(cnt_raw or 0)
+        if cnt <= 0:
+            continue
+        l1_disp = str(raw_l1 or "").strip()
+        if not l1_disp:
+            continue
+        l2_disp = str(raw_l2 or "").strip() or l1_disp
+        nl1 = _norm_title(l1_disp)
+        nl2 = _norm_title(l2_disp)
+
+        total_matching += cnt
+        if r_min is not None and (min_call_dt is None or r_min < min_call_dt):
+            min_call_dt = r_min
+        if r_max is not None and (max_call_dt is None or r_max > max_call_dt):
+            max_call_dt = r_max
+
+        cat_node = l1_agg.setdefault(
+            nl1,
+            {"title_counts": {}, "count": 0, "subs": {}},
+        )
+        cat_node["count"] += cnt
+        cat_node["title_counts"][l1_disp] = cat_node["title_counts"].get(l1_disp, 0) + cnt
+
+        sub_node = cat_node["subs"].setdefault(
+            nl2,
+            {"title_counts": {}, "count": 0},
+        )
+        sub_node["count"] += cnt
+        sub_node["title_counts"][l2_disp] = sub_node["title_counts"].get(l2_disp, 0) + cnt
+
+    # Global queue counts (not restricted by active FilterBar filters)
+    queue_stmt = select(
+        func.count(QcCallEvaluation.id)
+        .filter(
+            QcCallEvaluation.bottleneck.is_not(None),
+            func.btrim(QcCallEvaluation.bottleneck) != "",
+            QcCallEvaluation.topic_l1.is_(None),
+        )
+        .label("unclassified_count"),
+        func.count(QcCallEvaluation.id)
+        .filter(QcCallEvaluation.topic_l1.is_not(None))
+        .label("classified_count"),
+    ).where(
+        QcCallEvaluation.account_id == account_id,
+        QcCallEvaluation.status == "completed",
+    )
+    q_row = (await db.execute(queue_stmt)).one()
+    unclassified_count = int(q_row[0] or 0)
+    total_classified_count = int(q_row[1] or 0)
+
+    if total_matching == 0:
+        return {
+            "snapshot": None,
+            "hasOpenaiKey": cfg["hasOpenaiKey"],
+            "hasGeminiKey": cfg["hasGeminiKey"],
+            "hasAnyKey": bool(cfg["hasOpenaiKey"] or cfg["hasGeminiKey"]),
+            "currentSampleCount": 0,
+            "recommendedProvider": cfg["recommendedProvider"],
+            "treeEnabled": bool(cfg["treeEnabled"]),
+            "unclassifiedCount": unclassified_count,
+            "totalClassifiedCount": total_classified_count,
+            "lastRunAt": last_run_at,
+        }
+
+    # Exact deltaPercent when BOTH dateFrom and dateTo are provided
+    has_prev_window = False
+    prev_l1_pcts: Dict[str, float] = {}
+    prev_l2_pcts: Dict[Tuple[str, str], float] = {}
+    if date_from is not None and date_to is not None:
+        span = date_to - date_from
+        prev_from = date_from - span
+        prev_to = date_from - timedelta(microseconds=1)
+        prev_total, prev_l1_pcts, prev_l2_pcts = await _fetch_qc_topic_percentages(
+            db,
+            account_id=account_id,
+            date_from=prev_from,
+            date_to=prev_to,
+            pipeline_id=pipeline_id,
+            manager_ids=manager_ids,
+            deal_statuses=deal_statuses,
+            tag_ids=tag_ids,
+        )
+        has_prev_window = prev_total > 0
+
+    # Load up to MAX_EXAMPLES_PER_SUB most recent real examples per L2 node in one SQL query
+    norm_l1_sql = func.lower(func.btrim(QcCallEvaluation.topic_l1))
+    norm_l2_sql = func.lower(
+        func.btrim(
+            func.coalesce(
+                func.nullif(func.btrim(QcCallEvaluation.topic_l2), ""),
+                QcCallEvaluation.topic_l1,
+            )
+        )
+    )
+    ranked_subq = (
+        select(
+            QcCallEvaluation.id.label("ev_id"),
+            QcCallEvaluation.lead_id.label("lead_id"),
+            AmoUser.name.label("manager_name"),
+            QcCallEvaluation.call_date.label("call_date"),
+            QcCallEvaluation.bottleneck.label("bottleneck"),
+            QcCallEvaluation.overall_score.label("overall_score"),
+            QcCallEvaluation.topic_l1.label("topic_l1"),
+            QcCallEvaluation.topic_l2.label("topic_l2"),
+            func.row_number()
+            .over(
+                partition_by=(norm_l1_sql, norm_l2_sql),
+                order_by=(desc(QcCallEvaluation.call_date), desc(QcCallEvaluation.id)),
+            )
+            .label("rn"),
+        )
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .outerjoin(AmoUser, QcCallEvaluation.amo_user_id == AmoUser.id)
+        .where(*base_conds)
+        .subquery()
+    )
+    ex_stmt = (
+        select(
+            ranked_subq.c.ev_id,
+            ranked_subq.c.lead_id,
+            ranked_subq.c.manager_name,
+            ranked_subq.c.call_date,
+            ranked_subq.c.bottleneck,
+            ranked_subq.c.overall_score,
+            ranked_subq.c.topic_l1,
+            ranked_subq.c.topic_l2,
+        )
+        .where(ranked_subq.c.rn <= MAX_EXAMPLES_PER_SUB)
+        .order_by(desc(ranked_subq.c.call_date), desc(ranked_subq.c.ev_id))
+    )
+    ex_rows = (await db.execute(ex_stmt)).all()
+
+    examples_by_pair: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    for ev_id, lead_id, manager_name, call_date, bottleneck, overall_score, raw_l1, raw_l2 in ex_rows:
+        l1_disp = str(raw_l1 or "").strip()
+        if not l1_disp:
+            continue
+        l2_disp = str(raw_l2 or "").strip() or l1_disp
+        pair_key = (_norm_title(l1_disp), _norm_title(l2_disp))
+        bucket = examples_by_pair.setdefault(pair_key, [])
+        if len(bucket) >= MAX_EXAMPLES_PER_SUB:
+            continue
+        bucket.append(
+            {
+                "itemId": int(ev_id),
+                "callId": int(ev_id),
+                "leadId": int(lead_id) if lead_id is not None else None,
+                "managerName": str(manager_name).strip() if manager_name else None,
+                "callDate": call_date.isoformat() if call_date else None,
+                "text": str(bottleneck or "").strip(),
+                "score": int(overall_score) if overall_score is not None else None,
+            }
+        )
+
+    categories_out: List[Dict[str, Any]] = []
+    for c_idx, (nl1, cat_node) in enumerate(
+        sorted(
+            l1_agg.items(),
+            key=lambda kv: (
+                _is_other_title(max(kv[1]["title_counts"].items(), key=lambda tc: tc[1])[0]),
+                -kv[1]["count"],
+                kv[0],
+            ),
+        ),
+        start=1,
+    ):
+        cat_title = max(cat_node["title_counts"].items(), key=lambda tc: tc[1])[0]
+        cat_is_other = _is_other_title(cat_title)
+        cat_count = int(cat_node["count"])
+        cat_pct = round(cat_count * 100.0 / total_matching, 1)
+        cat_delta = (
+            round(cat_pct - prev_l1_pcts.get(nl1, 0.0), 1)
+            if has_prev_window
+            else None
+        )
+        cat_key = "other" if cat_is_other else f"c{c_idx}"
+
+        subs_out: List[Dict[str, Any]] = []
+        for s_idx, (nl2, sub_node) in enumerate(
+            sorted(
+                cat_node["subs"].items(),
+                key=lambda kv: (
+                    _is_other_title(max(kv[1]["title_counts"].items(), key=lambda tc: tc[1])[0]),
+                    -kv[1]["count"],
+                    kv[0],
+                ),
+            ),
+            start=1,
+        ):
+            sub_title = max(sub_node["title_counts"].items(), key=lambda tc: tc[1])[0]
+            sub_is_other = cat_is_other or _is_other_title(sub_title)
+            sub_count = int(sub_node["count"])
+            sub_pct = round(sub_count * 100.0 / total_matching, 1)
+            sub_delta = (
+                round(sub_pct - prev_l2_pcts.get((nl1, nl2), 0.0), 1)
+                if has_prev_window
+                else None
+            )
+            sub_key = "other" if sub_is_other else f"{cat_key}_s{s_idx}"
+            subs_out.append(
+                {
+                    "key": sub_key,
+                    "title": sub_title,
+                    "count": sub_count,
+                    "percent": sub_pct,
+                    "deltaPercent": sub_delta,
+                    "isOther": sub_is_other,
+                    "examples": examples_by_pair.get((nl1, nl2), [])[:MAX_EXAMPLES_PER_SUB],
+                }
+            )
+
+        categories_out.append(
+            {
+                "key": cat_key,
+                "title": cat_title,
+                "count": cat_count,
+                "percent": cat_pct,
+                "deltaPercent": cat_delta,
+                "isOther": cat_is_other,
+                "subcategories": subs_out,
+            }
+        )
+
+    snap_from = date_from if date_from is not None else min_call_dt
+    snap_to = date_to if date_to is not None else max_call_dt
+
+    snapshot = {
+        "id": 0,
+        "accountId": int(account_id),
+        "sourceType": "qc_bottleneck",
+        "periodDays": 0,
+        "periodFrom": snap_from.isoformat() if snap_from else None,
+        "periodTo": snap_to.isoformat() if snap_to else None,
+        "provider": cfg["provider"],
+        "aiModel": cfg["aiModel"],
+        "sampleCount": total_matching,
+        "lowSampleWarning": False,
+        "lang": "ru",
+        "categories": categories_out,
+        "createdAt": last_run_at or now_utc.isoformat(),
+    }
+
+    return {
+        "snapshot": snapshot,
+        "hasOpenaiKey": cfg["hasOpenaiKey"],
+        "hasGeminiKey": cfg["hasGeminiKey"],
+        "hasAnyKey": bool(cfg["hasOpenaiKey"] or cfg["hasGeminiKey"]),
+        "currentSampleCount": total_matching,
+        "recommendedProvider": cfg["recommendedProvider"],
+        "treeEnabled": bool(cfg["treeEnabled"]),
+        "unclassifiedCount": unclassified_count,
+        "totalClassifiedCount": total_classified_count,
+        "lastRunAt": last_run_at,
+    }
+
+
+async def classify_qc_topics(
+    db: AsyncSession,
+    *,
+    account_id: int,
+    mode: str = "incremental",
+    provider: Optional[str] = None,
+    lang: str = "ru",
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    pipeline_id: Optional[int] = None,
+    manager_ids: Optional[List[int]] = None,
+    deal_status: Optional[str] = None,
+    tag_ids: Optional[List[int]] = None,
+) -> Dict[str, Any]:
+    norm_mode = str(mode or "incremental").strip().lower()
+    if norm_mode not in ("incremental", "rebuild"):
+        raise SemanticClusterError("mode must be 'incremental' or 'rebuild'")
+    norm_lang = normalize_lang(lang)
+    now_utc = datetime.now(timezone.utc)
+
+    cfg = await _resolve_account_and_ai_config(
+        db,
+        account_id=account_id,
+        source_type="qc_bottleneck",
+        requested_provider=provider,
+    )
+    chosen_provider: str = cfg["provider"]
+    ai_model: str = cfg["aiModel"]
+    api_key = _resolve_and_decrypt_api_key(cfg)
+
+    conds: List[Any] = [
+        QcCallEvaluation.account_id == account_id,
+        QcCallEvaluation.status == "completed",
+        QcCallEvaluation.bottleneck.is_not(None),
+        func.btrim(QcCallEvaluation.bottleneck) != "",
+    ]
+    if norm_mode == "incremental":
+        conds.append(QcCallEvaluation.topic_l1.is_(None))
+
+    stmt = (
+        select(QcCallEvaluation.id, QcCallEvaluation.bottleneck)
+        .where(*conds)
+        .order_by(desc(QcCallEvaluation.call_date), desc(QcCallEvaluation.id))
+        .limit(MAX_ITEMS_PER_BUILD)
+    )
+    rows = (await db.execute(stmt)).all()
+    items = [
+        {"itemId": int(ev_id), "text": str(bottleneck).strip()}
+        for ev_id, bottleneck in rows
+        if bottleneck and str(bottleneck).strip()
+    ]
+
+    if not items:
+        res = await get_latest_semantic_tree(
+            db,
+            account_id=account_id,
+            source_type="qc_bottleneck",
+            date_from=date_from,
+            date_to=date_to,
+            pipeline_id=pipeline_id,
+            manager_ids=manager_ids,
+            deal_status=deal_status,
+            tag_ids=tag_ids,
+        )
+        res["newlyClassified"] = 0
+        return res
+
+    assignments_map: Dict[int, Tuple[str, str]] = {}
+
+    if norm_mode == "incremental":
+        existing_stmt = (
+            select(
+                QcCallEvaluation.topic_l1,
+                QcCallEvaluation.topic_l2,
+                func.count(QcCallEvaluation.id).label("cnt"),
+            )
+            .where(
+                QcCallEvaluation.account_id == account_id,
+                QcCallEvaluation.status == "completed",
+                QcCallEvaluation.topic_l1.is_not(None),
+                func.btrim(QcCallEvaluation.topic_l1) != "",
+            )
+            .group_by(QcCallEvaluation.topic_l1, QcCallEvaluation.topic_l2)
+            .order_by(desc("cnt"))
+            .limit(INCREMENTAL_MAX_EXISTING_PAIRS)
+        )
+        existing_rows = (await db.execute(existing_stmt)).all()
+        seen_pairs: set[Tuple[str, str]] = set()
+        existing_pairs: List[Tuple[str, str]] = []
+        for raw_l1, raw_l2, _ in existing_rows:
+            l1 = _clean_topic_label(raw_l1)
+            if not l1 or _is_other_title(l1):
+                continue
+            l2 = _clean_topic_label(raw_l2) or l1
+            if _is_other_title(l2):
+                continue
+            key = (_norm_title(l1), _norm_title(l2))
+            if key in seen_pairs:
+                continue
+            seen_pairs.add(key)
+            existing_pairs.append((l1, l2))
+
+        if existing_pairs:
+            assignments_map = await _classify_incremental_batches(
+                items=items,
+                existing_pairs=existing_pairs,
+                lang=norm_lang,
+                provider=chosen_provider,
+                api_key=api_key,
+                ai_model=ai_model,
+            )
+        else:
+            if len(items) <= SINGLE_PASS_MAX_ITEMS:
+                await _run_single_pass(
+                    items=items,
+                    source_type="qc_bottleneck",
+                    lang=norm_lang,
+                    prev_tree=None,
+                    provider=chosen_provider,
+                    api_key=api_key,
+                    ai_model=ai_model,
+                    assignments_out=assignments_map,
+                )
+            else:
+                await _run_two_pass(
+                    items=items,
+                    source_type="qc_bottleneck",
+                    lang=norm_lang,
+                    prev_tree=None,
+                    provider=chosen_provider,
+                    api_key=api_key,
+                    ai_model=ai_model,
+                    assignments_out=assignments_map,
+                )
+    else:
+        # Rebuild mode: run fresh clustering first; clear old DB labels ONLY after LLM succeeds
+        if len(items) <= SINGLE_PASS_MAX_ITEMS:
+            await _run_single_pass(
+                items=items,
+                source_type="qc_bottleneck",
+                lang=norm_lang,
+                prev_tree=None,
+                provider=chosen_provider,
+                api_key=api_key,
+                ai_model=ai_model,
+                assignments_out=assignments_map,
+            )
+        else:
+            await _run_two_pass(
+                items=items,
+                source_type="qc_bottleneck",
+                lang=norm_lang,
+                prev_tree=None,
+                provider=chosen_provider,
+                api_key=api_key,
+                ai_model=ai_model,
+                assignments_out=assignments_map,
+            )
+        await db.execute(
+            update(QcCallEvaluation)
+            .where(
+                QcCallEvaluation.account_id == account_id,
+                QcCallEvaluation.topic_l1.is_not(None),
+            )
+            .values(topic_l1=None, topic_l2=None)
+        )
+
+    other_lbl = _other_label(norm_lang)
+    for it in items:
+        iid = int(it["itemId"])
+        if iid not in assignments_map:
+            assignments_map[iid] = (other_lbl, other_lbl)
+
+    grouped_ids: Dict[Tuple[str, str], List[int]] = {}
+    for iid, pair in assignments_map.items():
+        grouped_ids.setdefault(pair, []).append(iid)
+
+    for (l1_val, l2_val), id_list in grouped_ids.items():
+        for i in range(0, len(id_list), 500):
+            chunk = id_list[i : i + 500]
+            await db.execute(
+                update(QcCallEvaluation)
+                .where(
+                    QcCallEvaluation.account_id == account_id,
+                    QcCallEvaluation.id.in_(chunk),
+                )
+                .values(topic_l1=l1_val, topic_l2=l2_val)
+            )
+
+    qc: Optional[QcSettings] = cfg.get("qc")
+    if qc is None:
+        qc = QcSettings(account_id=account_id)
+        db.add(qc)
+    cur_tree = dict(qc.tree_settings) if isinstance(qc.tree_settings, dict) else {}
+    cur_tree["last_run_at"] = now_utc.isoformat()
+    qc.tree_settings = cur_tree
+    flag_modified(qc, "tree_settings")
+
+    await db.commit()
+
+    logger.info(
+        f"Classified QC topics account={account_id} mode={norm_mode} "
+        f"provider={chosen_provider} model={ai_model} "
+        f"classified={len(items)} distinct_pairs={len(grouped_ids)}"
+    )
+
+    res = await get_latest_semantic_tree(
+        db,
+        account_id=account_id,
+        source_type="qc_bottleneck",
+        date_from=date_from,
+        date_to=date_to,
+        pipeline_id=pipeline_id,
+        manager_ids=manager_ids,
+        deal_status=deal_status,
+        tag_ids=tag_ids,
+    )
+    res["newlyClassified"] = len(items)
+    return res
 
 
 async def get_latest_semantic_tree(
@@ -1318,13 +2069,6 @@ async def get_latest_semantic_tree(
     tag_ids: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
     norm_source = normalize_source_type(source_type)
-    now_utc = datetime.now(timezone.utc)
-    window = _resolve_period_window(
-        period_days=period_days,
-        date_from=date_from,
-        date_to=date_to,
-        now_utc=now_utc,
-    )
     norm_managers = _normalize_int_list(manager_ids)
     norm_statuses = _normalize_deal_statuses(deal_status)
     norm_tags = _normalize_int_list(tag_ids)
@@ -1333,6 +2077,31 @@ async def get_latest_semantic_tree(
         db,
         account_id=account_id,
         source_type=norm_source,
+    )
+
+    if norm_source == "qc_bottleneck":
+        parsed_from = _parse_iso_datetime(date_from, is_end=False)
+        parsed_to = _parse_iso_datetime(date_to, is_end=True)
+        if parsed_from is not None and parsed_to is not None and parsed_from > parsed_to:
+            raise SemanticClusterError("dateFrom cannot be after dateTo")
+        return await _aggregate_qc_topics_from_db(
+            db,
+            account_id=account_id,
+            date_from=parsed_from,
+            date_to=parsed_to,
+            pipeline_id=pipeline_id,
+            manager_ids=norm_managers,
+            deal_statuses=norm_statuses,
+            tag_ids=norm_tags,
+            cfg=cfg,
+        )
+
+    now_utc = datetime.now(timezone.utc)
+    window = _resolve_period_window(
+        period_days=period_days,
+        date_from=date_from,
+        date_to=date_to,
+        now_utc=now_utc,
     )
     snap = await _get_latest_snapshot(
         db,
@@ -1377,8 +2146,24 @@ async def build_semantic_tree(
     tag_ids: Optional[List[int]] = None,
     provider: Optional[str] = None,
     lang: Optional[str] = "ru",
+    mode: Optional[str] = "incremental",
 ) -> Dict[str, Any]:
     norm_source = normalize_source_type(source_type)
+    if norm_source == "qc_bottleneck":
+        return await classify_qc_topics(
+            db,
+            account_id=account_id,
+            mode=mode or "incremental",
+            provider=provider,
+            lang=normalize_lang(lang),
+            date_from=date_from,
+            date_to=date_to,
+            pipeline_id=pipeline_id,
+            manager_ids=manager_ids,
+            deal_status=deal_status,
+            tag_ids=tag_ids,
+        )
+
     norm_lang = normalize_lang(lang)
     now_utc = datetime.now(timezone.utc)
     window = _resolve_period_window(
@@ -1399,26 +2184,7 @@ async def build_semantic_tree(
     )
     chosen_provider: str = cfg["provider"]
     ai_model: str = cfg["aiModel"]
-    acc: Account = cfg["account"]
-
-    try:
-        if chosen_provider == "openai":
-            if not cfg["hasOpenaiKey"]:
-                raise SemanticClusterError("OpenAI API ключ не настроен для этого аккаунта")
-            api_key = decrypt_token(acc.openai_encrypted_token)
-        else:
-            if not cfg["hasGeminiKey"]:
-                raise SemanticClusterError("Gemini API ключ не настроен для этого аккаунта")
-            api_key = decrypt_token(acc.ai_encrypted_token)
-    except SemanticClusterError:
-        raise
-    except Exception as e:
-        raise SemanticClusterError(
-            f"Не удалось расшифровать API ключ для провайдера '{chosen_provider}': {e}"
-        ) from e
-
-    if not api_key or not api_key.strip():
-        raise SemanticClusterError(f"Не удалось расшифровать API ключ для провайдера '{chosen_provider}'")
+    api_key = _resolve_and_decrypt_api_key(cfg)
 
     items = await _fetch_items(
         db,
@@ -1500,7 +2266,14 @@ async def build_semantic_tree(
 
 
 async def run_scheduled_semantic_trees_tick() -> int:
-    """Rebuild due QC semantic cluster trees with zero-waste checks."""
+    """Incrementally classify due QC semantic topics with zero-waste checks."""
+    interval_map = {
+        "1d": timedelta(days=1),
+        "7d": timedelta(days=7),
+        "30d": timedelta(days=30),
+    }
+    accepted_schedules = ("1d", "7d", "30d", "daily", "weekly", "monthly")
+
     async with AsyncSessionLocal() as db:
         rows = (
             await db.execute(
@@ -1508,7 +2281,7 @@ async def run_scheduled_semantic_trees_tick() -> int:
                 .join(Account, QcSettings.account_id == Account.id)
                 .where(
                     QcSettings.tree_settings["is_enabled"].astext == "true",
-                    QcSettings.tree_settings["schedule"].astext.in_(("daily", "weekly")),
+                    QcSettings.tree_settings["schedule"].astext.in_(accepted_schedules),
                 )
             )
         ).all()
@@ -1521,85 +2294,87 @@ async def run_scheduled_semantic_trees_tick() -> int:
         acc_id = int(acc.id)
         try:
             tree_cfg = parse_qc_tree_settings(qc)
-            if not tree_cfg["is_enabled"] or tree_cfg["schedule"] not in ("daily", "weekly"):
+            schedule = tree_cfg["schedule"]
+            if not tree_cfg["is_enabled"] or schedule not in interval_map:
                 continue
 
-            period_days = int(tree_cfg["period_days"])
-            interval = timedelta(hours=24) if tree_cfg["schedule"] == "daily" else timedelta(days=7)
+            interval = interval_map[schedule]
             now_utc = datetime.now(timezone.utc)
-            cutoff_dt = now_utc - timedelta(days=period_days)
+
+            last_run_dt: Optional[datetime] = None
+            raw_last_run = tree_cfg.get("last_run_at")
+            if raw_last_run:
+                try:
+                    last_run_dt = _parse_iso_datetime(raw_last_run)
+                except SemanticClusterError:
+                    last_run_dt = None
 
             async with AsyncSessionLocal() as acc_db:
-                latest = (
-                    await acc_db.execute(
-                        select(SemanticClusterSnapshot)
-                        .where(
-                            SemanticClusterSnapshot.account_id == acc_id,
-                            SemanticClusterSnapshot.source_type == "qc_bottleneck",
-                            SemanticClusterSnapshot.period_days == period_days,
+                if last_run_dt is None:
+                    fallback_dt = (
+                        await acc_db.execute(
+                            select(func.max(func.coalesce(QcCallEvaluation.updated_at, QcCallEvaluation.call_date)))
+                            .where(
+                                QcCallEvaluation.account_id == acc_id,
+                                QcCallEvaluation.status == "completed",
+                                QcCallEvaluation.topic_l1.is_not(None),
+                            )
                         )
-                        .order_by(desc(SemanticClusterSnapshot.created_at), desc(SemanticClusterSnapshot.id))
-                        .limit(1)
-                    )
-                ).scalar_one_or_none()
-
-                latest_dt: Optional[datetime] = None
-                if latest and latest.created_at is not None:
-                    latest_dt = (
-                        latest.created_at
-                        if latest.created_at.tzinfo is not None
-                        else latest.created_at.replace(tzinfo=timezone.utc)
-                    )
-                    if (now_utc - latest_dt) < interval:
-                        logger.debug(
-                            f"Scheduled tree skip account={acc_id} period={period_days}d: interval not reached"
+                    ).scalar_one_or_none()
+                    if fallback_dt is None:
+                        fallback_dt = (
+                            await acc_db.execute(
+                                select(func.max(SemanticClusterSnapshot.created_at))
+                                .where(
+                                    SemanticClusterSnapshot.account_id == acc_id,
+                                    SemanticClusterSnapshot.source_type == "qc_bottleneck",
+                                )
+                            )
+                        ).scalar_one_or_none()
+                    if fallback_dt is not None:
+                        last_run_dt = (
+                            fallback_dt
+                            if fallback_dt.tzinfo is not None
+                            else fallback_dt.replace(tzinfo=timezone.utc)
                         )
-                        continue
 
-                cnt_stmt = select(
-                    func.count(QcCallEvaluation.id),
-                    func.max(func.coalesce(QcCallEvaluation.updated_at, QcCallEvaluation.call_date)),
-                ).where(
-                    QcCallEvaluation.account_id == acc_id,
-                    QcCallEvaluation.status == "completed",
-                    QcCallEvaluation.bottleneck.is_not(None),
-                    func.btrim(QcCallEvaluation.bottleneck) != "",
-                    QcCallEvaluation.call_date >= cutoff_dt,
-                )
-                row = (await acc_db.execute(cnt_stmt)).one()
-                qualifying_count = int(row[0] or 0)
-                max_eff_ts: Optional[datetime] = row[1]
-
-                if qualifying_count == 0:
+                if last_run_dt is not None and (now_utc - last_run_dt) < interval:
                     logger.debug(
-                        f"Scheduled tree skip account={acc_id} period={period_days}d: no qualifying calls"
+                        f"Scheduled tree skip account={acc_id} schedule={schedule}: interval not reached"
                     )
                     continue
 
-                if latest is not None and latest_dt is not None:
-                    if max_eff_ts is not None and max_eff_ts.tzinfo is None:
-                        max_eff_ts = max_eff_ts.replace(tzinfo=timezone.utc)
-                    effective_count = min(qualifying_count, MAX_ITEMS_PER_BUILD)
-                    has_new_ts = max_eff_ts is not None and max_eff_ts > latest_dt
-                    has_count_diff = effective_count != int(latest.sample_count or 0)
-                    if not has_new_ts and not has_count_diff:
-                        logger.debug(
-                            f"Scheduled tree skip account={acc_id} period={period_days}d: no new data"
+                unclassified_count = int(
+                    (
+                        await acc_db.execute(
+                            select(func.count(QcCallEvaluation.id)).where(
+                                QcCallEvaluation.account_id == acc_id,
+                                QcCallEvaluation.status == "completed",
+                                QcCallEvaluation.bottleneck.is_not(None),
+                                func.btrim(QcCallEvaluation.bottleneck) != "",
+                                QcCallEvaluation.topic_l1.is_(None),
+                            )
                         )
-                        continue
+                    ).scalar()
+                    or 0
+                )
+                if unclassified_count == 0:
+                    logger.debug(
+                        f"Scheduled tree skip account={acc_id} schedule={schedule}: no unclassified calls"
+                    )
+                    continue
 
-                await build_semantic_tree(
+                await classify_qc_topics(
                     acc_db,
                     account_id=acc_id,
-                    source_type="qc_bottleneck",
-                    period_days=period_days,
+                    mode="incremental",
                     provider=tree_cfg["ai_provider"],
                     lang="ru",
                 )
                 rebuilt += 1
                 logger.info(
-                    f"Scheduled semantic tree rebuilt account={acc_id} period={period_days}d "
-                    f"schedule={tree_cfg['schedule']} provider={tree_cfg['ai_provider']}"
+                    f"Scheduled semantic topics classified account={acc_id} "
+                    f"schedule={schedule} provider={tree_cfg['ai_provider']} pending={unclassified_count}"
                 )
         except Exception as e:
             logger.warning(f"Scheduled semantic tree failed account={acc_id}: {e}")

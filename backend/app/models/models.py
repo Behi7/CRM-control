@@ -370,6 +370,8 @@ class QcCallEvaluation(Base):
     rules_breakdown = Column(JSONB, nullable=True)
     errors_list = Column(JSONB, nullable=True)
     bottleneck = Column(Text, nullable=True)
+    topic_l1 = Column(Text, nullable=True)
+    topic_l2 = Column(Text, nullable=True)
     transcript = Column(Text, nullable=True)
     summary = Column(Text, nullable=True)
     recommendation = Column(Text, nullable=True)

@@ -18,7 +18,7 @@ class QcSettingsDto(BaseModel):
     treeAiProvider: str = "gemini"
     treeAiModel: str = ""
     treePeriodDays: int = 30
-    treeSchedule: str = "weekly"
+    treeSchedule: str = "7d"  # "manual" | "1d" | "7d" | "30d"
     lastCallSyncedAt: Optional[datetime] = None
     activatedAt: Optional[datetime] = None
 
@@ -132,4 +132,5 @@ class BuildSemanticTreeDto(BaseModel):
     tags: Optional[List[int]] = None
     provider: Optional[str] = None
     lang: Optional[str] = "ru"
+    mode: Optional[str] = "incremental"  # "incremental" | "rebuild"
 

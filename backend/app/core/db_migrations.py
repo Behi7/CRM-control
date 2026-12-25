@@ -137,6 +137,9 @@ WHERE qs.account_id = css.account_id
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 )""",
     "CREATE INDEX IF NOT EXISTS ix_semantic_cluster_snapshots_lookup ON semantic_cluster_snapshots (account_id, source_type, period_days, created_at)",
+    "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS topic_l1 TEXT",
+    "ALTER TABLE qc_call_evaluations ADD COLUMN IF NOT EXISTS topic_l2 TEXT",
+    "CREATE INDEX IF NOT EXISTS ix_qc_call_evaluations_topics ON qc_call_evaluations (account_id, call_date) WHERE status = 'completed' AND topic_l1 IS NOT NULL",
 )
 
 
