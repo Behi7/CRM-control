@@ -21,8 +21,9 @@ import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
 import SemanticTreePanel, {
-  type SemanticTreePeriodDays,
-  type SemanticTreeProvider,
+  derivePeriodDays,
+  formatDateRangeLabel,
+  type SemanticTreeFilterParams,
 } from '../../../shared/components/SemanticTreePanel';
 import QcManagerCards from '../components/QcManagerCards';
 import CallsTable from '../components/CallsTable';
@@ -70,10 +71,7 @@ export default function QualityControlPage() {
   const [appliedSearch, setAppliedSearch] = useState('');
 
   const [activeTab, setActiveTab] = useState<'calls' | 'topics'>('calls');
-  const [treePeriod, setTreePeriod] = useState<SemanticTreePeriodDays>(30);
-  const [treeProvider, setTreeProvider] = useState<SemanticTreeProvider>('openai');
   const [treeBuildError, setTreeBuildError] = useState<string | null>(null);
-  const treeSyncedAccountRef = useRef<number | null>(null);
 
   const [page, setPage] = useState(1);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
@@ -89,40 +87,49 @@ export default function QualityControlPage() {
       setSelectedManagerId(null);
       setRadarManagerIndex(null);
       setTreeBuildError(null);
-      treeSyncedAccountRef.current = null;
     }
   }, [accountId]);
 
+  const treePeriodDays = derivePeriodDays(applied.dateFrom, applied.dateTo, applied.datePreset);
+  const treeDateRangeLabel = formatDateRangeLabel(applied.dateFrom, applied.dateTo, isUz);
+
+  const treeFilterParams: SemanticTreeFilterParams = {
+    periodDays: treePeriodDays,
+    dateFrom: applied.dateFrom || undefined,
+    dateTo: applied.dateTo || undefined,
+    pipelineId: applied.pipelineId || undefined,
+    managers: applied.managerIds.length > 0 ? applied.managerIds : undefined,
+    dealStatus: applied.status !== 'all' ? applied.status : undefined,
+    lang,
+  };
+
   useEffect(() => {
     setTreeBuildError(null);
-  }, [treePeriod]);
+  }, [treePeriodDays, applied.pipelineId, applied.managerIds, applied.status, applied.dateFrom, applied.dateTo]);
+
+  const treeQueryKey = [
+    'qc-semantic-tree',
+    accountId,
+    treePeriodDays,
+    applied.pipelineId,
+    applied.managerIds,
+    applied.status,
+    applied.dateFrom,
+    applied.dateTo,
+  ] as const;
 
   const semanticTreeQuery = useQuery({
-    queryKey: ['qc-semantic-tree', accountId, treePeriod],
-    queryFn: () => qcApi.getSemanticTree(accountId, treePeriod),
+    queryKey: treeQueryKey,
+    queryFn: () => qcApi.getSemanticTree(accountId, treeFilterParams),
     enabled: !isQcDisabled && activeTab === 'topics',
   });
 
-  useEffect(() => {
-    if (
-      semanticTreeQuery.data?.recommendedProvider &&
-      treeSyncedAccountRef.current !== accountId
-    ) {
-      treeSyncedAccountRef.current = accountId;
-      setTreeProvider(semanticTreeQuery.data.recommendedProvider);
-    }
-  }, [semanticTreeQuery.data?.recommendedProvider, accountId]);
-
   const buildTreeMutation = useMutation({
-    mutationFn: (vars: { periodDays: SemanticTreePeriodDays; provider: SemanticTreeProvider }) =>
-      qcApi.buildSemanticTree(accountId, {
-        periodDays: vars.periodDays,
-        provider: vars.provider,
-        lang,
-      }),
-    onSuccess: (data, vars) => {
+    mutationFn: (params: SemanticTreeFilterParams) =>
+      qcApi.buildSemanticTree(accountId, params),
+    onSuccess: (data) => {
       setTreeBuildError(null);
-      queryClient.setQueryData(['qc-semantic-tree', accountId, vars.periodDays], data);
+      queryClient.setQueryData(treeQueryKey, data);
     },
     onError: (err: unknown) => {
       setTreeBuildError(err instanceof Error ? err.message : String(err));
@@ -283,47 +290,107 @@ export default function QualityControlPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          {/* View Tab Switcher */}
-          <div className="inline-flex items-center p-1 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
-            <button
-              type="button"
-              onClick={() => setActiveTab('calls')}
-              className={`px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'calls'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <PhoneCall size={13} />
-              <span>{isUz ? "Qo'ng'iroqlar" : 'Звонки'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('topics')}
-              className={`px-3 h-7 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                activeTab === 'topics'
-                  ? 'bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
-            >
-              <GitBranch size={13} />
-              <span>{isUz ? 'Xatolar mavzulari' : 'Темы ошибок'}</span>
-            </button>
-          </div>
-
-          {activeTab === 'calls' && managers.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setRadarManagerIndex(selectedManagerIdx >= 0 ? selectedManagerIdx : 0)}
-              className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
-            >
-              <Hexagon size={15} className="text-slate-500 dark:text-slate-400" />
-              <span>{t('qc_radar_btn')}</span>
-            </button>
-          )}
-        </div>
+        {activeTab === 'calls' && managers.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setRadarManagerIndex(selectedManagerIdx >= 0 ? selectedManagerIdx : 0)}
+            className="h-9 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-[13px] font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-2 transition-colors cursor-pointer"
+          >
+            <Hexagon size={15} className="text-slate-500 dark:text-slate-400" />
+            <span>{t('qc_radar_btn')}</span>
+          </button>
+        )}
       </header>
+
+      {/* 1. Unified FilterBar (shared by both Calls and Topics tabs) */}
+      <FilterBar
+        showStatus={true}
+        isExtraDirty={activeTab === 'calls' ? isExtraDirty : false}
+        onApplyExtra={activeTab === 'calls' ? handleApplyExtra : undefined}
+        onResetExtra={activeTab === 'calls' ? handleResetExtra : undefined}
+      >
+        {activeTab === 'calls' && (
+          <>
+            {/* Score filter dropdown */}
+            <select
+              value={draftScoreFilter}
+              onChange={(e) => setDraftScoreFilter(e.target.value)}
+              className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+            >
+              <option value="all">{t('qc_score_all')}</option>
+              <option value="low">{t('qc_score_low')}</option>
+              <option value="med">{t('qc_score_med')}</option>
+              <option value="high">{t('qc_score_high')}</option>
+            </select>
+
+            {/* Call status dropdown */}
+            <select
+              value={draftStatusFilter}
+              onChange={(e) => setDraftStatusFilter(e.target.value)}
+              title={t('qc_call_status_title')}
+              aria-label={t('qc_call_status_title')}
+              className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+            >
+              <option value="completed">{t('qc_call_status_completed')}</option>
+              <option value="pending">{t('qc_call_status_pending')}</option>
+              <option value="all">{t('qc_call_status_all')}</option>
+            </select>
+
+            {/* Search input by phone or lead */}
+            <div className="relative min-w-[220px] max-w-xs">
+              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={draftSearch}
+                onChange={(e) => setDraftSearch(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    applyFilters();
+                    handleApplyExtra();
+                  }
+                }}
+                placeholder={t('qc_search_placeholder')}
+                className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+              />
+              {draftSearch && (
+                <button
+                  type="button"
+                  onClick={() => setDraftSearch('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </FilterBar>
+
+      {/* Linear Underline Navigation Tabs (matching AnalyticsPage) */}
+      <div className="flex items-center gap-1 border-b border-slate-200/80 dark:border-slate-800 overflow-x-auto">
+        {([
+          { id: 'calls' as const, label: isUz ? "Qo'ng'iroqlar" : 'Звонки', icon: PhoneCall },
+          { id: 'topics' as const, label: isUz ? 'Xatolar mavzulari' : 'Темы ошибок', icon: GitBranch },
+        ]).map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                active
+                  ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <Icon size={15} className={active ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-400'} />
+              <span>{tab.label}</span>
+            </button>
+          );
+        })}
+      </div>
 
       {activeTab === 'topics' ? (
         <SemanticTreePanel
@@ -333,84 +400,21 @@ export default function QualityControlPage() {
               ? "Menejerlar yo'l qo'yayotgan asosiy muammolar va kichik mavzular guruhi"
               : 'Двухуровневая кластеризация узких мест и ошибок менеджеров по звонкам'
           }
+          rootTitle={isUz ? "Qo'ng'iroq xatolari" : 'Ошибки звонков'}
+          unitLabel={isUz ? 'ta' : 'зв.'}
+          dateRangeLabel={treeDateRangeLabel}
           data={semanticTreeQuery.data}
           isLoading={semanticTreeQuery.isLoading}
           isError={semanticTreeQuery.isError}
           isBuilding={buildTreeMutation.isPending}
           buildError={treeBuildError}
-          periodDays={treePeriod}
-          onPeriodDaysChange={setTreePeriod}
-          selectedProvider={treeProvider}
-          onSelectedProviderChange={setTreeProvider}
-          onBuild={() =>
-            buildTreeMutation.mutate({ periodDays: treePeriod, provider: treeProvider })
-          }
+          onBuild={() => buildTreeMutation.mutate(treeFilterParams)}
           onExampleClick={(ex) => {
             if (ex.callId) setSelectedCallId(ex.callId);
           }}
         />
       ) : (
         <>
-
-      {/* 1. Unified FilterBar with integrated Call Filters */}
-      <FilterBar
-        showStatus={true}
-        isExtraDirty={isExtraDirty}
-        onApplyExtra={handleApplyExtra}
-        onResetExtra={handleResetExtra}
-      >
-        {/* Score filter dropdown */}
-        <select
-          value={draftScoreFilter}
-          onChange={(e) => setDraftScoreFilter(e.target.value)}
-          className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-        >
-          <option value="all">{t('qc_score_all')}</option>
-          <option value="low">{t('qc_score_low')}</option>
-          <option value="med">{t('qc_score_med')}</option>
-          <option value="high">{t('qc_score_high')}</option>
-        </select>
-
-        {/* Call status dropdown */}
-        <select
-          value={draftStatusFilter}
-          onChange={(e) => setDraftStatusFilter(e.target.value)}
-          title={t('qc_call_status_title')}
-          aria-label={t('qc_call_status_title')}
-          className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-        >
-          <option value="completed">{t('qc_call_status_completed')}</option>
-          <option value="pending">{t('qc_call_status_pending')}</option>
-          <option value="all">{t('qc_call_status_all')}</option>
-        </select>
-
-        {/* Search input by phone or lead */}
-        <div className="relative min-w-[220px] max-w-xs">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={draftSearch}
-            onChange={(e) => setDraftSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                applyFilters();
-                handleApplyExtra();
-              }
-            }}
-            placeholder={t('qc_search_placeholder')}
-            className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-          />
-          {draftSearch && (
-            <button
-              type="button"
-              onClick={() => setDraftSearch('')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
-      </FilterBar>
 
       {/* 2. Manager-by-Manager Cards */}
       <QcManagerCards

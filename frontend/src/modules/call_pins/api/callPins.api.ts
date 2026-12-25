@@ -1,7 +1,6 @@
 import { baseApi } from '../../../shared/api/base-client';
 import type {
-  SemanticTreePeriodDays,
-  SemanticTreeProvider,
+  SemanticTreeFilterParams,
   SemanticTreeResponse,
 } from '../../../shared/components/SemanticTreePanel';
 
@@ -157,29 +156,40 @@ export const callPinsApi = {
 
   getSemanticTree: (
     accountId: number,
-    params: {
-      sourceType: 'call_pins_objections' | 'call_pins_request';
-      periodDays: SemanticTreePeriodDays;
-    }
-  ) =>
-    baseApi<SemanticTreeResponse>(
-      `/accounts/${accountId}/call-pins/semantic-tree?sourceType=${params.sourceType}&periodDays=${params.periodDays}`
-    ),
+    params: { sourceType: 'call_pins_objections' | 'call_pins_request' } & SemanticTreeFilterParams
+  ) => {
+    const qs = new URLSearchParams();
+    qs.set('sourceType', params.sourceType);
+    qs.set('periodDays', String(params.periodDays ?? 30));
+    if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
+    if (params.dateTo) qs.set('dateTo', params.dateTo);
+    if (params.pipelineId) qs.set('pipelineId', String(params.pipelineId));
+    if (params.managers && params.managers.length > 0) qs.set('managers', params.managers.join(','));
+    if (params.lang) qs.set('lang', params.lang);
+    return baseApi<SemanticTreeResponse>(
+      `/accounts/${accountId}/call-pins/semantic-tree?${qs.toString()}`
+    );
+  },
 
   buildSemanticTree: (
     accountId: number,
-    body: {
-      sourceType: 'call_pins_objections' | 'call_pins_request';
-      periodDays: SemanticTreePeriodDays;
-      provider?: SemanticTreeProvider;
-      lang?: string;
-    }
-  ) =>
-    baseApi<SemanticTreeResponse>(
+    body: { sourceType: 'call_pins_objections' | 'call_pins_request' } & SemanticTreeFilterParams
+  ) => {
+    const payload: Record<string, unknown> = {
+      sourceType: body.sourceType,
+      periodDays: body.periodDays ?? 30,
+    };
+    if (body.dateFrom) payload.dateFrom = body.dateFrom;
+    if (body.dateTo) payload.dateTo = body.dateTo;
+    if (body.pipelineId) payload.pipelineId = body.pipelineId;
+    if (body.managers && body.managers.length > 0) payload.managers = body.managers;
+    if (body.lang) payload.lang = body.lang;
+    return baseApi<SemanticTreeResponse>(
       `/accounts/${accountId}/call-pins/semantic-tree/build`,
       {
         method: 'POST',
-        body: JSON.stringify(body),
+        body: JSON.stringify(payload),
       }
-    ),
+    );
+  },
 };

@@ -1,7 +1,7 @@
 import re
 import secrets
 from datetime import datetime, timezone
-from typing import Optional
+from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import desc, func, or_, select, text
@@ -377,11 +377,23 @@ async def push_call_pin_endpoint(
 _ALLOWED_CALL_PIN_SOURCE_TYPES = ("call_pins_objections", "call_pins_request")
 
 
+def _parse_ids_list(ids_str: Optional[str]) -> List[int]:
+    if not ids_str:
+        return []
+    return [int(x.strip()) for x in ids_str.split(",") if x.strip().isdigit()]
+
+
 @router.get("/accounts/{account_id}/call-pins/semantic-tree")
 async def get_call_pins_semantic_tree(
     account_id: int,
     sourceType: str = Query(default="call_pins_objections"),
-    periodDays: int = Query(default=30),
+    periodDays: Optional[int] = Query(default=None),
+    dateFrom: Optional[str] = Query(default=None),
+    dateTo: Optional[str] = Query(default=None),
+    pipelineId: Optional[int] = Query(default=None),
+    managers: Optional[str] = Query(default=None),
+    dealStatus: Optional[str] = Query(default=None),
+    tags: Optional[str] = Query(default=None),
     session: AsyncSession = Depends(get_db),
     user: dict = Depends(get_current_user),
 ):
@@ -399,6 +411,12 @@ async def get_call_pins_semantic_tree(
             account_id=account_id,
             source_type=norm_source,
             period_days=periodDays,
+            date_from=dateFrom,
+            date_to=dateTo,
+            pipeline_id=pipelineId,
+            manager_ids=_parse_ids_list(managers) or None,
+            deal_status=dealStatus,
+            tag_ids=_parse_ids_list(tags) or None,
         )
     except SemanticClusterError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -427,6 +445,12 @@ async def build_call_pins_semantic_tree(
             account_id=account_id,
             source_type=norm_source,
             period_days=dto.periodDays,
+            date_from=dto.dateFrom,
+            date_to=dto.dateTo,
+            pipeline_id=dto.pipelineId,
+            manager_ids=dto.managers,
+            deal_status=dto.dealStatus,
+            tag_ids=dto.tags,
             provider=dto.provider,
             lang=dto.lang,
         )

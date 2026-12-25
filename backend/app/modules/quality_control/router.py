@@ -684,7 +684,13 @@ async def recalculate_scores(
 @router.get("/accounts/{account_id}/qc/semantic-tree")
 async def get_qc_semantic_tree(
     account_id: int,
-    periodDays: int = Query(default=30),
+    periodDays: Optional[int] = Query(default=None),
+    dateFrom: Optional[str] = Query(default=None),
+    dateTo: Optional[str] = Query(default=None),
+    pipelineId: Optional[int] = Query(default=None),
+    managers: Optional[str] = Query(default=None),
+    dealStatus: Optional[str] = Query(default=None),
+    tags: Optional[str] = Query(default=None),
     user: dict = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
@@ -696,6 +702,12 @@ async def get_qc_semantic_tree(
             account_id=account_id,
             source_type="qc_bottleneck",
             period_days=periodDays,
+            date_from=dateFrom,
+            date_to=dateTo,
+            pipeline_id=pipelineId,
+            manager_ids=parse_ids_list(managers) or None,
+            deal_status=dealStatus,
+            tag_ids=parse_ids_list(tags) or None,
         )
     except SemanticClusterError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -718,6 +730,12 @@ async def build_qc_semantic_tree(
             account_id=account_id,
             source_type="qc_bottleneck",
             period_days=dto.periodDays,
+            date_from=dto.dateFrom,
+            date_to=dto.dateTo,
+            pipeline_id=dto.pipelineId,
+            manager_ids=dto.managers,
+            deal_status=dto.dealStatus,
+            tag_ids=dto.tags,
             provider=dto.provider,
             lang=dto.lang,
         )

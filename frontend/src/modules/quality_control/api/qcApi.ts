@@ -1,7 +1,6 @@
 import { baseApi } from '../../../shared/api/base-client';
 import type {
-  SemanticTreePeriodDays,
-  SemanticTreeProvider,
+  SemanticTreeFilterParams,
   SemanticTreeResponse,
 } from '../../../shared/components/SemanticTreePanel';
 import type {
@@ -245,26 +244,39 @@ export const qcApi = {
 
   getSemanticTree: async (
     accountId: number,
-    periodDays: SemanticTreePeriodDays = 30
+    params: SemanticTreeFilterParams = {}
   ): Promise<SemanticTreeResponse> => {
+    const qs = new URLSearchParams();
+    qs.set('periodDays', String(params.periodDays ?? 30));
+    if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
+    if (params.dateTo) qs.set('dateTo', params.dateTo);
+    if (params.pipelineId) qs.set('pipelineId', String(params.pipelineId));
+    if (params.managers && params.managers.length > 0) qs.set('managers', params.managers.join(','));
+    if (params.dealStatus && params.dealStatus !== 'all') qs.set('dealStatus', params.dealStatus);
+    if (params.lang) qs.set('lang', params.lang);
     return baseApi<SemanticTreeResponse>(
-      `/accounts/${accountId}/qc/semantic-tree?periodDays=${periodDays}`
+      `/accounts/${accountId}/qc/semantic-tree?${qs.toString()}`
     );
   },
 
   buildSemanticTree: async (
     accountId: number,
-    body: {
-      periodDays: SemanticTreePeriodDays;
-      provider?: SemanticTreeProvider;
-      lang?: string;
-    }
+    body: SemanticTreeFilterParams = {}
   ): Promise<SemanticTreeResponse> => {
+    const payload: Record<string, unknown> = {
+      periodDays: body.periodDays ?? 30,
+    };
+    if (body.dateFrom) payload.dateFrom = body.dateFrom;
+    if (body.dateTo) payload.dateTo = body.dateTo;
+    if (body.pipelineId) payload.pipelineId = body.pipelineId;
+    if (body.managers && body.managers.length > 0) payload.managers = body.managers;
+    if (body.dealStatus && body.dealStatus !== 'all') payload.dealStatus = body.dealStatus;
+    if (body.lang) payload.lang = body.lang;
     return baseApi<SemanticTreeResponse>(
       `/accounts/${accountId}/qc/semantic-tree/build`,
       {
         method: 'POST',
-        body: JSON.stringify(body),
+        body: JSON.stringify(payload),
       }
     );
   },

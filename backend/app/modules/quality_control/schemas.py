@@ -118,7 +118,13 @@ class QcStatsDto(BaseModel):
 
 
 class BuildSemanticTreeDto(BaseModel):
-    periodDays: int = 30
+    periodDays: Optional[int] = None
+    dateFrom: Optional[str] = None
+    dateTo: Optional[str] = None
+    pipelineId: Optional[int] = None
+    managers: Optional[List[int]] = None
+    dealStatus: Optional[str] = None
+    tags: Optional[List[int]] = None
     provider: Optional[str] = None
     lang: Optional[str] = "ru"
 

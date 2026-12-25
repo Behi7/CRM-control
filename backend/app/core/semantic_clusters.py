@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.ai_limiter import acquire_gemini_slot
@@ -24,6 +24,7 @@ from app.models import (
     AmoUser,
     CallPin,
     Lead,
+    LeadTag,
     QcCallEvaluation,
     QcSettings,
     SemanticClusterSnapshot,
@@ -37,6 +38,8 @@ ALLOWED_SOURCE_TYPES: Tuple[str, ...] = (
     "call_pins_request",
 )
 ALLOWED_PERIOD_DAYS: Tuple[int, ...] = (7, 30, 90)
+ALLOWED_DEAL_STATUSES: Tuple[str, ...] = ("open", "won", "lost")
+ALL_TIME_LOOKBACK_DAYS = 3650
 LOW_SAMPLE_THRESHOLD = 30
 MAX_ITEMS_PER_BUILD = 2000
 MAX_EXAMPLES_PER_SUB = 30
@@ -79,9 +82,9 @@ def normalize_source_type(raw: str) -> str:
     return val
 
 
-def normalize_period_days(raw: Optional[int]) -> int:
+def normalize_period_days(raw: Optional[int]) -> Optional[int]:
     if raw is None:
-        return 30
+        return None
     try:
         days = int(raw)
     except (TypeError, ValueError) as e:
@@ -89,6 +92,105 @@ def normalize_period_days(raw: Optional[int]) -> int:
     if days not in ALLOWED_PERIOD_DAYS:
         raise SemanticClusterError("periodDays must be one of 7, 30, 90")
     return days
+
+
+def _parse_iso_datetime(raw: Optional[str], *, is_end: bool = False) -> Optional[datetime]:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        if "T" in s:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        else:
+            time_part = "23:59:59.999999+00:00" if is_end else "00:00:00+00:00"
+            dt = datetime.fromisoformat(f"{s}T{time_part}")
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        return dt
+    except Exception as e:
+        raise SemanticClusterError(f"Invalid date format '{raw}'. Expected YYYY-MM-DD or ISO datetime.") from e
+
+
+def _normalize_int_list(raw: Optional[List[int]]) -> List[int]:
+    if not raw:
+        return []
+    result: set[int] = set()
+    for item in raw:
+        if isinstance(item, bool):
+            continue
+        try:
+            val = int(item)
+        except (TypeError, ValueError):
+            continue
+        if val > 0:
+            result.add(val)
+    return sorted(result)
+
+
+def _normalize_deal_statuses(raw: Optional[str]) -> List[str]:
+    if not raw:
+        return []
+    cleaned = str(raw).strip().lower()
+    if not cleaned or cleaned == "all":
+        return []
+    statuses = sorted({s.strip() for s in cleaned.split(",") if s.strip() in ALLOWED_DEAL_STATUSES})
+    return statuses
+
+
+def _resolve_period_window(
+    *,
+    period_days: Optional[int],
+    date_from: Optional[str],
+    date_to: Optional[str],
+    now_utc: datetime,
+) -> Dict[str, Any]:
+    parsed_from = _parse_iso_datetime(date_from, is_end=False)
+    parsed_to = _parse_iso_datetime(date_to, is_end=True)
+
+    if parsed_from is not None and parsed_to is not None and parsed_from > parsed_to:
+        raise SemanticClusterError("dateFrom cannot be after dateTo")
+
+    if parsed_from is not None or parsed_to is not None:
+        store_to = parsed_to if parsed_to is not None else now_utc
+        store_from = (
+            parsed_from
+            if parsed_from is not None
+            else min(now_utc, store_to) - timedelta(days=ALL_TIME_LOOKBACK_DAYS)
+        )
+        span_days = max(1, (store_to.date() - store_from.date()).days + 1)
+        return {
+            "filterMode": "dates",
+            "parsedFrom": parsed_from,
+            "parsedTo": parsed_to,
+            "storeFrom": store_from,
+            "storeTo": store_to,
+            "storePeriodDays": span_days,
+        }
+
+    norm_days = normalize_period_days(period_days)
+    if norm_days is not None:
+        store_from = now_utc - timedelta(days=norm_days)
+        return {
+            "filterMode": "period",
+            "parsedFrom": store_from,
+            "parsedTo": None,
+            "storeFrom": store_from,
+            "storeTo": now_utc,
+            "storePeriodDays": norm_days,
+        }
+
+    return {
+        "filterMode": "all",
+        "parsedFrom": None,
+        "parsedTo": None,
+        "storeFrom": now_utc - timedelta(days=ALL_TIME_LOOKBACK_DAYS),
+        "storeTo": now_utc,
+        "storePeriodDays": 0,
+    }
 
 
 def normalize_lang(raw: Optional[str]) -> str:
@@ -252,67 +354,159 @@ async def _resolve_account_and_ai_config(
     }
 
 
-async def _fetch_items(
+def _build_qc_filter_conditions(
+    *,
+    account_id: int,
+    date_from: Optional[datetime],
+    date_to: Optional[datetime],
+    pipeline_id: Optional[int],
+    manager_ids: List[int],
+    deal_statuses: List[str],
+    tag_ids: List[int],
+) -> List[Any]:
+    conds: List[Any] = [
+        QcCallEvaluation.account_id == account_id,
+        QcCallEvaluation.status == "completed",
+        QcCallEvaluation.bottleneck.is_not(None),
+        func.btrim(QcCallEvaluation.bottleneck) != "",
+    ]
+    if date_from is not None:
+        conds.append(QcCallEvaluation.call_date >= date_from)
+    if date_to is not None:
+        conds.append(QcCallEvaluation.call_date <= date_to)
+    if pipeline_id is not None:
+        conds.append(or_(QcCallEvaluation.pipeline_id == pipeline_id, Lead.pipeline_id == pipeline_id))
+    if manager_ids:
+        conds.append(QcCallEvaluation.amo_user_id.in_(manager_ids))
+    if deal_statuses:
+        conds.append(Lead.status.in_(deal_statuses))
+    if tag_ids:
+        conds.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(tag_ids))))
+    return conds
+
+
+def _build_call_pin_filter_conditions(
+    *,
+    account_id: int,
+    date_from: Optional[datetime],
+    date_to: Optional[datetime],
+    pipeline_id: Optional[int],
+    manager_ids: List[int],
+    deal_statuses: List[str],
+    tag_ids: List[int],
+) -> List[Any]:
+    pin_dt = func.coalesce(QcCallEvaluation.call_date, CallPin.created_at)
+    conds: List[Any] = [
+        CallPin.account_id == account_id,
+        CallPin.status == "completed",
+        CallPin.pin_data.is_not(None),
+    ]
+    if date_from is not None:
+        conds.append(pin_dt >= date_from)
+    if date_to is not None:
+        conds.append(pin_dt <= date_to)
+    if pipeline_id is not None:
+        conds.append(or_(QcCallEvaluation.pipeline_id == pipeline_id, Lead.pipeline_id == pipeline_id))
+    if manager_ids:
+        conds.append(func.coalesce(QcCallEvaluation.amo_user_id, Lead.responsible_user_id).in_(manager_ids))
+    if deal_statuses:
+        conds.append(Lead.status.in_(deal_statuses))
+    if tag_ids:
+        conds.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(tag_ids))))
+    return conds
+
+
+async def _fetch_qc_bottleneck_items(
+    db: AsyncSession,
+    *,
+    account_id: int,
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
+    pipeline_id: Optional[int] = None,
+    manager_ids: Optional[List[int]] = None,
+    deal_statuses: Optional[List[str]] = None,
+    tag_ids: Optional[List[int]] = None,
+    limit: int = MAX_ITEMS_PER_BUILD,
+) -> List[Dict[str, Any]]:
+    conds = _build_qc_filter_conditions(
+        account_id=account_id,
+        date_from=date_from,
+        date_to=date_to,
+        pipeline_id=pipeline_id,
+        manager_ids=manager_ids or [],
+        deal_statuses=deal_statuses or [],
+        tag_ids=tag_ids or [],
+    )
+    stmt = (
+        select(QcCallEvaluation, AmoUser.name.label("manager_name"))
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+        .outerjoin(AmoUser, QcCallEvaluation.amo_user_id == AmoUser.id)
+        .where(*conds)
+        .order_by(desc(QcCallEvaluation.call_date), desc(QcCallEvaluation.id))
+        .limit(limit)
+    )
+    rows = (await db.execute(stmt)).all()
+    items: List[Dict[str, Any]] = []
+    for ev, manager_name in rows:
+        txt = (ev.bottleneck or "").strip()
+        if not txt:
+            continue
+        items.append(
+            {
+                "itemId": int(ev.id),
+                "callId": int(ev.id),
+                "leadId": int(ev.lead_id) if ev.lead_id is not None else None,
+                "managerName": str(manager_name).strip() if manager_name else None,
+                "callDate": ev.call_date.isoformat() if ev.call_date else None,
+                "text": txt,
+                "score": int(ev.overall_score) if ev.overall_score is not None else None,
+            }
+        )
+    return items
+
+
+async def _fetch_call_pin_items(
     db: AsyncSession,
     *,
     account_id: int,
     source_type: str,
-    period_from: datetime,
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
+    pipeline_id: Optional[int] = None,
+    manager_ids: Optional[List[int]] = None,
+    deal_statuses: Optional[List[str]] = None,
+    tag_ids: Optional[List[int]] = None,
     limit: int = MAX_ITEMS_PER_BUILD,
 ) -> List[Dict[str, Any]]:
-    if source_type == "qc_bottleneck":
-        stmt = (
-            select(QcCallEvaluation, AmoUser.name.label("manager_name"))
-            .outerjoin(AmoUser, QcCallEvaluation.amo_user_id == AmoUser.id)
-            .where(
-                QcCallEvaluation.account_id == account_id,
-                QcCallEvaluation.status == "completed",
-                QcCallEvaluation.call_date >= period_from,
-                QcCallEvaluation.bottleneck.is_not(None),
-                func.btrim(QcCallEvaluation.bottleneck) != "",
-            )
-            .order_by(desc(QcCallEvaluation.call_date), desc(QcCallEvaluation.id))
-            .limit(limit)
-        )
-        rows = (await db.execute(stmt)).all()
-        items: List[Dict[str, Any]] = []
-        for ev, manager_name in rows:
-            txt = (ev.bottleneck or "").strip()
-            if not txt:
-                continue
-            items.append(
-                {
-                    "itemId": int(ev.id),
-                    "callId": int(ev.id),
-                    "leadId": int(ev.lead_id) if ev.lead_id is not None else None,
-                    "managerName": str(manager_name).strip() if manager_name else None,
-                    "callDate": ev.call_date.isoformat() if ev.call_date else None,
-                    "text": txt,
-                    "score": int(ev.overall_score) if ev.overall_score is not None else None,
-                }
-            )
-        return items
-
+    conds = _build_call_pin_filter_conditions(
+        account_id=account_id,
+        date_from=date_from,
+        date_to=date_to,
+        pipeline_id=pipeline_id,
+        manager_ids=manager_ids or [],
+        deal_statuses=deal_statuses or [],
+        tag_ids=tag_ids or [],
+    )
+    pin_dt = func.coalesce(QcCallEvaluation.call_date, CallPin.created_at)
     stmt = (
-        select(CallPin, AmoUser.name.label("manager_name"))
+        select(
+            CallPin,
+            AmoUser.name.label("manager_name"),
+            pin_dt.label("effective_date"),
+        )
         .outerjoin(QcCallEvaluation, CallPin.call_id == QcCallEvaluation.id)
         .outerjoin(Lead, CallPin.lead_id == Lead.id)
         .outerjoin(
             AmoUser,
             AmoUser.id == func.coalesce(QcCallEvaluation.amo_user_id, Lead.responsible_user_id),
         )
-        .where(
-            CallPin.account_id == account_id,
-            CallPin.status == "completed",
-            CallPin.created_at >= period_from,
-            CallPin.pin_data.is_not(None),
-        )
-        .order_by(desc(CallPin.created_at), desc(CallPin.id))
+        .where(*conds)
+        .order_by(desc(pin_dt), desc(CallPin.id))
         .limit(limit * 4)
     )
     rows = (await db.execute(stmt)).all()
-    items = []
-    for pin, manager_name in rows:
+    items: List[Dict[str, Any]] = []
+    for pin, manager_name, effective_date in rows:
         txt = _extract_pin_text(pin.pin_data, source_type)
         if not txt:
             continue
@@ -322,7 +516,7 @@ async def _fetch_items(
                 "callId": int(pin.call_id) if pin.call_id is not None else None,
                 "leadId": int(pin.lead_id) if pin.lead_id is not None else None,
                 "managerName": str(manager_name).strip() if manager_name else None,
-                "callDate": pin.created_at.isoformat() if pin.created_at else None,
+                "callDate": effective_date.isoformat() if effective_date else None,
                 "text": txt,
                 "score": None,
             }
@@ -332,33 +526,93 @@ async def _fetch_items(
     return items
 
 
+async def _fetch_items(
+    db: AsyncSession,
+    *,
+    account_id: int,
+    source_type: str,
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
+    pipeline_id: Optional[int] = None,
+    manager_ids: Optional[List[int]] = None,
+    deal_statuses: Optional[List[str]] = None,
+    tag_ids: Optional[List[int]] = None,
+    limit: int = MAX_ITEMS_PER_BUILD,
+) -> List[Dict[str, Any]]:
+    if source_type == "qc_bottleneck":
+        return await _fetch_qc_bottleneck_items(
+            db,
+            account_id=account_id,
+            date_from=date_from,
+            date_to=date_to,
+            pipeline_id=pipeline_id,
+            manager_ids=manager_ids,
+            deal_statuses=deal_statuses,
+            tag_ids=tag_ids,
+            limit=limit,
+        )
+    return await _fetch_call_pin_items(
+        db,
+        account_id=account_id,
+        source_type=source_type,
+        date_from=date_from,
+        date_to=date_to,
+        pipeline_id=pipeline_id,
+        manager_ids=manager_ids,
+        deal_statuses=deal_statuses,
+        tag_ids=tag_ids,
+        limit=limit,
+    )
+
+
 async def _count_current_samples(
     db: AsyncSession,
     *,
     account_id: int,
     source_type: str,
-    period_from: datetime,
+    date_from: Optional[datetime] = None,
+    date_to: Optional[datetime] = None,
+    pipeline_id: Optional[int] = None,
+    manager_ids: Optional[List[int]] = None,
+    deal_statuses: Optional[List[str]] = None,
+    tag_ids: Optional[List[int]] = None,
 ) -> int:
     if source_type == "qc_bottleneck":
-        stmt = select(func.count(QcCallEvaluation.id)).where(
-            QcCallEvaluation.account_id == account_id,
-            QcCallEvaluation.status == "completed",
-            QcCallEvaluation.call_date >= period_from,
-            QcCallEvaluation.bottleneck.is_not(None),
-            func.btrim(QcCallEvaluation.bottleneck) != "",
+        conds = _build_qc_filter_conditions(
+            account_id=account_id,
+            date_from=date_from,
+            date_to=date_to,
+            pipeline_id=pipeline_id,
+            manager_ids=manager_ids or [],
+            deal_statuses=deal_statuses or [],
+            tag_ids=tag_ids or [],
+        )
+        stmt = (
+            select(func.count(QcCallEvaluation.id))
+            .select_from(QcCallEvaluation)
+            .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
+            .where(*conds)
         )
         cnt = int((await db.execute(stmt)).scalar() or 0)
         return min(cnt, MAX_ITEMS_PER_BUILD)
 
+    conds = _build_call_pin_filter_conditions(
+        account_id=account_id,
+        date_from=date_from,
+        date_to=date_to,
+        pipeline_id=pipeline_id,
+        manager_ids=manager_ids or [],
+        deal_statuses=deal_statuses or [],
+        tag_ids=tag_ids or [],
+    )
+    pin_dt = func.coalesce(QcCallEvaluation.call_date, CallPin.created_at)
     stmt = (
         select(CallPin.pin_data)
-        .where(
-            CallPin.account_id == account_id,
-            CallPin.status == "completed",
-            CallPin.created_at >= period_from,
-            CallPin.pin_data.is_not(None),
-        )
-        .order_by(desc(CallPin.created_at), desc(CallPin.id))
+        .select_from(CallPin)
+        .outerjoin(QcCallEvaluation, CallPin.call_id == QcCallEvaluation.id)
+        .outerjoin(Lead, CallPin.lead_id == Lead.id)
+        .where(*conds)
+        .order_by(desc(pin_dt), desc(CallPin.id))
         .limit(MAX_ITEMS_PER_BUILD * 4)
     )
     rows = (await db.execute(stmt)).scalars().all()
@@ -376,15 +630,23 @@ async def _get_latest_snapshot(
     *,
     account_id: int,
     source_type: str,
-    period_days: int,
+    window: Dict[str, Any],
 ) -> Optional[SemanticClusterSnapshot]:
+    conds: List[Any] = [
+        SemanticClusterSnapshot.account_id == account_id,
+        SemanticClusterSnapshot.source_type == source_type,
+    ]
+    if window["filterMode"] == "dates":
+        if window["parsedFrom"] is not None:
+            conds.append(SemanticClusterSnapshot.period_from == window["parsedFrom"])
+        if window["parsedTo"] is not None:
+            conds.append(SemanticClusterSnapshot.period_to == window["parsedTo"])
+    elif window["filterMode"] == "period":
+        conds.append(SemanticClusterSnapshot.period_days == window["storePeriodDays"])
+
     stmt = (
         select(SemanticClusterSnapshot)
-        .where(
-            SemanticClusterSnapshot.account_id == account_id,
-            SemanticClusterSnapshot.source_type == source_type,
-            SemanticClusterSnapshot.period_days == period_days,
-        )
+        .where(*conds)
         .order_by(desc(SemanticClusterSnapshot.created_at), desc(SemanticClusterSnapshot.id))
         .limit(1)
     )
@@ -990,11 +1252,25 @@ async def get_latest_semantic_tree(
     *,
     account_id: int,
     source_type: str,
-    period_days: int = 30,
+    period_days: Optional[int] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    pipeline_id: Optional[int] = None,
+    manager_ids: Optional[List[int]] = None,
+    deal_status: Optional[str] = None,
+    tag_ids: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
     norm_source = normalize_source_type(source_type)
-    norm_days = normalize_period_days(period_days)
-    period_from = datetime.now(timezone.utc) - timedelta(days=norm_days)
+    now_utc = datetime.now(timezone.utc)
+    window = _resolve_period_window(
+        period_days=period_days,
+        date_from=date_from,
+        date_to=date_to,
+        now_utc=now_utc,
+    )
+    norm_managers = _normalize_int_list(manager_ids)
+    norm_statuses = _normalize_deal_statuses(deal_status)
+    norm_tags = _normalize_int_list(tag_ids)
 
     cfg = await _resolve_account_and_ai_config(
         db,
@@ -1005,19 +1281,25 @@ async def get_latest_semantic_tree(
         db,
         account_id=account_id,
         source_type=norm_source,
-        period_days=norm_days,
+        window=window,
     )
     current_sample_count = await _count_current_samples(
         db,
         account_id=account_id,
         source_type=norm_source,
-        period_from=period_from,
+        date_from=window["parsedFrom"],
+        date_to=window["parsedTo"],
+        pipeline_id=pipeline_id,
+        manager_ids=norm_managers,
+        deal_statuses=norm_statuses,
+        tag_ids=norm_tags,
     )
 
     return {
         "snapshot": _serialize_snapshot(snap),
         "hasOpenaiKey": cfg["hasOpenaiKey"],
         "hasGeminiKey": cfg["hasGeminiKey"],
+        "hasAnyKey": bool(cfg["hasOpenaiKey"] or cfg["hasGeminiKey"]),
         "currentSampleCount": current_sample_count,
         "recommendedProvider": cfg["recommendedProvider"],
     }
@@ -1028,16 +1310,28 @@ async def build_semantic_tree(
     *,
     account_id: int,
     source_type: str,
-    period_days: int = 30,
+    period_days: Optional[int] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+    pipeline_id: Optional[int] = None,
+    manager_ids: Optional[List[int]] = None,
+    deal_status: Optional[str] = None,
+    tag_ids: Optional[List[int]] = None,
     provider: Optional[str] = None,
     lang: Optional[str] = "ru",
 ) -> Dict[str, Any]:
     norm_source = normalize_source_type(source_type)
-    norm_days = normalize_period_days(period_days)
     norm_lang = normalize_lang(lang)
-
     now_utc = datetime.now(timezone.utc)
-    period_from = now_utc - timedelta(days=norm_days)
+    window = _resolve_period_window(
+        period_days=period_days,
+        date_from=date_from,
+        date_to=date_to,
+        now_utc=now_utc,
+    )
+    norm_managers = _normalize_int_list(manager_ids)
+    norm_statuses = _normalize_deal_statuses(deal_status)
+    norm_tags = _normalize_int_list(tag_ids)
 
     cfg = await _resolve_account_and_ai_config(
         db,
@@ -1072,7 +1366,12 @@ async def build_semantic_tree(
         db,
         account_id=account_id,
         source_type=norm_source,
-        period_from=period_from,
+        date_from=window["parsedFrom"],
+        date_to=window["parsedTo"],
+        pipeline_id=pipeline_id,
+        manager_ids=norm_managers,
+        deal_statuses=norm_statuses,
+        tag_ids=norm_tags,
         limit=MAX_ITEMS_PER_BUILD,
     )
     if not items:
@@ -1082,7 +1381,7 @@ async def build_semantic_tree(
         db,
         account_id=account_id,
         source_type=norm_source,
-        period_days=norm_days,
+        window=window,
     )
     prev_tree = prev_snap.tree_json if (prev_snap and isinstance(prev_snap.tree_json, dict)) else None
 
@@ -1110,9 +1409,9 @@ async def build_semantic_tree(
     snap = SemanticClusterSnapshot(
         account_id=account_id,
         source_type=norm_source,
-        period_days=norm_days,
-        period_from=period_from,
-        period_to=now_utc,
+        period_days=window["storePeriodDays"],
+        period_from=window["storeFrom"],
+        period_to=window["storeTo"],
         provider=chosen_provider,
         ai_model=ai_model,
         sample_count=len(items),
@@ -1125,7 +1424,9 @@ async def build_semantic_tree(
 
     logger.info(
         f"Built semantic cluster tree account={account_id} source={norm_source} "
-        f"period={norm_days}d provider={chosen_provider} model={ai_model} "
+        f"mode={window['filterMode']} period={window['storePeriodDays']}d "
+        f"pipeline={pipeline_id} managers={len(norm_managers)} statuses={norm_statuses} tags={len(norm_tags)} "
+        f"provider={chosen_provider} model={ai_model} "
         f"samples={len(items)} cats={len(tree_json.get('categories') or [])}"
     )
 
@@ -1133,6 +1434,7 @@ async def build_semantic_tree(
         "snapshot": _serialize_snapshot(snap),
         "hasOpenaiKey": cfg["hasOpenaiKey"],
         "hasGeminiKey": cfg["hasGeminiKey"],
+        "hasAnyKey": bool(cfg["hasOpenaiKey"] or cfg["hasGeminiKey"]),
         "currentSampleCount": len(items),
         "recommendedProvider": cfg["recommendedProvider"],
     }
