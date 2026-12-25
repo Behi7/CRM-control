@@ -1,12 +1,18 @@
 import {
   useCallback,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
 import { FoldVertical, Maximize2, Minus, Plus, RotateCcw, UnfoldVertical } from 'lucide-react';
-import { CategoryTreeNode, RootTreeNode, SubcategoryTreeNode } from './SemanticTreeNodes';
+import {
+  CategoryTreeNode,
+  RootTreeNode,
+  SubcategoryTreeNode,
+  type MindMapSide,
+} from './SemanticTreeNodes';
 import {
   pickCategoryColor,
   type SemanticTreeCategory,
@@ -21,6 +27,17 @@ interface ConnectorPath {
   highlighted: boolean;
   endX: number;
   endY: number;
+}
+
+interface BranchEntry {
+  cat: SemanticTreeCategory;
+  idx: number;
+  side: MindMapSide;
+}
+
+interface ViewState {
+  zoom: number;
+  pan: { x: number; y: number };
 }
 
 interface SemanticTreeCanvasProps {
@@ -42,18 +59,21 @@ interface SemanticTreeCanvasProps {
   allCollapsed?: boolean;
 }
 
-const MIN_ZOOM = 0.55;
+const MIN_ZOOM = 0.42;
+const FIT_MAX_ZOOM = 1.05;
 const MAX_ZOOM = 1.5;
 const ZOOM_STEP = 0.1;
+const FIT_PADDING = 48;
 
 function makeBezier(x1: number, y1: number, x2: number, y2: number): string {
-  const dx = Math.max(44, (x2 - x1) * 0.5);
-  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
+  const half = Math.max(30, Math.abs(x2 - x1) * 0.5);
+  const cOffset = x2 >= x1 ? half : -half;
+  return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + cOffset).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - cOffset).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`;
 }
 
 function calcStrokeWidth(percent: number): number {
   const clamped = Math.max(0, Math.min(100, percent || 0));
-  return Math.min(4, Math.max(1.5, 1.5 + (clamped / 100) * 3.0));
+  return Math.min(4, Math.max(1.5, 1.5 + (clamped / 100) * 2.5));
 }
 
 export default function SemanticTreeCanvas({
@@ -79,9 +99,9 @@ export default function SemanticTreeCanvas({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const catRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const subRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const lastFittedKeyRef = useRef<string | number | null>(null);
 
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [view, setView] = useState<ViewState>({ zoom: 1, pan: { x: 0, y: 0 } });
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef<{ x: number; y: number; originX: number; originY: number } | null>(null);
 
@@ -90,6 +110,20 @@ export default function SemanticTreeCanvas({
 
   const [connectors, setConnectors] = useState<ConnectorPath[]>([]);
   const [svgSize, setSvgSize] = useState({ w: 1, h: 1 });
+
+  // Static index-alternating split keeps categories anchored to their side on expand/collapse
+  const { leftEntries, rightEntries, allEntries } = useMemo(() => {
+    const left: BranchEntry[] = [];
+    const right: BranchEntry[] = [];
+    categories.forEach((cat, idx) => {
+      if (idx % 2 === 0) {
+        right.push({ cat, idx, side: 'right' });
+      } else {
+        left.push({ cat, idx, side: 'left' });
+      }
+    });
+    return { leftEntries: left, rightEntries: right, allEntries: [...right, ...left] };
+  }, [categories]);
 
   const recomputeConnectors = useCallback(() => {
     const stageEl = stageRef.current;
@@ -100,66 +134,142 @@ export default function SemanticTreeCanvas({
     }
 
     const stageRect = stageEl.getBoundingClientRect();
-    const safeZoom = zoom || 1;
-    const width = Math.max(1, stageRect.width / safeZoom);
-    const height = Math.max(1, stageRect.height / safeZoom);
+    const baseW = stageEl.offsetWidth;
+    const baseH = stageEl.offsetHeight;
+    const scale = baseW > 0 ? stageRect.width / baseW : view.zoom || 1;
+    if (scale <= 0) return;
+
+    const width = Math.max(1, baseW || stageRect.width / scale);
+    const height = Math.max(1, baseH || stageRect.height / scale);
 
     const toPort = (el: HTMLElement) => {
       const r = el.getBoundingClientRect();
       return {
-        left: (r.left - stageRect.left) / safeZoom,
-        right: (r.right - stageRect.left) / safeZoom,
-        centerY: (r.top + r.height / 2 - stageRect.top) / safeZoom,
+        left: (r.left - stageRect.left) / scale,
+        right: (r.right - stageRect.left) / scale,
+        centerY: (r.top + r.height / 2 - stageRect.top) / scale,
       };
     };
 
     const rootPort = toPort(rootEl);
     const nextPaths: ConnectorPath[] = [];
 
-    categories.forEach((cat, idx) => {
+    allEntries.forEach(({ cat, idx, side }) => {
       const catEl = catRefs.current[cat.key];
       if (!catEl) return;
+      const isLeft = side === 'left';
       const color = pickCategoryColor(cat.title, idx);
       const catPort = toPort(catEl);
       const isCatHovered =
         hoveredCatKey === cat.key ||
         Boolean(hoveredSubId && hoveredSubId.startsWith(`${cat.key}::`));
 
+      const rootStartX = isLeft ? rootPort.left - 4 : rootPort.right + 4;
+      const catEndX = isLeft ? catPort.right + 1 : catPort.left - 1;
+
       nextPaths.push({
         id: `root->${cat.key}`,
-        d: makeBezier(rootPort.right + 4, rootPort.centerY, catPort.left - 1, catPort.centerY),
+        d: makeBezier(rootStartX, rootPort.centerY, catEndX, catPort.centerY),
         color: color.stroke,
         strokeWidth: calcStrokeWidth(cat.percent),
         highlighted: isCatHovered,
-        endX: catPort.left,
+        endX: isLeft ? catPort.right : catPort.left,
         endY: catPort.centerY,
       });
 
       if (expandedCats[cat.key] && cat.subcategories?.length) {
+        const pillEl = catEl.querySelector<HTMLElement>('[data-port-pill="true"]');
+        const pillPort = pillEl ? toPort(pillEl) : null;
+        const subStartX = pillPort
+          ? isLeft
+            ? pillPort.left - 1
+            : pillPort.right + 1
+          : isLeft
+            ? catPort.left - 1
+            : catPort.right + 1;
+        const subStartY = pillPort ? pillPort.centerY : catPort.centerY;
+
         cat.subcategories.forEach((sub) => {
           const subId = `${cat.key}::${sub.key}`;
           const subEl = subRefs.current[subId];
           if (!subEl) return;
           const subPort = toPort(subEl);
           const isSubHovered = hoveredCatKey === cat.key || hoveredSubId === subId;
+          const subEndX = isLeft ? subPort.right + 1 : subPort.left - 1;
 
           nextPaths.push({
             id: `${cat.key}->${subId}`,
-            d: makeBezier(catPort.right + 17, catPort.centerY, subPort.left - 1, subPort.centerY),
+            d: makeBezier(subStartX, subStartY, subEndX, subPort.centerY),
             color: color.stroke,
             strokeWidth: calcStrokeWidth(sub.percent),
             highlighted: isSubHovered,
-            endX: subPort.left,
+            endX: isLeft ? subPort.right : subPort.left,
             endY: subPort.centerY,
           });
         });
       }
     });
 
-    setSvgSize({ w: width, h: height });
+    setSvgSize((prev) =>
+      Math.abs(prev.w - width) < 0.5 && Math.abs(prev.h - height) < 0.5 ? prev : { w: width, h: height }
+    );
     setConnectors(nextPaths);
-  }, [categories, expandedCats, hoveredCatKey, hoveredSubId, zoom]);
+  }, [allEntries, expandedCats, hoveredCatKey, hoveredSubId, view.zoom]);
 
+  const computeCenteredView = useCallback((targetZoom: number): ViewState => {
+    const vp = viewportRef.current;
+    const st = stageRef.current;
+    if (!vp || !st) return { zoom: targetZoom, pan: { x: 0, y: 0 } };
+    const vpW = vp.clientWidth;
+    const vpH = vp.clientHeight;
+    const stageW = st.offsetWidth;
+    const stageH = st.offsetHeight;
+    const scaledW = stageW * targetZoom;
+    const scaledH = stageH * targetZoom;
+    const x = scaledW <= vpW ? (vpW - scaledW) / 2 : 24;
+    const y = scaledH <= vpH ? (vpH - scaledH) / 2 : 24;
+    return {
+      zoom: targetZoom,
+      pan: { x: Math.round(x), y: Math.round(y) },
+    };
+  }, []);
+
+  const fitToView = useCallback((): boolean => {
+    const vp = viewportRef.current;
+    const st = stageRef.current;
+    if (!vp || !st) return false;
+    const vpW = vp.clientWidth;
+    const vpH = vp.clientHeight;
+    const stageW = st.offsetWidth;
+    const stageH = st.offsetHeight;
+    if (vpW <= 0 || vpH <= 0 || stageW <= 0 || stageH <= 0) return false;
+
+    const rawZoom = Math.min(
+      (vpW - FIT_PADDING * 2) / stageW,
+      (vpH - FIT_PADDING * 2) / stageH
+    );
+    const clamped = Math.min(FIT_MAX_ZOOM, Math.max(MIN_ZOOM, rawZoom));
+    const rounded = Math.round(clamped * 100) / 100;
+    setView(computeCenteredView(rounded));
+    return true;
+  }, [computeCenteredView]);
+
+  // Automatically fit & center once on initial mount and whenever snapshotKey changes
+  useLayoutEffect(() => {
+    if (lastFittedKeyRef.current === snapshotKey) return;
+    if (fitToView()) {
+      lastFittedKeyRef.current = snapshotKey;
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      if (fitToView()) {
+        lastFittedKeyRef.current = snapshotKey;
+      }
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [snapshotKey, categories.length, fitToView]);
+
+  // Keep SVG connectors crisp whenever layout, expanded branches, hover, or zoom changes
   useLayoutEffect(() => {
     const raf = requestAnimationFrame(recomputeConnectors);
     const stageEl = stageRef.current;
@@ -181,46 +291,46 @@ export default function SemanticTreeCanvas({
     };
   }, [recomputeConnectors, snapshotKey]);
 
-  const handleFitView = useCallback(() => {
-    const vp = viewportRef.current;
-    const st = stageRef.current;
-    if (!vp || !st) {
-      setZoom(1);
-      setPan({ x: 0, y: 0 });
-      return;
-    }
-    const contentW = st.scrollWidth;
-    const contentH = st.scrollHeight;
-    if (contentW <= 0 || contentH <= 0) return;
-    const fitZoom = Math.min(
-      1,
-      Math.max(MIN_ZOOM, Math.min((vp.clientWidth - 48) / contentW, (vp.clientHeight - 48) / contentH))
-    );
-    const rounded = Math.round(fitZoom * 20) / 20;
-    setZoom(rounded);
-    setPan({ x: 0, y: 0 });
-  }, []);
+  const applyZoom = (nextZoom: number) => {
+    const clamped = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(nextZoom * 100) / 100));
+    setView((prev) => {
+      const vp = viewportRef.current;
+      if (!vp || prev.zoom === clamped) return { ...prev, zoom: clamped };
+      const cx = vp.clientWidth / 2;
+      const cy = vp.clientHeight / 2;
+      const ratio = clamped / prev.zoom;
+      return {
+        zoom: clamped,
+        pan: {
+          x: Math.round(cx - (cx - prev.pan.x) * ratio),
+          y: Math.round(cy - (cy - prev.pan.y) * ratio),
+        },
+      };
+    });
+  };
 
   const handleResetView = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
+    setView(computeCenteredView(1));
   };
 
   const handleMouseDown = (e: ReactMouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement;
     if (target.closest('[data-node-card="true"]') || target.closest('button')) return;
-    panStartRef.current = { x: e.clientX, y: e.clientY, originX: pan.x, originY: pan.y };
+    panStartRef.current = { x: e.clientX, y: e.clientY, originX: view.pan.x, originY: view.pan.y };
     setIsPanning(true);
   };
 
   const handleMouseMove = (e: ReactMouseEvent<HTMLDivElement>) => {
     const start = panStartRef.current;
     if (!start) return;
-    setPan({
-      x: start.originX + (e.clientX - start.x),
-      y: start.originY + (e.clientY - start.y),
-    });
+    setView((prev) => ({
+      ...prev,
+      pan: {
+        x: start.originX + (e.clientX - start.x),
+        y: start.originY + (e.clientY - start.y),
+      },
+    }));
   };
 
   const endPan = () => {
@@ -228,26 +338,86 @@ export default function SemanticTreeCanvas({
     setIsPanning(false);
   };
 
-  const zoomPercent = Math.round(zoom * 100);
+  const renderBranchRow = ({ cat, idx, side }: BranchEntry) => {
+    const color = pickCategoryColor(cat.title, idx);
+    const isOpen = !!expandedCats[cat.key] && (cat.subcategories?.length ?? 0) > 0;
+    const isLeft = side === 'left';
+
+    const categoryNode = (
+      <CategoryTreeNode
+        ref={(el) => {
+          catRefs.current[cat.key] = el;
+        }}
+        category={cat}
+        color={color}
+        side={side}
+        isExpanded={isOpen}
+        isHovered={hoveredCatKey === cat.key}
+        onToggle={() => onToggleCategory(cat.key)}
+        onHoverChange={(h) => setHoveredCatKey(h ? cat.key : null)}
+      />
+    );
+
+    const subStack = isOpen ? (
+      <div className={`flex flex-col gap-2.5 ${isLeft ? 'items-end' : 'items-start'}`}>
+        {cat.subcategories.map((sub) => {
+          const subId = `${cat.key}::${sub.key}`;
+          return (
+            <SubcategoryTreeNode
+              key={sub.key}
+              ref={(el) => {
+                subRefs.current[subId] = el;
+              }}
+              subcategory={sub}
+              color={color}
+              side={side}
+              isSelected={selectedSubKey === subId}
+              isHovered={hoveredSubId === subId}
+              onSelect={() => onSelectSubcategory(cat, sub, idx)}
+              onHoverChange={(h) => setHoveredSubId(h ? subId : null)}
+            />
+          );
+        })}
+      </div>
+    ) : null;
+
+    return (
+      <div key={cat.key} className="flex items-center gap-[64px]">
+        {isLeft ? (
+          <>
+            {subStack}
+            {categoryNode}
+          </>
+        ) : (
+          <>
+            {categoryNode}
+            {subStack}
+          </>
+        )}
+      </div>
+    );
+  };
+
+  const zoomPercent = Math.round(view.zoom * 100);
 
   return (
-    <div className="relative h-[620px] sm:h-[660px] w-full overflow-hidden bg-slate-50/80 dark:bg-slate-950/60 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] dark:bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:20px_20px]">
-      {/* Scrollable & Pannable Viewport */}
+    <div className="relative min-h-[460px] h-[clamp(500px,68vh,780px)] w-full overflow-hidden bg-slate-50/80 dark:bg-slate-950/60 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] dark:bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:20px_20px]">
+      {/* Pannable Viewport */}
       <div
         ref={viewportRef}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={endPan}
         onMouseLeave={endPan}
-        className={`h-full w-full overflow-auto p-8 ${isPanning ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
+        className={`relative h-full w-full overflow-hidden ${isPanning ? 'cursor-grabbing select-none' : 'cursor-grab'}`}
       >
         <div
           ref={stageRef}
           style={{
-            transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+            transform: `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})`,
             transformOrigin: '0 0',
           }}
-          className="relative inline-flex items-center gap-[92px] min-w-[940px] pr-16 pb-12 transition-transform duration-75 ease-out will-change-transform"
+          className="absolute top-0 left-0 inline-flex items-center gap-[68px] p-6 will-change-transform"
         >
           {/* Measured SVG Cubic-Bezier Connectors */}
           <svg
@@ -264,7 +434,7 @@ export default function SemanticTreeCanvas({
                   stroke={c.color}
                   strokeWidth={c.highlighted ? c.strokeWidth + 0.8 : c.strokeWidth}
                   strokeLinecap="round"
-                  strokeOpacity={c.highlighted ? 0.9 : 0.4}
+                  strokeOpacity={c.highlighted ? 0.92 : 0.42}
                   className="transition-[stroke-opacity,stroke-width] duration-150"
                 />
                 <circle
@@ -272,13 +442,20 @@ export default function SemanticTreeCanvas({
                   cy={c.endY}
                   r={c.highlighted ? 3.5 : 2.5}
                   fill={c.color}
-                  fillOpacity={c.highlighted ? 0.95 : 0.6}
+                  fillOpacity={c.highlighted ? 0.95 : 0.62}
                 />
               </g>
             ))}
           </svg>
 
-          {/* Column 0: Root Node */}
+          {/* Left Branches (L2 <- L1) */}
+          {leftEntries.length > 0 && (
+            <div className="relative z-10 flex flex-col gap-5 items-end shrink-0">
+              {leftEntries.map(renderBranchRow)}
+            </div>
+          )}
+
+          {/* Centered Root Node */}
           <div className="relative z-10 shrink-0">
             <RootTreeNode
               ref={rootRef}
@@ -288,54 +465,17 @@ export default function SemanticTreeCanvas({
               dateRangeLabel={dateRangeLabel}
               categoriesCount={categories.length}
               categoriesLabel={categoriesLabel}
+              hasLeft={leftEntries.length > 0}
+              hasRight={rightEntries.length > 0}
             />
           </div>
 
-          {/* Columns 1 & 2: Paired Branch Rows (zero crossing Bezier curves) */}
-          <div className="relative z-10 flex flex-col gap-6">
-            {categories.map((cat, idx) => {
-              const color = pickCategoryColor(cat.title, idx);
-              const isOpen = !!expandedCats[cat.key] && (cat.subcategories?.length ?? 0) > 0;
-
-              return (
-                <div key={cat.key} className="flex items-center gap-[96px]">
-                  <CategoryTreeNode
-                    ref={(el) => {
-                      catRefs.current[cat.key] = el;
-                    }}
-                    category={cat}
-                    color={color}
-                    isExpanded={isOpen}
-                    isHovered={hoveredCatKey === cat.key}
-                    onToggle={() => onToggleCategory(cat.key)}
-                    onHoverChange={(h) => setHoveredCatKey(h ? cat.key : null)}
-                  />
-
-                  {isOpen && (
-                    <div className="flex flex-col gap-3">
-                      {cat.subcategories.map((sub) => {
-                        const subId = `${cat.key}::${sub.key}`;
-                        return (
-                          <SubcategoryTreeNode
-                            key={sub.key}
-                            ref={(el) => {
-                              subRefs.current[subId] = el;
-                            }}
-                            subcategory={sub}
-                            color={color}
-                            isSelected={selectedSubKey === subId}
-                            isHovered={hoveredSubId === subId}
-                            onSelect={() => onSelectSubcategory(cat, sub, idx)}
-                            onHoverChange={(h) => setHoveredSubId(h ? subId : null)}
-                          />
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          {/* Right Branches (L1 -> L2) */}
+          {rightEntries.length > 0 && (
+            <div className="relative z-10 flex flex-col gap-5 items-start shrink-0">
+              {rightEntries.map(renderBranchRow)}
+            </div>
+          )}
         </div>
       </div>
 
@@ -343,8 +483,8 @@ export default function SemanticTreeCanvas({
       <div className="absolute bottom-4 right-4 z-20 inline-flex items-center gap-0.5 p-1 rounded-xl bg-white/95 dark:bg-slate-900/95 backdrop-blur border border-slate-200/90 dark:border-slate-700/80 shadow-lg">
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.max(MIN_ZOOM, Math.round((z - ZOOM_STEP) * 100) / 100))}
-          disabled={zoom <= MIN_ZOOM}
+          onClick={() => applyZoom(view.zoom - ZOOM_STEP)}
+          disabled={view.zoom <= MIN_ZOOM}
           title={isUz ? 'Kichiklashtirish' : 'Уменьшить'}
           className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer transition-colors"
         >
@@ -355,8 +495,8 @@ export default function SemanticTreeCanvas({
         </span>
         <button
           type="button"
-          onClick={() => setZoom((z) => Math.min(MAX_ZOOM, Math.round((z + ZOOM_STEP) * 100) / 100))}
-          disabled={zoom >= MAX_ZOOM}
+          onClick={() => applyZoom(view.zoom + ZOOM_STEP)}
+          disabled={view.zoom >= MAX_ZOOM}
           title={isUz ? 'Kattalashtirish' : 'Увеличить'}
           className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 cursor-pointer transition-colors"
         >
@@ -365,7 +505,7 @@ export default function SemanticTreeCanvas({
         <div className="w-px h-4 bg-slate-200 dark:bg-slate-700 mx-0.5" />
         <button
           type="button"
-          onClick={handleFitView}
+          onClick={() => fitToView()}
           title={isUz ? 'Ekranga moslash' : 'Вместить в экран'}
           className="w-7 h-7 rounded-lg inline-flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer transition-colors"
         >

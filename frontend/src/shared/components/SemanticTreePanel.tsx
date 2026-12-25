@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -36,6 +36,18 @@ function formatRecordsLabel(count: number, isUz: boolean): string {
   return `${count} записей`;
 }
 
+function buildInitialExpanded(cats?: SemanticTreeCategory[]): Record<string, boolean> {
+  if (!cats?.length) return {};
+  const initial: Record<string, boolean> = {};
+  const expandCount = cats.length <= 6 ? cats.length : 4;
+  cats.slice(0, expandCount).forEach((cat) => {
+    if (cat.subcategories?.length) {
+      initial[cat.key] = true;
+    }
+  });
+  return initial;
+}
+
 export default function SemanticTreePanel({
   title,
   subtitle,
@@ -57,22 +69,18 @@ export default function SemanticTreePanel({
   const currentSampleCount = data?.currentSampleCount ?? 0;
   const categories = snapshot?.categories ?? [];
 
-  const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
+  const [prevSnapshotId, setPrevSnapshotId] = useState<number | undefined>(snapshot?.id);
+  const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>(() =>
+    buildInitialExpanded(snapshot?.categories)
+  );
   const [selectedSub, setSelectedSub] = useState<SelectedSubState | null>(null);
 
-  // Expand first 3 L1 categories by default on snapshot load
-  useEffect(() => {
+  // Synchronously reset expanded branches on snapshot change so bilateral auto-fit measures the final layout
+  if (snapshot?.id !== prevSnapshotId) {
+    setPrevSnapshotId(snapshot?.id);
     setSelectedSub(null);
-    if (!snapshot?.categories) {
-      setExpandedCats({});
-      return;
-    }
-    const initial: Record<string, boolean> = {};
-    snapshot.categories.slice(0, 3).forEach((cat) => {
-      initial[cat.key] = true;
-    });
-    setExpandedCats(initial);
-  }, [snapshot?.id]);
+    setExpandedCats(buildInitialExpanded(snapshot?.categories));
+  }
 
   const expandableCategories = useMemo(
     () => categories.filter((c) => (c.subcategories?.length ?? 0) > 0),
