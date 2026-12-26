@@ -1,3 +1,6 @@
+import type { AiProvider } from '@/shared/components/settings';
+import type { CallPinInputSource } from '@/modules/call_pins/api/callPins.api';
+
 export type ModuleTabId =
   | 'general'
   | 'chat'
@@ -13,10 +16,84 @@ export type ChatThinkingLevel = 'off' | 'minimal' | 'low' | 'medium' | 'high';
 
 export type VisibilityLevel = 1 | 2 | 3;
 
+export type QcTreeSchedule = 'manual' | '1d' | '7d' | '30d';
+
 export interface AiSettingsModalProps {
   accountId: number;
   subdomain?: string;
   onClose: () => void;
+  onOpenWebhook?: () => void;
+}
+
+export interface AiSettingsDraft {
+  // General AI settings (Base Fallback model)
+  model: string;
+  token: string;
+  openaiToken: string;
+  companyContext: string;
+  enabled: boolean;
+
+  // AI Chat settings
+  chatEnabled: boolean;
+  chatModel: string;
+  chatThinkingLevel: ChatThinkingLevel;
+  chatSystemPrompt: string;
+  chatVisibility: VisibilityLevel;
+
+  // QC settings
+  qcEnabled: boolean;
+  qcModel: string;
+  minDuration: number;
+  maxDuration: number;
+  qcSystemPrompt: string;
+  qcInputSource: 'audio' | 'transcript';
+  qcAiProvider: AiProvider;
+  disabledPipelineIds: number[];
+  qcVisibility: VisibilityLevel;
+  qcTreeEnabled: boolean;
+  qcTreeAiProvider: AiProvider;
+  qcTreeAiModel: string;
+  qcTreeSchedule: QcTreeSchedule;
+  qcTreeLanguage: 'ru' | 'uz';
+
+  // Anomaly Deals settings
+  anomalyEnabled: boolean;
+  anomalyModel: string;
+  lossReasonFieldId: string;
+  ignoredReasons: string[];
+  anomalySystemPrompt: string;
+  anomalyVisibility: VisibilityLevel;
+
+  // Platform & Channels settings
+  predictionsEnabled: boolean;
+  predictionsVisibility: VisibilityLevel;
+  crmNodesEnabled: boolean;
+  crmNodesVisibility: VisibilityLevel;
+  telegramBotsEnabled: boolean;
+  telegramBotsVisibility: VisibilityLevel;
+
+  // Call Pins system settings
+  callPinsEnabled: boolean;
+  callPinsVisibility: VisibilityLevel;
+  callPinsInputSource: CallPinInputSource;
+  callPinsMinDurationSec: number;
+  callPinsAiProvider: AiProvider;
+  callPinsAiModel: string;
+
+  // Transcription settings
+  transcriptionEnabled: boolean;
+  transcriptionVisibility: VisibilityLevel;
+  transcriptionResetActivatedAt: boolean;
+  transcriptionMinDurationSec: number;
+  transcriptionMaxDurationSec: number;
+  transcriptionMaxDiarizationSec: number;
+  transcriptionDisabledPipelineIds: number[];
+  transcriptionModel: string;
+  transcriptionRetranscribeModel: string;
+  transcriptionMode: 'VERBATIM' | 'SMART';
+  transcriptionLanguageCodes: string[];
+  transcriptionAutoVocabFromCrm: boolean;
+  transcriptionCustomVocabText: string;
 }
 
 export const CHAT_MODEL_PRESETS = [

@@ -1,6 +1,8 @@
 from typing import Any, Optional
 from pydantic import BaseModel, EmailStr
 
+from app.modules.call_pins.schemas import CallPinLeadFieldsConfigDto
+
 class CreateAccountDto(BaseModel):
     email: str
     password: str
@@ -63,7 +65,7 @@ class UpdateAiSettingsDto(BaseModel):
     callPinsAiProvider: Optional[str] = None
     callPinsDisabledPipelineIds: Optional[list[int]] = None
     callPinsTemplateFields: Optional[list[dict[str, Any]]] = None
-    callPinsLeadFieldsConfig: Optional[dict[str, Any]] = None
+    callPinsLeadFieldsConfig: Optional[CallPinLeadFieldsConfigDto] = None
     callPinsSystemPrompt: Optional[str] = None
     transcriptionEnabled: Optional[bool] = None
     transcriptionVisibility: Optional[int] = None

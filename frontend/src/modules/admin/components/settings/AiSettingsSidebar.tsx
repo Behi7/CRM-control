@@ -1,8 +1,11 @@
 import {
   AlertTriangle,
   Captions,
+  CheckCircle2,
   Cpu,
+  EyeOff,
   Headphones,
+  Lock,
   MessageSquare,
   Network,
   Pin,
@@ -58,6 +61,32 @@ const GROUPS: Array<{ titleKey: TKey; items: TabItemDef[] }> = [
   },
 ];
 
+function getVisibilityMeta(visibility: VisibilityLevel): {
+  Icon: LucideIcon;
+  labelKey: TKey;
+  colorClass: string;
+} {
+  if (visibility === 3) {
+    return {
+      Icon: CheckCircle2,
+      labelKey: 'ai_vis_active',
+      colorClass: 'text-emerald-600 dark:text-emerald-400',
+    };
+  }
+  if (visibility === 2) {
+    return {
+      Icon: Lock,
+      labelKey: 'ai_vis_teaser',
+      colorClass: 'text-amber-500 dark:text-amber-400',
+    };
+  }
+  return {
+    Icon: EyeOff,
+    labelKey: 'ai_vis_hidden',
+    colorClass: 'text-slate-400 dark:text-slate-500',
+  };
+}
+
 export default function AiSettingsSidebar({
   activeTab,
   onSelectTab,
@@ -109,6 +138,11 @@ export default function AiSettingsSidebar({
             {group.items.map(({ id, labelKey, Icon }) => {
               const isActive = activeTab === id;
               const st = statuses[id];
+              const visMeta =
+                st?.visibility !== undefined ? getVisibilityMeta(st.visibility) : null;
+              const VisIcon = visMeta?.Icon;
+              const visLabel = visMeta ? t(visMeta.labelKey) : undefined;
+
               return (
                 <button
                   key={id}
@@ -132,12 +166,13 @@ export default function AiSettingsSidebar({
                     <span className="truncate">{t(labelKey)}</span>
                   </span>
                   <span className="flex items-center gap-1.5 shrink-0">
-                    {st?.visibility !== undefined && (
+                    {VisIcon && visMeta && (
                       <span
-                        className="text-[10px] font-medium tabular-nums text-slate-400 dark:text-slate-500"
-                        title={`Visibility: ${st.visibility}/3`}
+                        className={`inline-flex items-center ${visMeta.colorClass}`}
+                        title={visLabel}
+                        aria-label={visLabel}
                       >
-                        {st.visibility}
+                        <VisIcon size={12} />
                       </span>
                     )}
                     <span

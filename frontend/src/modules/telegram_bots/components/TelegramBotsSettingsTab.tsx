@@ -1,17 +1,84 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Loader2 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import { SettingsSaveBar, ToggleSwitch } from '../../../shared/components/settings';
 import { telegramBotsApi, AccountTgSettingsDto } from '../api/telegramBots.api';
 
 interface TelegramBotsSettingsTabProps {
   accountId: number;
 }
 
+type TgCardsDraft = Pick<
+  AccountTgSettingsDto,
+  | 'format'
+  | 'language'
+  | 'includeSales'
+  | 'includeCalls'
+  | 'includeTasks'
+  | 'includeLossReasons'
+  | 'includeQc'
+  | 'includeAnomalies'
+  | 'includeQcDetails'
+>;
+
+type TgToggleKey =
+  | 'includeSales'
+  | 'includeCalls'
+  | 'includeTasks'
+  | 'includeLossReasons'
+  | 'includeQc'
+  | 'includeAnomalies'
+  | 'includeQcDetails';
+
+function pickCardsDraft(s: AccountTgSettingsDto): TgCardsDraft {
+  return {
+    format: s.format,
+    language: s.language,
+    includeSales: Boolean(s.includeSales),
+    includeCalls: Boolean(s.includeCalls),
+    includeTasks: Boolean(s.includeTasks),
+    includeLossReasons: Boolean(s.includeLossReasons),
+    includeQc: Boolean(s.includeQc),
+    includeAnomalies: Boolean(s.includeAnomalies),
+    includeQcDetails: Boolean(s.includeQcDetails),
+  };
+}
+
 export default function TelegramBotsSettingsTab({
   accountId,
 }: TelegramBotsSettingsTabProps) {
-  const { lang } = useLanguage();
+  const { t } = useLanguage();
   const qc = useQueryClient();
+  const hydratedAccountRef = useRef<number | null>(null);
+  const feedbackTimerRef = useRef<number | null>(null);
+
+  const [draft, setDraft] = useState<TgCardsDraft | null>(null);
+  const [savedSnapshot, setSavedSnapshot] = useState('');
+  const [saveSuccess, setSaveSuccess] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const clearFeedbackTimer = () => {
+    if (feedbackTimerRef.current !== null) {
+      window.clearTimeout(feedbackTimerRef.current);
+      feedbackTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearFeedbackTimer();
+  }, []);
+
+  useEffect(() => {
+    if (hydratedAccountRef.current !== accountId) {
+      hydratedAccountRef.current = null;
+      setDraft(null);
+      setSavedSnapshot('');
+      setSaveSuccess(false);
+      setSaveError(null);
+      clearFeedbackTimer();
+    }
+  }, [accountId]);
 
   const settingsQuery = useQuery({
     queryKey: ['tg-settings', accountId],
@@ -19,72 +86,102 @@ export default function TelegramBotsSettingsTab({
     enabled: !!accountId,
   });
 
-  const patchMut = useMutation({
-    mutationFn: (patch: Partial<AccountTgSettingsDto>) =>
-      telegramBotsApi.patchSettings(accountId, patch),
-    onSuccess: () => {
+  useEffect(() => {
+    const s = settingsQuery.data;
+    if (!s || hydratedAccountRef.current === accountId) return;
+    const initial = pickCardsDraft(s);
+    setDraft(initial);
+    setSavedSnapshot(JSON.stringify(initial));
+    hydratedAccountRef.current = accountId;
+  }, [settingsQuery.data, accountId]);
+
+  const isDirty = useMemo(() => {
+    if (!draft || !savedSnapshot) return false;
+    return JSON.stringify(draft) !== savedSnapshot;
+  }, [draft, savedSnapshot]);
+
+  const patchDraft = (patch: Partial<TgCardsDraft>) => {
+    setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+    setSaveSuccess(false);
+    setSaveError(null);
+  };
+
+  const saveMut = useMutation({
+    mutationFn: (payload: TgCardsDraft) =>
+      telegramBotsApi.patchSettings(accountId, payload),
+    onSuccess: (updated) => {
+      const next = updated ? pickCardsDraft(updated) : draft;
+      if (next) {
+        setDraft(next);
+        setSavedSnapshot(JSON.stringify(next));
+      }
+      setSaveError(null);
+      setSaveSuccess(true);
       qc.invalidateQueries({ queryKey: ['tg-settings', accountId] });
+      clearFeedbackTimer();
+      feedbackTimerRef.current = window.setTimeout(() => {
+        setSaveSuccess(false);
+        feedbackTimerRef.current = null;
+      }, 3500);
+    },
+    onError: (e: any) => {
+      setSaveSuccess(false);
+      setSaveError(e?.message || t('settings_save_error'));
     },
   });
 
-  const s = settingsQuery.data;
+  type TgTranslationKey = Parameters<typeof t>[0];
 
   const toggles: Array<{
-    key: keyof AccountTgSettingsDto;
-    ru: string;
-    uz: string;
-    hintRu?: string;
-    hintUz?: string;
+    key: TgToggleKey;
+    labelKey: TgTranslationKey;
+    hintKey?: TgTranslationKey;
   }> = [
-    { key: 'includeSales', ru: 'Продажи', uz: 'Sotuvlar' },
-    { key: 'includeCalls', ru: 'Звонки', uz: "Qo'ng'iroqlar" },
-    { key: 'includeTasks', ru: 'Задачи и дисциплина', uz: 'Vazifalar va intizom' },
-    { key: 'includeLossReasons', ru: 'Причины отказа (отд. карточка)', uz: 'Rad etish sabablari' },
-    { key: 'includeQc', ru: 'Контроль качества (радар)', uz: 'Sifat nazorati (radar)' },
-    { key: 'includeAnomalies', ru: 'Аномальные сделки', uz: 'Anomal bitimlar' },
+    { key: 'includeSales', labelKey: 'tg_cards_include_sales' },
+    { key: 'includeCalls', labelKey: 'tg_cards_include_calls' },
+    { key: 'includeTasks', labelKey: 'tg_cards_include_tasks' },
+    { key: 'includeLossReasons', labelKey: 'tg_cards_include_loss_reasons' },
+    { key: 'includeQc', labelKey: 'tg_cards_include_qc' },
+    { key: 'includeAnomalies', labelKey: 'tg_cards_include_anomalies' },
     {
       key: 'includeQcDetails',
-      ru: 'Подробный отчёт ОКК (доп. страницы)',
-      uz: "Batafsil OKK hisoboti (qo'shimcha sahifalar)",
-      hintRu: 'Если выключено — отправляются только чистые карточки без простыни правил',
-      hintUz: "O'chirilgan bo'lsa — faqat toza kartochkalar yuboriladi",
+      labelKey: 'tg_cards_include_qc_details',
+      hintKey: 'tg_cards_include_qc_details_hint',
     },
   ];
 
   return (
-    <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+    <div className="ui-card p-5 space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-            {lang === 'uz' ? 'Hisobot kartochkalari sozlamalari' : 'Настройки карточек отчёта'}
-          </div>
-          <div className="text-[11px] text-slate-500 dark:text-slate-400">
-            {lang === 'uz'
-              ? 'Har bir menejer uchun yuboriladigan bloklar, format va til'
-              : 'Блоки, формат изображения и язык карточек по каждому менеджеру'}
-          </div>
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {t('tg_cards_title')}
+          </h3>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            {t('tg_cards_subtitle')}
+          </p>
         </div>
 
-        {settingsQuery.isLoading && <Loader2 size={16} className="animate-spin text-sky-600" />}
+        {settingsQuery.isLoading && <Loader2 size={16} className="animate-spin text-indigo-600" />}
       </div>
 
-      {s && (
+      {draft && (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
-                {lang === 'uz' ? 'Rasm formati' : 'Формат изображений'}
+              <div className="text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">
+                {t('tg_cards_format_label')}
               </div>
-              <div className="flex gap-2">
+              <div className="inline-flex items-center gap-0.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg border border-slate-200/70 dark:border-slate-700/70">
                 {(['png', 'jpg'] as const).map((fmt) => (
                   <button
                     key={fmt}
                     type="button"
-                    onClick={() => patchMut.mutate({ format: fmt })}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold uppercase border cursor-pointer transition-colors ${
-                      s.format === fmt
-                        ? 'bg-sky-600 text-white border-sky-600'
-                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    onClick={() => patchDraft({ format: fmt })}
+                    className={`h-8 px-4 rounded-md text-xs font-semibold uppercase cursor-pointer transition-colors ${
+                      draft.format === fmt
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {fmt}
@@ -94,10 +191,10 @@ export default function TelegramBotsSettingsTab({
             </div>
 
             <div>
-              <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1.5">
-                {lang === 'uz' ? 'Kartochka tili' : 'Язык карточек'}
+              <div className="text-xs font-medium text-slate-600 dark:text-slate-400 mb-2">
+                {t('tg_cards_language_label')}
               </div>
-              <div className="flex gap-2">
+              <div className="inline-flex items-center gap-0.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg border border-slate-200/70 dark:border-slate-700/70">
                 {(
                   [
                     { id: 'ru', label: 'Русский (RU)' },
@@ -107,11 +204,11 @@ export default function TelegramBotsSettingsTab({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => patchMut.mutate({ language: item.id })}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
-                      s.language === item.id
-                        ? 'bg-sky-600 text-white border-sky-600'
-                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                    onClick={() => patchDraft({ language: item.id })}
+                    className={`h-8 px-3.5 rounded-md text-xs font-semibold cursor-pointer transition-colors ${
+                      draft.language === item.id
+                        ? 'bg-indigo-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
                     {item.label}
@@ -123,35 +220,47 @@ export default function TelegramBotsSettingsTab({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-1">
             {toggles.map((item) => {
-              const checked = Boolean(s[item.key]);
+              const checked = Boolean(draft[item.key]);
+              const label = t(item.labelKey);
               return (
-                <label
+                <div
                   key={item.key}
-                  className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors ${
+                  className={`flex items-start justify-between gap-3 px-3.5 py-3 rounded-lg border text-xs font-medium transition-colors ${
                     checked
-                      ? 'border-sky-300 dark:border-sky-800 bg-sky-50/70 dark:bg-sky-950/30 text-slate-900 dark:text-slate-100'
-                      : 'border-slate-200 dark:border-slate-700 bg-slate-50/50 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400'
+                      ? 'border-indigo-200/80 dark:border-indigo-800/70 bg-indigo-50/50 dark:bg-indigo-950/25 text-slate-900 dark:text-slate-100'
+                      : 'border-slate-200/80 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-800/30 text-slate-500 dark:text-slate-400'
                   }`}
                 >
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={(e) =>
-                      patchMut.mutate({ [item.key]: e.target.checked } as Partial<AccountTgSettingsDto>)
-                    }
-                    className="rounded border-slate-300 text-sky-600 focus:ring-sky-500 shrink-0"
-                  />
                   <div className="min-w-0">
-                    <div>{lang === 'uz' ? item.uz : item.ru}</div>
-                    {(item.hintRu || item.hintUz) && (
-                      <div className="text-[10px] font-normal text-slate-400 dark:text-slate-500 leading-snug mt-0.5">
-                        {lang === 'uz' ? item.hintUz : item.hintRu}
+                    <div>{label}</div>
+                    {item.hintKey && (
+                      <div className="text-[11px] font-normal text-slate-400 dark:text-slate-500 leading-snug mt-0.5">
+                        {t(item.hintKey)}
                       </div>
                     )}
                   </div>
-                </label>
+                  <ToggleSwitch
+                    size="sm"
+                    checked={checked}
+                    label={label}
+                    onChange={(nextChecked) =>
+                      patchDraft({ [item.key]: nextChecked } as Partial<TgCardsDraft>)
+                    }
+                  />
+                </div>
               );
             })}
+          </div>
+
+          <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800">
+            <SettingsSaveBar
+              isDirty={isDirty}
+              isSaving={saveMut.isPending}
+              saveSuccess={saveSuccess}
+              error={saveError}
+              onSave={() => saveMut.mutate(draft)}
+              disabled={!isDirty || settingsQuery.isLoading || settingsQuery.isError}
+            />
           </div>
         </>
       )}

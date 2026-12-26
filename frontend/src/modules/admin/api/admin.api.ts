@@ -57,6 +57,10 @@ export interface AiSettingsResponse {
   callPinsVisibility?: number;
   callPinsInputSource?: CallPinInputSource;
   callPinsAiProvider?: 'gemini' | 'openai';
+  callPinsMinDurationSec?: number;
+  callPinsAiModel?: string;
+  callPinsEffectiveAiModel?: string;
+  hasWebhookSecret?: boolean;
   transcriptionEnabled?: boolean;
   transcriptionVisibility?: number;
   transcriptionActivatedAt?: string | null;
@@ -81,12 +85,12 @@ export interface PatchAiSettingsDto {
   aiCompanyContext?: string;
   chatEnabled?: boolean;
   chatVisibility?: number;
-  chatAiModel?: string;
+  chatAiModel?: string | null;
   chatThinkingLevel?: string;
   chatSystemPrompt?: string | null;
   qcEnabled?: boolean;
   qcVisibility?: number;
-  qcAiModel?: string;
+  qcAiModel?: string | null;
   qcMinDurationSec?: number;
   qcMaxDurationSec?: number;
   qcSystemPrompt?: string | null;
@@ -101,7 +105,7 @@ export interface PatchAiSettingsDto {
   qcTreeLanguage?: 'ru' | 'uz';
   anomalyEnabled?: boolean;
   anomalyVisibility?: number;
-  anomalyAiModel?: string;
+  anomalyAiModel?: string | null;
   anomalyLossReasonFieldId?: string | null;
   anomalyIgnoredReasons?: string[];
   anomalySystemPrompt?: string | null;

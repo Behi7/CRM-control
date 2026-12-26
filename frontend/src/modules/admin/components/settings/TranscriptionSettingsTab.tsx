@@ -1,10 +1,16 @@
-import { Captions, Clock, GitBranch, RotateCcw } from 'lucide-react';
+import { Captions, Clock, ExternalLink, RotateCcw, Tags } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
+import {
+  ModelInputField,
+  PipelineToggleGrid,
+  ToggleSwitch,
+} from '@/shared/components/settings';
 import ModuleStatusCard from './ModuleStatusCard';
-import ToggleSwitch from './ToggleSwitch';
 import type { VisibilityLevel } from './types';
 
 export interface TranscriptionSettingsTabProps {
+  accountId: number;
+  onNavigate?: (path: string) => void;
   enabled: boolean;
   onToggleEnabled: () => void;
   visibility: VisibilityLevel;
@@ -43,7 +49,7 @@ const MODEL_SUGGESTIONS = [
   'gemini-transcribe-1',
   'gemini-3.8-flash',
   'gemini-3.5-transcribe',
-];
+] as const;
 
 export function parseCustomVocabulary(raw: string): string[] {
   const seen = new Set<string>();
@@ -76,6 +82,8 @@ function formatActivatedAt(iso: string | null, isUz: boolean): string {
 }
 
 export default function TranscriptionSettingsTab({
+  accountId,
+  onNavigate,
   enabled,
   onToggleEnabled,
   visibility,
@@ -106,16 +114,7 @@ export default function TranscriptionSettingsTab({
 }: TranscriptionSettingsTabProps) {
   const { t, lang } = useLanguage();
   const isUz = lang === 'uz';
-
   const vocabCount = parseCustomVocabulary(customVocabText).length;
-
-  const handleTogglePipeline = (pipeId: number, active: boolean) => {
-    if (active) {
-      onDisabledPipelineIdsChange(disabledPipelineIds.filter((id) => id !== pipeId));
-    } else if (!disabledPipelineIds.includes(pipeId)) {
-      onDisabledPipelineIdsChange([...disabledPipelineIds, pipeId]);
-    }
-  };
 
   const handleToggleLang = (code: string) => {
     if (languageCodes.includes(code)) {
@@ -140,6 +139,20 @@ export default function TranscriptionSettingsTab({
         disabledText={t('ai_status_disabled')}
         disabledNotice={t('ai_module_disabled_hint')}
       />
+
+      {onNavigate && (
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate(`/admin/transcription/${accountId}?modal=speech-tags`)}
+            className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Tags size={13} className="text-indigo-600 dark:text-indigo-400" />
+            <span>{t('settings_open_speech_tags')}</span>
+            <ExternalLink size={12} className="text-slate-400" />
+          </button>
+        </div>
+      )}
 
       {/* Start point readout */}
       <div className="ui-card p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
@@ -183,50 +196,36 @@ export default function TranscriptionSettingsTab({
 
       {/* Models, Mode & Languages */}
       <div className="ui-card p-5 space-y-4">
-        <datalist id="transcription-model-suggestions">
-          {MODEL_SUGGESTIONS.map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
-
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isUz ? 'Asosiy model' : 'Основная модель'}
-            </label>
-            <input
-              type="text"
-              list="transcription-model-suggestions"
-              value={model}
-              onChange={(e) => onModelChange(e.target.value)}
-              placeholder="gemini-transcribe-1"
-              className="ui-control w-full px-3 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-            />
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-              {isUz
+          <ModelInputField
+            value={model}
+            onChange={onModelChange}
+            label={isUz ? 'Asosiy model' : 'Основная модель'}
+            placeholder="gemini-transcribe-1"
+            suggestions={MODEL_SUGGESTIONS}
+            datalistId="transcription-model-suggestions"
+            inputClassName="text-xs"
+            helperText={
+              isUz
                 ? "Yangi qo'ng'iroqlar uchun avtomatik ishlatiladi."
-                : 'Используется автоматически для новых звонков.'}
-            </p>
-          </div>
+                : 'Используется автоматически для новых звонков.'
+            }
+          />
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {isUz ? 'Qayta transkripsiya / zaxira modeli' : 'Модель перетранскрипции / резерв'}
-            </label>
-            <input
-              type="text"
-              list="transcription-model-suggestions"
-              value={retranscribeModel}
-              onChange={(e) => onRetranscribeModelChange(e.target.value)}
-              placeholder="gemini-3.8-flash"
-              className="ui-control w-full px-3 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-            />
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-              {isUz
+          <ModelInputField
+            value={retranscribeModel}
+            onChange={onRetranscribeModelChange}
+            label={isUz ? 'Qayta transkripsiya / zaxira modeli' : 'Модель перетранскрипции / резерв'}
+            placeholder="gemini-3.8-flash"
+            suggestions={MODEL_SUGGESTIONS}
+            datalistId="transcription-model-suggestions"
+            inputClassName="text-xs"
+            helperText={
+              isUz
                 ? "Qo'ng'iroq kartasidagi qo'lda qayta ishlash va 503 xatosida avto-zaxira uchun."
-                : 'Для ручной кнопки в карточке звонка и авторезерва при 503.'}
-            </p>
-          </div>
+                : 'Для ручной кнопки в карточке звонка и авторезерва при 503.'
+            }
+          />
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -240,7 +239,7 @@ export default function TranscriptionSettingsTab({
               <option value="VERBATIM">VERBATIM (дословно)</option>
               <option value="SMART">SMART (умная очистка)</option>
             </select>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
               {isUz
                 ? "SMART parazit so'zlarni olib tashlaydi, lekin rollar va taymkodlarni o'chiradi. Qo'ng'iroqlar uchun VERBATIM yaxshiroq."
                 : 'SMART убирает слова-паразиты, но отключает роли и таймкоды. Для звонков лучше VERBATIM.'}
@@ -311,59 +310,19 @@ export default function TranscriptionSettingsTab({
         </div>
 
         {/* Pipeline exclusions */}
-        <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
-          <div>
-            <span className="font-semibold text-xs text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-              <GitBranch size={14} className="text-indigo-600 dark:text-indigo-400" />
-              {isUz ? 'Transkripsiya uchun voronkalar' : 'Воронки для транскрипции'}
-            </span>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {isUz
-                ? 'O‘chirilgan voronkalardagi qo‘ng‘iroqlar o‘tkazib yuboriladi.'
-                : 'Звонки по сделкам из отключённых воронок пропускаются.'}
-            </p>
-          </div>
-          {pipelines.length === 0 ? (
-            <p className="text-xs text-slate-400 italic">
-              {pipelinesLoading
-                ? isUz ? 'Voronkalar yuklanmoqda...' : 'Загрузка списка воронок...'
-                : isUz ? 'Voronkalar topilmadi' : 'Воронки не найдены'}
-            </p>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              {pipelines.map((pipe) => {
-                const isPipeActive = !disabledPipelineIds.includes(pipe.id);
-                return (
-                  <div
-                    key={pipe.id}
-                    className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border transition-colors ${
-                      isPipeActive
-                        ? 'bg-slate-50/70 dark:bg-slate-800/50 border-indigo-200/70 dark:border-indigo-900/40'
-                        : 'bg-slate-50/30 dark:bg-slate-900/40 border-slate-200/80 dark:border-slate-800 opacity-65'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                          isPipeActive ? 'bg-emerald-500' : 'bg-slate-400'
-                        }`}
-                      />
-                      <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                        {pipe.name}
-                      </span>
-                    </div>
-                    <ToggleSwitch
-                      size="sm"
-                      checked={isPipeActive}
-                      label={pipe.name}
-                      onChange={(checked) => handleTogglePipeline(pipe.id, checked)}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <PipelineToggleGrid
+          className="pt-4 border-t border-slate-200/80 dark:border-slate-800"
+          pipelines={pipelines}
+          disabledPipelineIds={disabledPipelineIds}
+          onDisabledPipelineIdsChange={onDisabledPipelineIdsChange}
+          loading={pipelinesLoading}
+          label={isUz ? 'Transkripsiya uchun voronkalar' : 'Воронки для транскрипции'}
+          description={
+            isUz
+              ? 'O‘chirilgan voronkalardagi qo‘ng‘iroqlar o‘tkazib yuboriladi.'
+              : 'Звонки по сделкам из отключённых воронок пропускаются.'
+          }
+        />
       </div>
 
       {/* Vocabulary */}

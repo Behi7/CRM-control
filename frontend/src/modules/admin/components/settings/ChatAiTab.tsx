@@ -1,5 +1,6 @@
 import { MessageSquare, RotateCcw } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
+import { ModelInputField } from '@/shared/components/settings';
 import ModuleStatusCard from './ModuleStatusCard';
 import {
   CHAT_MODEL_PRESETS,
@@ -55,51 +56,23 @@ export default function ChatAiTab({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         <div className="ui-card p-5 space-y-5">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {t('ai_chat_model_label')}
-            </label>
-            <input
-              type="text"
-              value={model}
-              onChange={(e) => onModelChange(e.target.value)}
-              placeholder={
-                baseModel
-                  ? `${isUz ? 'Asosiy sozlamalardan' : 'По умолчанию из общих'}: ${baseModel}`
-                  : 'gemini-3.8-flash'
-              }
-              className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-            />
-            <div className="mt-2.5 space-y-1.5">
-              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 block">
-                {t('ai_chat_model_presets_label')}
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {CHAT_MODEL_PRESETS.map((preset) => {
-                  const isActive = model.trim() === preset;
-                  return (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => onModelChange(preset)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-indigo-600 text-white border-indigo-600'
-                          : 'bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700/80 hover:bg-slate-50 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-2">
-              {isUz
+          <ModelInputField
+            value={model}
+            onChange={onModelChange}
+            label={t('ai_chat_model_label')}
+            placeholder={
+              baseModel
+                ? `${isUz ? 'Asosiy sozlamalardan' : 'По умолчанию из общих'}: ${baseModel}`
+                : 'gemini-3.8-flash'
+            }
+            presetPills={CHAT_MODEL_PRESETS}
+            presetsLabel={t('ai_chat_model_presets_label')}
+            helperText={
+              isUz
                 ? `Bo‘sh qoldirilsa, umumiy model (${baseModel || 'gemini-3.8-flash'}) ishlatiladi.`
-                : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-3.8-flash'}).`}
-            </p>
-          </div>
+                : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-3.8-flash'}).`
+            }
+          />
 
           <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { AlertCircle, CheckCircle2, EyeOff, Lock } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
-import ToggleSwitch from './ToggleSwitch';
+import { ToggleSwitch } from '@/shared/components/settings';
 import type { VisibilityLevel } from './types';
 
 interface ModuleStatusCardProps {

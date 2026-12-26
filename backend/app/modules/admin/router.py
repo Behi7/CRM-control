@@ -16,25 +16,28 @@ from app.core.database import get_db
 from app.core.security import (
     require_admin, hash_password, encrypt_token, decrypt_token
 )
+from app.core.jsonb_utils import merge_jsonb_column, parse_json_dict
 from app.core.openai_client import (
     normalize_ai_provider,
     normalize_openai_model,
     openai_test_connection,
 )
-from app.core.semantic_clusters import (
-    ALLOWED_PERIOD_DAYS,
-    normalize_tree_schedule,
-    parse_qc_tree_settings,
-)
-from app.core.module_access import parse_module_settings, parse_qc_settings
+from app.core.module_access import clamp_visibility, parse_module_settings, parse_qc_settings
 from app.modules.ai_chat.agent import normalize_thinking_level
-from app.modules.call_pins.router import (
-    _load_supported_custom_fields,
-    apply_call_pins_settings_update,
-)
 from app.modules.call_pins.service import ensure_webhook_secret, normalize_input_source
+from app.modules.call_pins.settings import (
+    build_call_pins_settings_patch,
+    load_supported_custom_fields,
+    serialize_call_pins_admin_fields,
+    strip_legacy_webhook_secret_atomic,
+)
+from app.modules.quality_control.settings import (
+    apply_qc_settings_update,
+    build_qc_tree_settings_patch,
+    serialize_qc_settings_admin_fields,
+)
 from app.modules.transcription.settings import (
-    apply_transcription_settings_update,
+    build_transcription_settings_patch,
     parse_transcription_settings,
     serialize_transcription_settings_fields,
 )
@@ -428,19 +431,18 @@ async def retry_backfill(account_id: int, db: AsyncSession = Depends(get_db)):
     acc.backfill_cursor = None
 
     # Атомарно сбрасываем курсоры синка и аномалий в anomaly_settings, не затирая чужие ключи
-    await db.execute(
-        text("""
-            UPDATE accounts
-            SET anomaly_settings = (
-                COALESCE(anomaly_settings, '{}'::jsonb)
-                - 'calls_backfill_done'
-                - 'calls_backfill_page'
-                - 'calls_backfill_last_first_id'
-                - 'last_tasks_synced_at'
-            ) || '{"last_anomaly_audited_at": null}'::jsonb
-            WHERE id = :account_id
-        """),
-        {"account_id": account_id},
+    await merge_jsonb_column(
+        db,
+        "accounts",
+        "anomaly_settings",
+        account_id,
+        patch={"last_anomaly_audited_at": None},
+        remove_keys=(
+            "calls_backfill_done",
+            "calls_backfill_page",
+            "calls_backfill_last_first_id",
+            "last_tasks_synced_at",
+        ),
     )
 
     # Сбрасываем курсор контроля качества
@@ -484,13 +486,12 @@ async def start_sync(account_id: int, db: AsyncSession = Depends(get_db)):
         qc.last_call_synced_at = now_utc
 
     # Фиксируем курсор аномалий атомарным JSONB merge, чтобы закрытые во время "Стоп" сделки не отправлялись на анализ
-    await db.execute(
-        text("""
-            UPDATE accounts
-            SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb)
-            WHERE id = :account_id
-        """),
-        {"patch": json.dumps({"last_anomaly_audited_at": now_utc.isoformat()}), "account_id": account_id},
+    await merge_jsonb_column(
+        db,
+        "accounts",
+        "anomaly_settings",
+        account_id,
+        patch={"last_anomaly_audited_at": now_utc.isoformat()},
     )
 
     await db.commit()
@@ -517,14 +518,7 @@ async def get_account_webhook(account_id: int, request: Request, db: AsyncSessio
             {"secret": candidate, "account_id": acc.id},
         )
     if had_legacy:
-        await db.execute(
-            text("""
-                UPDATE accounts
-                SET call_pins_settings = COALESCE(call_pins_settings, '{}'::jsonb) - 'webhook_secret'
-                WHERE id = :account_id
-            """),
-            {"account_id": acc.id},
-        )
+        await strip_legacy_webhook_secret_atomic(db, acc.id)
     if not had_col or had_legacy:
         await db.commit()
     secret = str(
@@ -546,7 +540,10 @@ async def regenerate_account_webhook(account_id: int, request: Request, db: Asyn
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
 
-    secret = ensure_webhook_secret(acc, force_regenerate=True)
+    secret = secrets.token_urlsafe(24)
+    acc.webhook_secret = secret
+    if "webhook_secret" in parse_json_dict(acc.call_pins_settings):
+        await strip_legacy_webhook_secret_atomic(db, acc.id)
     await db.commit()
 
     return {
@@ -756,18 +753,7 @@ async def register_account_webhook(account_id: int, request: Request, db: AsyncS
         raise HTTPException(status_code=502, detail=f"AmoCRM connection error: {exc}")
 
 
-@router.get("/accounts/{account_id}/ai-settings")
-async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
-    stmt = select(Account).where(Account.id == account_id)
-    res = await db.execute(stmt)
-    acc = res.scalar_one_or_none()
-    if not acc:
-        raise HTTPException(status_code=404, detail="Account not found")
-
-    qc_stmt = select(QcSettings).where(QcSettings.account_id == account_id)
-    qc = (await db.execute(qc_stmt)).scalar_one_or_none()
-
-    # Load custom field definitions for this account (non-archived)
+async def _load_custom_fields_for_admin(db: AsyncSession, account_id: int) -> list[dict[str, Any]]:
     cf_stmt = (
         select(CustomFieldDefinition)
         .where(
@@ -777,7 +763,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         .order_by(CustomFieldDefinition.sort_order.asc(), CustomFieldDefinition.name.asc())
     )
     cfs = (await db.execute(cf_stmt)).scalars().all()
-    custom_fields = [
+    return [
         {
             "id": cf.external_id,
             "name": cf.name,
@@ -788,21 +774,27 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         for cf in cfs
     ]
 
-    anomaly_cfg = acc.anomaly_settings or {}
-    chat_cfg = acc.chat_settings or {}
-    pred_cfg = acc.predictions_settings or {}
-    nodes_cfg = acc.crm_nodes_settings or {}
-    tg_cfg = acc.telegram_bots_settings or {}
-    pins_cfg = acc.call_pins_settings or {}
+
+def _serialize_ai_settings_response(
+    acc: Account,
+    qc: Optional[QcSettings],
+    custom_fields: list[dict[str, Any]],
+) -> dict[str, Any]:
+    anomaly_cfg = parse_json_dict(acc.anomaly_settings)
+    chat_cfg = parse_json_dict(acc.chat_settings)
+    pred_cfg = parse_json_dict(acc.predictions_settings)
+    nodes_cfg = parse_json_dict(acc.crm_nodes_settings)
+    tg_cfg = parse_json_dict(acc.telegram_bots_settings)
+    pins_cfg = parse_json_dict(acc.call_pins_settings)
 
     chat_enabled, chat_vis = parse_module_settings(chat_cfg)
-    qc_enabled, qc_vis = parse_qc_settings(qc)
     anom_enabled, anom_vis = parse_module_settings(anomaly_cfg)
     pred_enabled, pred_vis = parse_module_settings(pred_cfg)
     nodes_enabled, nodes_vis = parse_module_settings(nodes_cfg)
     tg_enabled, tg_vis = parse_module_settings(tg_cfg)
-    pins_enabled, pins_vis = parse_module_settings(pins_cfg)
-    tree_cfg = parse_qc_tree_settings(qc)
+    has_webhook_secret = bool(
+        str(acc.webhook_secret or pins_cfg.get("webhook_secret") or "").strip()
+    )
 
     return {
         "accountId": acc.id,
@@ -816,22 +808,7 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "chatAiModel": chat_cfg.get("ai_model") or "",
         "chatThinkingLevel": normalize_thinking_level(chat_cfg.get("thinking_level")),
         "chatSystemPrompt": chat_cfg.get("system_prompt"),
-        "qcEnabled": qc_enabled,
-        "qcVisibility": qc_vis,
-        "qcAiModel": qc.ai_model or "" if qc else "",
-        "qcAiProvider": normalize_ai_provider(qc.ai_provider if qc else "gemini"),
-        "qcMinDurationSec": qc.min_duration_sec if qc else 20,
-        "qcMaxDurationSec": qc.max_duration_sec if qc else 600,
-        "qcSystemPrompt": qc.system_prompt if qc else None,
-        "qcDisabledPipelineIds": qc.disabled_pipeline_ids if (qc and qc.disabled_pipeline_ids is not None) else [],
-        "qcInputSource": (qc.input_source or "audio") if qc else "audio",
-        "qcTreeEnabled": tree_cfg["is_enabled"],
-        "qcTreeAiProvider": tree_cfg["ai_provider"],
-        "qcTreeAiModel": tree_cfg["ai_model"] or "",
-        "qcTreePeriodDays": tree_cfg["period_days"],
-        "qcTreeSchedule": tree_cfg["schedule"],
-        "qcTreeLanguage": tree_cfg["language"],
-        "qcTreeLastRunAt": tree_cfg["last_run_at"],
+        **serialize_qc_settings_admin_fields(qc),
         "anomalyEnabled": anom_enabled,
         "anomalyVisibility": anom_vis,
         "anomalyAiModel": anomaly_cfg.get("ai_model") or "",
@@ -844,13 +821,29 @@ async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
         "crmNodesVisibility": nodes_vis,
         "telegramBotsEnabled": tg_enabled,
         "telegramBotsVisibility": tg_vis,
-        "callPinsEnabled": pins_enabled,
-        "callPinsVisibility": pins_vis,
-        "callPinsInputSource": normalize_input_source(pins_cfg.get("input_source")),
-        "callPinsAiProvider": normalize_ai_provider(pins_cfg.get("ai_provider")),
+        **serialize_call_pins_admin_fields(
+            pins_cfg,
+            account_ai_model=acc.ai_model,
+            has_webhook_secret=has_webhook_secret,
+        ),
         **serialize_transcription_settings_fields(acc.transcription_settings),
         "customFields": custom_fields,
     }
+
+
+@router.get("/accounts/{account_id}/ai-settings")
+async def get_ai_settings(account_id: int, db: AsyncSession = Depends(get_db)):
+    stmt = select(Account).where(Account.id == account_id)
+    res = await db.execute(stmt)
+    acc = res.scalar_one_or_none()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    qc_stmt = select(QcSettings).where(QcSettings.account_id == account_id)
+    qc = (await db.execute(qc_stmt)).scalar_one_or_none()
+    custom_fields = await _load_custom_fields_for_admin(db, account_id)
+    return _serialize_ai_settings_response(acc, qc, custom_fields)
+
 
 @router.patch("/accounts/{account_id}/ai-settings")
 async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: AsyncSession = Depends(get_db)):
@@ -873,25 +866,27 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
 
     now_utc = datetime.now(timezone.utc)
 
-    # Chat settings
-    cur_chat = dict(acc.chat_settings or {})
+    # Chat settings patch
+    cur_chat = parse_json_dict(acc.chat_settings)
+    chat_patch: Dict[str, Any] = {}
     if dto.chatEnabled is not None:
         if dto.chatEnabled and not cur_chat.get("is_enabled", False):
-            cur_chat["started_at"] = now_utc.isoformat()
-        cur_chat["is_enabled"] = dto.chatEnabled
+            chat_patch["started_at"] = now_utc.isoformat()
+        chat_patch["is_enabled"] = dto.chatEnabled
     if dto.chatVisibility is not None:
-        cur_chat["visibility_level"] = max(1, min(3, dto.chatVisibility))
+        chat_patch["visibility_level"] = clamp_visibility(
+            dto.chatVisibility,
+            bool(dto.chatEnabled if dto.chatEnabled is not None else cur_chat.get("is_enabled", False)),
+        )
     if dto.chatAiModel is not None:
-        cur_chat["ai_model"] = dto.chatAiModel.strip() or None
+        chat_patch["ai_model"] = dto.chatAiModel.strip() or None
     if dto.chatThinkingLevel is not None:
-        cur_chat["thinking_level"] = normalize_thinking_level(dto.chatThinkingLevel)
+        chat_patch["thinking_level"] = normalize_thinking_level(dto.chatThinkingLevel)
     if dto.chatSystemPrompt is not None:
-        cur_chat["system_prompt"] = dto.chatSystemPrompt.strip() or None
-    acc.chat_settings = cur_chat
-    flag_modified(acc, "chat_settings")
+        chat_patch["system_prompt"] = dto.chatSystemPrompt.strip() or None
 
-    # Anomaly Deals settings (atomic JSONB merge to avoid clobbering concurrent crm_sync/anomaly_deals keys)
-    cur_anomaly = acc.anomaly_settings or {}
+    # Anomaly Deals settings patch
+    cur_anomaly = parse_json_dict(acc.anomaly_settings)
     anomaly_patch: Dict[str, Any] = {}
     if dto.anomalyEnabled is not None:
         if dto.anomalyEnabled and not cur_anomaly.get("is_enabled", False):
@@ -900,7 +895,10 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
             anomaly_patch["started_at"] = now_utc.isoformat()
         anomaly_patch["is_enabled"] = dto.anomalyEnabled
     if dto.anomalyVisibility is not None:
-        anomaly_patch["visibility_level"] = max(1, min(3, dto.anomalyVisibility))
+        anomaly_patch["visibility_level"] = clamp_visibility(
+            dto.anomalyVisibility,
+            bool(dto.anomalyEnabled if dto.anomalyEnabled is not None else cur_anomaly.get("is_enabled", False)),
+        )
     if dto.anomalyAiModel is not None:
         anomaly_patch["ai_model"] = dto.anomalyAiModel.strip() or None
     if dto.anomalyLossReasonFieldId is not None:
@@ -909,222 +907,90 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         anomaly_patch["ignored_reasons"] = dto.anomalyIgnoredReasons
     if dto.anomalySystemPrompt is not None:
         anomaly_patch["system_prompt"] = dto.anomalySystemPrompt.strip() if dto.anomalySystemPrompt else None
-    if anomaly_patch:
-        await db.execute(
-            text("""
-                UPDATE accounts
-                SET anomaly_settings = COALESCE(anomaly_settings, '{}'::jsonb) || CAST(:patch AS jsonb)
-                WHERE id = :account_id
-            """),
-            {"patch": json.dumps(anomaly_patch), "account_id": account_id},
+
+    # Predictions, CRM Nodes, Telegram Bots settings patches
+    cur_predictions = parse_json_dict(acc.predictions_settings)
+    predictions_patch: Dict[str, Any] = {}
+    if dto.predictionsEnabled is not None:
+        predictions_patch["is_enabled"] = dto.predictionsEnabled
+    if dto.predictionsVisibility is not None:
+        predictions_patch["visibility_level"] = clamp_visibility(
+            dto.predictionsVisibility,
+            bool(dto.predictionsEnabled if dto.predictionsEnabled is not None else cur_predictions.get("is_enabled", False)),
         )
 
-    # QC Settings
-    qc_stmt = select(QcSettings).where(QcSettings.account_id == account_id)
-    qc = (await db.execute(qc_stmt)).scalar_one_or_none()
-    if not qc:
-        qc = QcSettings(account_id=account_id)
-        db.add(qc)
+    cur_crm_nodes = parse_json_dict(acc.crm_nodes_settings)
+    crm_nodes_patch: Dict[str, Any] = {}
+    if dto.crmNodesEnabled is not None:
+        crm_nodes_patch["is_enabled"] = dto.crmNodesEnabled
+    if dto.crmNodesVisibility is not None:
+        crm_nodes_patch["visibility_level"] = clamp_visibility(
+            dto.crmNodesVisibility,
+            bool(dto.crmNodesEnabled if dto.crmNodesEnabled is not None else cur_crm_nodes.get("is_enabled", False)),
+        )
 
-    if dto.qcEnabled is not None:
-        if dto.qcEnabled:
-            if not qc.is_enabled or qc.activated_at is None:
-                # Чистый старт: фиксируем точку отсчета на текущем времени (не трогаем глобальный курсор crm_sync)
-                qc.activated_at = now_utc
-                # Старые звонки в очереди со статусом pending (накопившиеся до включения) переводим в skipped
-                await db.execute(
-                    update(QcCallEvaluation)
-                    .where(
-                        QcCallEvaluation.account_id == account_id,
-                        QcCallEvaluation.status == "pending",
-                        QcCallEvaluation.call_date < now_utc
-                    )
-                    .values(
-                        status="skipped_qc_disabled",
-                        skip_reason="Звонок совершен до активации контроля качества"
-                    )
-                )
-        elif not dto.qcEnabled and qc.is_enabled:
-            # Остановка: все текущие pending звонки переводим в skipped_qc_disabled, чтобы очистить очередь воркера
-            await db.execute(
-                update(QcCallEvaluation)
-                .where(
-                    QcCallEvaluation.account_id == account_id,
-                    QcCallEvaluation.status == "pending"
-                )
-                .values(
-                    status="skipped_qc_disabled",
-                    skip_reason="Контроль качества остановлен администратором"
-                )
-            )
-        qc.is_enabled = dto.qcEnabled
-    if dto.qcVisibility is not None:
-        qc.visibility_level = max(1, min(3, dto.qcVisibility))
-    if dto.qcAiModel is not None:
-        qc.ai_model = dto.qcAiModel.strip() or None
-    if dto.qcMinDurationSec is not None:
-        qc.min_duration_sec = max(5, dto.qcMinDurationSec)
-    if dto.qcMaxDurationSec is not None:
-        qc.max_duration_sec = max((qc.min_duration_sec or 20) + 10, dto.qcMaxDurationSec)
-    if dto.qcSystemPrompt is not None:
-        qc.system_prompt = dto.qcSystemPrompt.strip() if dto.qcSystemPrompt else None
-    if dto.qcDisabledPipelineIds is not None:
-        qc.disabled_pipeline_ids = dto.qcDisabledPipelineIds
+    cur_tg = parse_json_dict(acc.telegram_bots_settings)
+    tg_patch: Dict[str, Any] = {}
+    if dto.telegramBotsEnabled is not None:
+        tg_patch["is_enabled"] = dto.telegramBotsEnabled
+    if dto.telegramBotsVisibility is not None:
+        tg_patch["visibility_level"] = clamp_visibility(
+            dto.telegramBotsVisibility,
+            bool(dto.telegramBotsEnabled if dto.telegramBotsEnabled is not None else cur_tg.get("is_enabled", False)),
+        )
+
+    tr_settings_cur = parse_transcription_settings(acc.transcription_settings)
     tr_enabled_after = (
         dto.transcriptionEnabled
         if dto.transcriptionEnabled is not None
-        else bool((acc.transcription_settings or {}).get("is_enabled"))
-    )
-    if dto.qcInputSource is not None:
-        normalized_qc_input_source = dto.qcInputSource.strip().lower()
-        if normalized_qc_input_source not in ("audio", "transcript"):
-            raise HTTPException(
-                status_code=400,
-                detail="qcInputSource must be 'audio' or 'transcript'",
-            )
-        if normalized_qc_input_source == "transcript" and not tr_enabled_after:
-            raise HTTPException(
-                status_code=400,
-                detail="Transcription module must be enabled before switching input_source to 'transcript'",
-            )
-        qc.input_source = normalized_qc_input_source
-
-    effective_qc_input_source = (qc.input_source or "audio").strip().lower()
-    if dto.qcAiProvider is not None:
-        normalized_qc_provider = dto.qcAiProvider.strip().lower()
-        if normalized_qc_provider not in ("gemini", "openai"):
-            raise HTTPException(
-                status_code=400,
-                detail="qcAiProvider must be 'gemini' or 'openai'",
-            )
-        if normalized_qc_provider == "openai":
-            if effective_qc_input_source != "transcript":
-                raise HTTPException(
-                    status_code=400,
-                    detail="OpenAI (GPT) provider is supported only in 'transcript' mode",
-                )
-            if not acc.openai_encrypted_token:
-                raise HTTPException(
-                    status_code=400,
-                    detail="OpenAI API key must be configured first",
-                )
-        qc.ai_provider = normalized_qc_provider
-    elif dto.qcInputSource is not None and effective_qc_input_source == "audio":
-        qc.ai_provider = "gemini"
-
-    cur_tree = dict(qc.tree_settings) if isinstance(qc.tree_settings, dict) else {}
-    tree_changed = False
-    if dto.qcTreeEnabled is not None:
-        cur_tree["is_enabled"] = bool(dto.qcTreeEnabled)
-        tree_changed = True
-    if dto.qcTreeAiProvider is not None:
-        normalized_tree_provider = dto.qcTreeAiProvider.strip().lower()
-        if normalized_tree_provider not in ("gemini", "openai"):
-            raise HTTPException(
-                status_code=400,
-                detail="qcTreeAiProvider must be 'gemini' or 'openai'",
-            )
-        if normalized_tree_provider == "openai" and not acc.openai_encrypted_token:
-            raise HTTPException(
-                status_code=400,
-                detail="OpenAI API key must be configured first",
-            )
-        cur_tree["ai_provider"] = normalized_tree_provider
-        tree_changed = True
-    if dto.qcTreeAiModel is not None:
-        cur_tree["ai_model"] = dto.qcTreeAiModel.strip() or None
-        tree_changed = True
-    if dto.qcTreePeriodDays is not None:
-        if dto.qcTreePeriodDays not in ALLOWED_PERIOD_DAYS:
-            raise HTTPException(
-                status_code=400,
-                detail="qcTreePeriodDays must be one of 7, 30, 90",
-            )
-        cur_tree["period_days"] = int(dto.qcTreePeriodDays)
-        tree_changed = True
-    if dto.qcTreeSchedule is not None:
-        normalized_tree_schedule = normalize_tree_schedule(dto.qcTreeSchedule)
-        if normalized_tree_schedule is None:
-            raise HTTPException(
-                status_code=400,
-                detail="qcTreeSchedule must be one of 'manual', '1d', '7d', '30d'",
-            )
-        cur_tree["schedule"] = normalized_tree_schedule
-        tree_changed = True
-    if dto.qcTreeLanguage is not None:
-        normalized_tree_lang = dto.qcTreeLanguage.strip().lower()
-        if normalized_tree_lang not in ("ru", "uz"):
-            raise HTTPException(
-                status_code=400,
-                detail="qcTreeLanguage must be 'ru' or 'uz'",
-            )
-        cur_tree["language"] = normalized_tree_lang
-        tree_changed = True
-    if tree_changed:
-        qc.tree_settings = cur_tree
-        flag_modified(qc, "tree_settings")
-
-    normalized_pins_input_source: Optional[str] = None
-    if dto.callPinsInputSource is not None:
-        normalized_pins_input_source = dto.callPinsInputSource.strip().lower()
-        if normalized_pins_input_source not in ("audio", "transcript"):
-            raise HTTPException(
-                status_code=400,
-                detail="callPinsInputSource must be 'audio' or 'transcript'",
-            )
-        if normalized_pins_input_source == "transcript" and not tr_enabled_after:
-            raise HTTPException(
-                status_code=400,
-                detail="Transcription module must be enabled before switching input_source to 'transcript'",
-            )
-
-    effective_pins_input_source = (
-        normalized_pins_input_source
-        if normalized_pins_input_source is not None
-        else str((acc.call_pins_settings or {}).get("input_source") or "audio").strip().lower()
+        else tr_settings_cur["is_enabled"]
     )
 
-    if dto.transcriptionEnabled is False:
-        deps: list[str] = []
-        if (qc.input_source or "audio").strip().lower() == "transcript":
-            deps.append("quality_control")
-        if effective_pins_input_source == "transcript":
-            deps.append("call_pins")
-        if deps:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Switch module input_source back to 'audio' before disabling transcription: {', '.join(deps)}",
-            )
+    # Validate QC semantic tree patch before any DB mutations
+    tree_patch = build_qc_tree_settings_patch(
+        has_openai_token=bool(acc.openai_encrypted_token),
+        tree_enabled=dto.qcTreeEnabled,
+        tree_ai_provider=dto.qcTreeAiProvider,
+        tree_ai_model=dto.qcTreeAiModel,
+        tree_period_days=dto.qcTreePeriodDays,
+        tree_schedule=dto.qcTreeSchedule,
+        tree_language=dto.qcTreeLanguage,
+    )
 
-    # Predictions settings
-    cur_predictions = dict(acc.predictions_settings or {})
-    if dto.predictionsEnabled is not None:
-        cur_predictions["is_enabled"] = dto.predictionsEnabled
-    if dto.predictionsVisibility is not None:
-        cur_predictions["visibility_level"] = max(1, min(3, dto.predictionsVisibility))
-    acc.predictions_settings = cur_predictions
-    flag_modified(acc, "predictions_settings")
+    # Validate Call Pins patch before any DB mutations
+    valid_cf_map = None
+    if dto.callPinsLeadFieldsConfig is not None:
+        cfs = await load_supported_custom_fields(db, account_id)
+        valid_cf_map = {int(cf.external_id): cf for cf in cfs}
 
-    # CRM Nodes settings
-    cur_crm_nodes = dict(acc.crm_nodes_settings or {})
-    if dto.crmNodesEnabled is not None:
-        cur_crm_nodes["is_enabled"] = dto.crmNodesEnabled
-    if dto.crmNodesVisibility is not None:
-        cur_crm_nodes["visibility_level"] = max(1, min(3, dto.crmNodesVisibility))
-    acc.crm_nodes_settings = cur_crm_nodes
-    flag_modified(acc, "crm_nodes_settings")
+    pins_patch = build_call_pins_settings_patch(
+        acc.call_pins_settings,
+        has_openai_token=bool(acc.openai_encrypted_token),
+        transcription_enabled=bool(tr_enabled_after),
+        is_enabled=dto.callPinsEnabled,
+        visibility_level=dto.callPinsVisibility,
+        auto_post_to_crm=dto.callPinsAutoPostToCrm,
+        output_language=dto.callPinsOutputLanguage,
+        input_source=dto.callPinsInputSource,
+        ai_provider=dto.callPinsAiProvider,
+        ai_model=dto.callPinsAiModel,
+        min_duration_sec=dto.callPinsMinDurationSec,
+        disabled_pipeline_ids=dto.callPinsDisabledPipelineIds,
+        template_fields=dto.callPinsTemplateFields,
+        lead_fields_config=dto.callPinsLeadFieldsConfig,
+        valid_custom_fields_map=valid_cf_map,
+        system_prompt=dto.callPinsSystemPrompt,
+        now_utc=now_utc,
+    )
 
-    # Telegram Bots settings (preserve connect_code, format, language, include_*)
-    cur_tg = dict(acc.telegram_bots_settings or {})
-    if dto.telegramBotsEnabled is not None:
-        cur_tg["is_enabled"] = dto.telegramBotsEnabled
-    if dto.telegramBotsVisibility is not None:
-        cur_tg["visibility_level"] = max(1, min(3, dto.telegramBotsVisibility))
-    acc.telegram_bots_settings = cur_tg
-    flag_modified(acc, "telegram_bots_settings")
+    effective_pins_input_source = normalize_input_source(
+        pins_patch["input_source"]
+        if "input_source" in pins_patch
+        else parse_json_dict(acc.call_pins_settings).get("input_source")
+    )
 
-    apply_transcription_settings_update(
-        acc,
+    tr_patch = build_transcription_settings_patch(
+        acc.transcription_settings,
         is_enabled=dto.transcriptionEnabled,
         visibility_level=dto.transcriptionVisibility,
         reset_activated_at=dto.transcriptionResetActivatedAt,
@@ -1141,96 +1007,78 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         now_utc=now_utc,
     )
 
-    # Call Pins settings (preserve untouched keys such as template_fields, etc.)
-    valid_cf_map = None
-    if dto.callPinsLeadFieldsConfig is not None:
-        cfs = await _load_supported_custom_fields(db, account_id)
-        valid_cf_map = {int(cf.external_id): cf for cf in cfs}
+    # QC Settings (scalar ORM columns + flush before atomic tree_settings JSONB merge)
+    qc_stmt = select(QcSettings).where(QcSettings.account_id == account_id)
+    qc = (await db.execute(qc_stmt)).scalar_one_or_none()
+    if not qc:
+        qc = QcSettings(account_id=account_id)
+        db.add(qc)
+        await db.flush()
 
-    apply_call_pins_settings_update(
-        acc,
-        is_enabled=dto.callPinsEnabled,
-        visibility_level=dto.callPinsVisibility,
-        auto_post_to_crm=dto.callPinsAutoPostToCrm,
-        output_language=dto.callPinsOutputLanguage,
-        input_source=normalized_pins_input_source,
-        ai_provider=dto.callPinsAiProvider,
-        ai_model=dto.callPinsAiModel,
-        min_duration_sec=dto.callPinsMinDurationSec,
-        disabled_pipeline_ids=dto.callPinsDisabledPipelineIds,
-        template_fields=dto.callPinsTemplateFields,
-        lead_fields_config=dto.callPinsLeadFieldsConfig,
-        valid_custom_fields_map=valid_cf_map,
-        system_prompt=dto.callPinsSystemPrompt,
+    await apply_qc_settings_update(
+        db,
+        account_id,
+        qc,
+        account=acc,
+        is_enabled=dto.qcEnabled,
+        visibility_level=dto.qcVisibility,
+        ai_model=dto.qcAiModel,
+        ai_provider=dto.qcAiProvider,
+        min_duration_sec=dto.qcMinDurationSec,
+        max_duration_sec=dto.qcMaxDurationSec,
+        system_prompt=dto.qcSystemPrompt,
+        disabled_pipeline_ids=dto.qcDisabledPipelineIds,
+        input_source=dto.qcInputSource,
+        transcription_enabled_override=tr_enabled_after,
+        skip_pending_on_disable=True,
+        field_prefix="qc",
         now_utc=now_utc,
+    )
+
+    if dto.transcriptionEnabled is False:
+        deps: list[str] = []
+        if normalize_input_source(qc.input_source) == "transcript":
+            deps.append("quality_control")
+        if effective_pins_input_source == "transcript":
+            deps.append("call_pins")
+        if deps:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Switch module input_source back to 'audio' before disabling transcription: {', '.join(deps)}",
+            )
+
+    if dto.callPinsEnabled and not str(acc.webhook_secret or "").strip():
+        acc.webhook_secret = secrets.token_urlsafe(24)
+    pins_remove_keys = (
+        ("webhook_secret",)
+        if str(acc.webhook_secret or "").strip()
+        and "webhook_secret" in parse_json_dict(acc.call_pins_settings)
+        else ()
+    )
+
+    # Persist all JSONB module settings atomically without ORM attribute clobbering
+    await merge_jsonb_column(db, "accounts", "chat_settings", account_id, chat_patch)
+    await merge_jsonb_column(db, "accounts", "anomaly_settings", account_id, anomaly_patch)
+    await merge_jsonb_column(db, "qc_settings", "tree_settings", account_id, tree_patch)
+    await merge_jsonb_column(db, "accounts", "predictions_settings", account_id, predictions_patch)
+    await merge_jsonb_column(db, "accounts", "crm_nodes_settings", account_id, crm_nodes_patch)
+    await merge_jsonb_column(db, "accounts", "telegram_bots_settings", account_id, tg_patch)
+    await merge_jsonb_column(db, "accounts", "transcription_settings", account_id, tr_patch)
+    await merge_jsonb_column(
+        db,
+        "accounts",
+        "call_pins_settings",
+        account_id,
+        pins_patch,
+        remove_keys=pins_remove_keys,
     )
 
     await db.commit()
     await db.refresh(acc)
     await db.refresh(qc)
 
-    anomaly_cfg = acc.anomaly_settings or {}
-    chat_cfg = acc.chat_settings or {}
-    pred_cfg = acc.predictions_settings or {}
-    nodes_cfg = acc.crm_nodes_settings or {}
-    tg_cfg = acc.telegram_bots_settings or {}
-    pins_cfg = acc.call_pins_settings or {}
-
-    chat_enabled, chat_vis = parse_module_settings(chat_cfg)
-    qc_enabled, qc_vis = parse_qc_settings(qc)
-    anom_enabled, anom_vis = parse_module_settings(anomaly_cfg)
-    pred_enabled, pred_vis = parse_module_settings(pred_cfg)
-    nodes_enabled, nodes_vis = parse_module_settings(nodes_cfg)
-    tg_enabled, tg_vis = parse_module_settings(tg_cfg)
-    pins_enabled, pins_vis = parse_module_settings(pins_cfg)
-    tree_cfg = parse_qc_tree_settings(qc)
-
-    return {
-        "accountId": acc.id,
-        "aiEnabled": acc.ai_enabled,
-        "aiModel": acc.ai_model or "gemini-2.5-flash",
-        "hasToken": bool(acc.ai_encrypted_token),
-        "hasOpenaiToken": bool(acc.openai_encrypted_token),
-        "aiCompanyContext": acc.ai_company_context or "",
-        "chatEnabled": chat_enabled,
-        "chatVisibility": chat_vis,
-        "chatAiModel": chat_cfg.get("ai_model") or "",
-        "chatThinkingLevel": normalize_thinking_level(chat_cfg.get("thinking_level")),
-        "chatSystemPrompt": chat_cfg.get("system_prompt"),
-        "qcEnabled": qc_enabled,
-        "qcVisibility": qc_vis,
-        "qcAiModel": qc.ai_model or "",
-        "qcAiProvider": normalize_ai_provider(qc.ai_provider),
-        "qcMinDurationSec": qc.min_duration_sec,
-        "qcMaxDurationSec": qc.max_duration_sec,
-        "qcSystemPrompt": qc.system_prompt,
-        "qcDisabledPipelineIds": qc.disabled_pipeline_ids or [],
-        "qcInputSource": qc.input_source or "audio",
-        "qcTreeEnabled": tree_cfg["is_enabled"],
-        "qcTreeAiProvider": tree_cfg["ai_provider"],
-        "qcTreeAiModel": tree_cfg["ai_model"] or "",
-        "qcTreePeriodDays": tree_cfg["period_days"],
-        "qcTreeSchedule": tree_cfg["schedule"],
-        "qcTreeLanguage": tree_cfg["language"],
-        "qcTreeLastRunAt": tree_cfg["last_run_at"],
-        "anomalyEnabled": anom_enabled,
-        "anomalyVisibility": anom_vis,
-        "anomalyAiModel": anomaly_cfg.get("ai_model") or "",
-        "anomalyLossReasonFieldId": anomaly_cfg.get("loss_reason_field_id"),
-        "anomalyIgnoredReasons": anomaly_cfg.get("ignored_reasons", []),
-        "anomalySystemPrompt": anomaly_cfg.get("system_prompt"),
-        "predictionsEnabled": pred_enabled,
-        "predictionsVisibility": pred_vis,
-        "crmNodesEnabled": nodes_enabled,
-        "crmNodesVisibility": nodes_vis,
-        "telegramBotsEnabled": tg_enabled,
-        "telegramBotsVisibility": tg_vis,
-        "callPinsEnabled": pins_enabled,
-        "callPinsVisibility": pins_vis,
-        "callPinsInputSource": normalize_input_source(pins_cfg.get("input_source")),
-        "callPinsAiProvider": normalize_ai_provider(pins_cfg.get("ai_provider")),
-        **serialize_transcription_settings_fields(acc.transcription_settings),
-    }
+    custom_fields = await _load_custom_fields_for_admin(db, account_id)
+    return _serialize_ai_settings_response(acc, qc, custom_fields)
 
 @router.get("/notifications")
 async def list_notifications(unreadOnly: Optional[str] = Query(default=None), db: AsyncSession = Depends(get_db)):

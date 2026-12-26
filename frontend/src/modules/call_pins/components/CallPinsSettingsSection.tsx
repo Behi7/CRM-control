@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
-  Check,
+  CheckCircle2,
   FileText,
   Globe,
   Info,
@@ -13,11 +13,16 @@ import {
   Sparkles,
   Trash2,
   Wand2,
+  Webhook,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
-import ToggleSwitch from '../../../components/ai_settings/ToggleSwitch';
-import AiProviderToggle, { type AiProvider } from '../../../components/ai_settings/AiProviderToggle';
-import InputSourceToggle from '../../../components/ai_settings/InputSourceToggle';
+import {
+  ToggleSwitch,
+  AiProviderToggle,
+  InputSourceToggle,
+  PipelineToggleGrid,
+  type AiProvider,
+} from '../../../shared/components/settings';
 import type {
   CallPinAvailableLeadField,
   CallPinInputSource,
@@ -119,8 +124,8 @@ interface CallPinsSettingsSectionProps {
   onAiProviderChange?: (value: AiProvider) => void;
   hasOpenaiKey?: boolean;
   effectiveAiModel?: string;
-  webhookUrl?: string | null;
   hasWebhookSecret?: boolean;
+  onOpenWebhook?: () => void;
   onOpenModuleSettings?: () => void;
   isLoading?: boolean;
   isError?: boolean;
@@ -154,13 +159,13 @@ export default function CallPinsSettingsSection({
   onAiProviderChange,
   hasOpenaiKey = false,
   effectiveAiModel = '',
-  webhookUrl,
   hasWebhookSecret,
+  onOpenWebhook,
   onOpenModuleSettings,
   isLoading = false,
   isError = false,
 }: CallPinsSettingsSectionProps) {
-  const { lang } = useLanguage();
+  const { lang, t } = useLanguage();
   const [searchParams, setSearchParams] = useSearchParams();
   const isUz = lang === 'uz';
   const noteLang = resolveCallPinTargetLang(outputLanguage, lang);
@@ -328,15 +333,6 @@ export default function CallPinsSettingsSection({
         onTemplateFieldsChange?.(remapped);
       }
     }
-  };
-
-  const handleTogglePipeline = (pipeId: number) => {
-    if (!onDisabledPipelineIdsChange) return;
-    const isDisabled = disabledPipelineIds.includes(pipeId);
-    const next = isDisabled
-      ? disabledPipelineIds.filter((id) => id !== pipeId)
-      : [...disabledPipelineIds, pipeId];
-    onDisabledPipelineIdsChange(next);
   };
 
   const handleApplyPreset = (preset: CallPinPreset) => {
@@ -562,29 +558,41 @@ export default function CallPinsSettingsSection({
           </div>
         )}
 
-        {webhookUrl && (
-          <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+        {(typeof hasWebhookSecret === 'boolean' || onOpenWebhook) && (
+          <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-medium text-slate-700 dark:text-slate-300">
                 {isUz ? 'AmoCRM vebxuk (Fast Bridge)' : 'Вебхук AmoCRM (Fast Bridge)'}
               </span>
-              {typeof hasWebhookSecret === 'boolean' && (
-                <span
-                  className={`px-2 py-0.5 rounded-full text-xs font-medium border ${
-                    hasWebhookSecret
-                      ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/70'
-                      : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 border-slate-200/80 dark:border-slate-700'
-                  }`}
-                >
+              <span
+                className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                  hasWebhookSecret
+                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/70'
+                    : 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/70'
+                }`}
+              >
+                {hasWebhookSecret ? (
+                  <CheckCircle2 size={12} className="shrink-0" />
+                ) : (
+                  <Webhook size={12} className="shrink-0" />
+                )}
+                <span>
                   {hasWebhookSecret
-                    ? isUz ? 'Maxfiy kalit faol' : 'Секрет настроен'
-                    : isUz ? 'Kalit yo‘q' : 'Без секрета'}
+                    ? t('settings_webhook_configured')
+                    : t('settings_webhook_missing')}
                 </span>
-              )}
+              </span>
             </div>
-            <div className="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 text-xs font-mono text-slate-600 dark:text-slate-300 truncate">
-              {webhookUrl}
-            </div>
+            {onOpenWebhook && (
+              <button
+                type="button"
+                onClick={onOpenWebhook}
+                className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-slate-50 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              >
+                <Webhook size={13} className="text-indigo-600 dark:text-indigo-400" />
+                <span>{t('settings_webhook_manage')}</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -612,7 +620,7 @@ export default function CallPinsSettingsSection({
         </div>
       )}
 
-      {mode === 'admin' && (
+      {mode === 'admin' && !onOpenWebhook && (
         <p className="text-xs text-slate-500 dark:text-slate-400 px-1">
           {isUz
             ? 'AmoCRM vebxuki (Fast Bridge) admin paneldagi akkaunt qatorida alohida sozlanadi.'
@@ -743,39 +751,23 @@ export default function CallPinsSettingsSection({
 
           {/* Card 2: Active pipelines */}
           {onDisabledPipelineIdsChange && pipelines.length > 0 && (
-            <div className="ui-card p-5 space-y-3">
-              <div>
-                <h4 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                  {isUz
+            <div className="ui-card p-5">
+              <PipelineToggleGrid
+                variant="chip"
+                pipelines={pipelines}
+                disabledPipelineIds={disabledPipelineIds}
+                onDisabledPipelineIdsChange={onDisabledPipelineIdsChange}
+                label={
+                  isUz
                     ? 'Modul ishlaydigan voronkalar'
-                    : 'Воронки, на которых работает модуль'}
-                </h4>
-                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-                  {isUz
+                    : 'Воронки, на которых работает модуль'
+                }
+                description={
+                  isUz
                     ? "AmoCRMdagi yangi voronkalar avtomatik yoqiladi. O'chirilgan voronkalar bo'yicha eslatmalar ham, bitim maydonlari ham yangilanmaydi."
-                    : 'Новые воронки в AmoCRM включаются автоматически. По выключенным воронкам не создаются примечания и не обновляются поля сделки.'}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {pipelines.map((pipe) => {
-                  const isActive = !disabledPipelineIds.includes(pipe.id);
-                  return (
-                    <button
-                      key={pipe.id}
-                      type="button"
-                      onClick={() => handleTogglePipeline(pipe.id)}
-                      className={`h-8 px-3 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border-indigo-200 dark:border-indigo-700/80 hover:bg-indigo-100 dark:hover:bg-indigo-500/25'
-                          : 'bg-slate-50 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 border-slate-200/80 dark:border-slate-700/60 hover:text-slate-700 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      {isActive && <Check size={13} className="shrink-0" />}
-                      <span>{pipe.name}</span>
-                    </button>
-                  );
-                })}
-              </div>
+                    : 'Новые воронки в AmoCRM включаются автоматически. По выключенным воронкам не создаются примечания и не обновляются поля сделки.'
+                }
+              />
             </div>
           )}
 

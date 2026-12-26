@@ -4,7 +4,7 @@ import type { InputSourceMode } from './InputSourceToggle';
 
 export type AiProvider = 'gemini' | 'openai';
 
-interface AiProviderToggleProps {
+export interface AiProviderToggleProps {
   value: AiProvider;
   onChange: (value: AiProvider) => void;
   inputSource: InputSourceMode;

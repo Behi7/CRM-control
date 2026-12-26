@@ -2,7 +2,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext';
 import { useLanguage } from './i18n/LanguageContext';
 import LoginPage from './pages/LoginPage';
-import AdminClientsPage from './pages/AdminClientsPage';
+import AdminClientsPage from './modules/admin/pages/AdminClientsPage';
 import AdminNotificationsPage from './pages/AdminNotificationsPage';
 import StageLeadsPage from './pages/StageLeadsPage';
 import LeadDetailPage from './pages/LeadDetailPage';

@@ -1,15 +1,30 @@
-import { FileCheck, GitBranch, Headphones, Info, Loader2, RotateCcw } from 'lucide-react';
+import {
+  ExternalLink,
+  FileCheck,
+  GitBranch,
+  Headphones,
+  Info,
+  Loader2,
+  RotateCcw,
+} from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
 import RulesSettingsTab from '@/modules/quality_control/components/RulesSettingsTab';
-import AiProviderToggle, { type AiProvider } from './AiProviderToggle';
-import InputSourceToggle, { type InputSourceMode } from './InputSourceToggle';
+import {
+  AiProviderToggle,
+  InputSourceToggle,
+  LiveSaveBadge,
+  ModelInputField,
+  PipelineToggleGrid,
+  type AiProvider,
+  type InputSourceMode,
+} from '@/shared/components/settings';
 import ModuleStatusCard from './ModuleStatusCard';
-import QcTreeSettingsSubTab, { type QcTreeSchedule } from './QcTreeSettingsSubTab';
-import ToggleSwitch from './ToggleSwitch';
-import { DEFAULT_QC_SYSTEM_PROMPT, type VisibilityLevel } from './types';
+import QcTreeSettingsSubTab from './QcTreeSettingsSubTab';
+import { DEFAULT_QC_SYSTEM_PROMPT, type QcTreeSchedule, type VisibilityLevel } from './types';
 
 interface QcSettingsTabProps {
   accountId: number;
+  onNavigate?: (path: string) => void;
   baseModel: string;
   subTab: 'settings' | 'rules' | 'tree';
   onSubTabChange: (tab: 'settings' | 'rules' | 'tree') => void;
@@ -51,6 +66,7 @@ interface QcSettingsTabProps {
 
 export default function QcSettingsTab({
   accountId,
+  onNavigate,
   baseModel,
   subTab,
   onSubTabChange,
@@ -99,14 +115,6 @@ export default function QcSettingsTab({
     }
   };
 
-  const handleTogglePipeline = (pipeId: number, active: boolean) => {
-    if (active) {
-      onDisabledPipelineIdsChange(disabledPipelineIds.filter((id) => id !== pipeId));
-    } else if (!disabledPipelineIds.includes(pipeId)) {
-      onDisabledPipelineIdsChange([...disabledPipelineIds, pipeId]);
-    }
-  };
-
   return (
     <div className="space-y-5">
       <ModuleStatusCard
@@ -122,43 +130,59 @@ export default function QcSettingsTab({
         disabledNotice={t('ai_module_disabled_hint')}
       />
 
-      <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
-        <button
-          type="button"
-          onClick={() => onSubTabChange('settings')}
-          className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-            subTab === 'settings'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <Headphones size={13} />
-          <span>{t('ai_qc_subtab_settings')}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSubTabChange('rules')}
-          className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-            subTab === 'rules'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <FileCheck size={13} />
-          <span>{t('ai_qc_subtab_rules')}</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => onSubTabChange('tree')}
-          className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
-            subTab === 'tree'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-          }`}
-        >
-          <GitBranch size={13} />
-          <span>{isUz ? 'Xatolar mavzulari' : 'Темы ошибок'}</span>
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg">
+          <button
+            type="button"
+            onClick={() => onSubTabChange('settings')}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
+              subTab === 'settings'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <Headphones size={13} />
+            <span>{t('ai_qc_subtab_settings')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSubTabChange('rules')}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
+              subTab === 'rules'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <FileCheck size={13} />
+            <span>{t('ai_qc_subtab_rules')}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onSubTabChange('tree')}
+            className={`inline-flex items-center gap-1.5 h-8 px-3.5 rounded-md text-xs font-medium transition-all cursor-pointer ${
+              subTab === 'tree'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <GitBranch size={13} />
+            <span>{isUz ? 'Xatolar mavzulari' : 'Темы ошибок'}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {subTab === 'rules' && <LiveSaveBadge />}
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate(`/admin/qc/${accountId}`)}
+              className="h-8 px-3 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-200 inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <span>{t('settings_open_qc_page')}</span>
+              <ExternalLink size={12} className="text-slate-400" />
+            </button>
+          )}
+        </div>
       </div>
 
       {subTab === 'settings' ? (
@@ -171,29 +195,24 @@ export default function QcSettingsTab({
               hasOpenaiKey={hasOpenaiKey}
             />
 
-            <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800">
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                {aiProvider === 'openai'
-                  ? isUz
-                    ? 'OpenAI modeli (ixtiyoriy)'
-                    : 'Модель OpenAI (необязательно)'
-                  : t('ai_qc_model_label')}
-              </label>
-              <input
-                type="text"
-                value={model}
-                onChange={(e) => onModelChange(e.target.value)}
-                placeholder={
-                  aiProvider === 'openai'
-                    ? 'gpt-6-luna'
-                    : baseModel
-                      ? `${isUz ? 'Asosiy sozlamalardan' : 'По умолчанию из общих'}: ${baseModel}`
-                      : 'gemini-2.5-flash'
-                }
-                className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-              />
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
-                {aiProvider === 'openai'
+            <ModelInputField
+              className="pt-4 border-t border-slate-200/80 dark:border-slate-800"
+              value={model}
+              onChange={onModelChange}
+              label={
+                aiProvider === 'openai'
+                  ? isUz ? 'OpenAI modeli (ixtiyoriy)' : 'Модель OpenAI (необязательно)'
+                  : t('ai_qc_model_label')
+              }
+              placeholder={
+                aiProvider === 'openai'
+                  ? 'gpt-6-luna'
+                  : baseModel
+                    ? `${isUz ? 'Asosiy sozlamalardan' : 'По умолчанию из общих'}: ${baseModel}`
+                    : 'gemini-2.5-flash'
+              }
+              helperText={
+                aiProvider === 'openai'
                   ? isUz
                     ? "Transkript matnini baholash uchun OpenAI modeli. Bo‘sh qoldirilsa, gpt-6-luna ishlatiladi."
                     : 'Модель OpenAI для оценки текста транскрипта. Если оставить пустым, используется gpt-6-luna.'
@@ -203,9 +222,9 @@ export default function QcSettingsTab({
                       : `Модель для оценки текста транскрипта (отдельно от модели транскрибации). Если пусто — используется базовая (${baseModel || 'gemini-2.5-flash'}).`
                     : isUz
                       ? `Bo‘sh qoldirilsa, umumiy model (${baseModel || 'gemini-2.5-flash'}) ishlatiladi.`
-                      : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-2.5-flash'}).`}
-              </p>
-            </div>
+                      : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-2.5-flash'}).`
+              }
+            />
 
             <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
               <InputSourceToggle
@@ -262,60 +281,19 @@ export default function QcSettingsTab({
                   </div>
                 </div>
 
-                <div className="pt-4 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
-                  <div>
-                    <span className="font-semibold text-xs text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
-                      <GitBranch size={14} className="text-indigo-600 dark:text-indigo-400" />
-                      {isUz ? "Qo'ng'iroqlar tahlili uchun voronkalar" : 'Воронки для анализа диалогов'}
-                    </span>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                      {isUz
-                        ? "Kerakli voronkalarni yoqing yoki o'chiring. O'chirilgan voronkalardagi qo'ng'iroqlar tahlil qilinmaydi."
-                        : 'Включайте или отключайте анализ звонков для конкретных воронок продаж. Звонки по сделкам из отключённых воронок пропускаются.'}
-                    </p>
-                  </div>
-
-                  {pipelines.length === 0 ? (
-                    <p className="text-xs text-slate-400 italic">
-                      {pipelinesLoading
-                        ? (isUz ? 'Voronkalar yuklanmoqda...' : 'Загрузка списка воронок...')
-                        : (isUz ? 'Voronkalar topilmadi' : 'Воронки не найдены')}
-                    </p>
-                  ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {pipelines.map((pipe) => {
-                        const isPipeActive = !disabledPipelineIds.includes(pipe.id);
-                        return (
-                          <div
-                            key={pipe.id}
-                            className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-lg border transition-colors ${
-                              isPipeActive
-                                ? 'bg-slate-50/70 dark:bg-slate-800/50 border-indigo-200/70 dark:border-indigo-900/40'
-                                : 'bg-slate-50/30 dark:bg-slate-900/40 border-slate-200/80 dark:border-slate-800 opacity-65'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                                  isPipeActive ? 'bg-emerald-500' : 'bg-slate-400'
-                                }`}
-                              />
-                              <span className="text-xs font-medium text-slate-800 dark:text-slate-200 truncate">
-                                {pipe.name}
-                              </span>
-                            </div>
-                            <ToggleSwitch
-                              size="sm"
-                              checked={isPipeActive}
-                              label={pipe.name}
-                              onChange={(checked) => handleTogglePipeline(pipe.id, checked)}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
+                <PipelineToggleGrid
+                  className="pt-4 border-t border-slate-200/80 dark:border-slate-800"
+                  pipelines={pipelines}
+                  disabledPipelineIds={disabledPipelineIds}
+                  onDisabledPipelineIdsChange={onDisabledPipelineIdsChange}
+                  loading={pipelinesLoading}
+                  label={isUz ? "Qo'ng'iroqlar tahlili uchun voronkalar" : 'Воронки для анализа диалогов'}
+                  description={
+                    isUz
+                      ? "Kerakli voronkalarni yoqing yoki o'chiring. O'chirilgan voronkalardagi qo'ng'iroqlar tahlil qilinmaydi."
+                      : 'Включайте или отключайте анализ звонков для конкретных воронок продаж. Звонки по сделкам из отключённых воронок пропускаются.'
+                  }
+                />
               </>
             )}
           </div>

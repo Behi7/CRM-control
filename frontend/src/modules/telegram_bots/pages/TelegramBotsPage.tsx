@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { Send, Clock, LayoutGrid, History } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
@@ -13,15 +12,31 @@ import DeliveryLogsSection from '../components/DeliveryLogsSection';
 
 type TgTab = 'schedules' | 'cards' | 'logs';
 
+function parseTgTab(value: string | null): TgTab {
+  if (value === 'cards' || value === 'logs' || value === 'schedules') return value;
+  return 'schedules';
+}
+
 export default function TelegramBotsPage() {
   const { lang } = useLanguage();
   const { role } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const params = useParams<{ accountId?: string }>();
   const storedAccountId = Number(localStorage.getItem('active_account_id')) || 1;
   const accountId = params.accountId ? parseInt(params.accountId, 10) : storedAccountId;
 
-  const [tab, setTab] = useState<TgTab>('schedules');
+  const tab = parseTgTab(searchParams.get('tab'));
+  const handleSelectTab = (nextTab: TgTab) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('tab', nextTab);
+        return next;
+      },
+      { replace: true }
+    );
+  };
 
   const accountsQuery = useQuery({
     queryKey: ['sidebar-accounts', role],
@@ -120,7 +135,7 @@ export default function TelegramBotsPage() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
+              onClick={() => handleSelectTab(item.id)}
               className={`px-3.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-all ${
                 tab === item.id
                   ? 'bg-white dark:bg-slate-900 text-sky-600 dark:text-sky-400 shadow-xs'

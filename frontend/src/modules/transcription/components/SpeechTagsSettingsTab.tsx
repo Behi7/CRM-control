@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import { LiveSaveBadge } from '../../../shared/components/settings';
 import {
   transcriptionApi,
   type SpeechTag,
@@ -359,7 +360,8 @@ export default function SpeechTagsSettingsTab({ accountId }: SpeechTagsSettingsT
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <LiveSaveBadge />
           <button
             type="button"
             disabled={retagMut.isPending}

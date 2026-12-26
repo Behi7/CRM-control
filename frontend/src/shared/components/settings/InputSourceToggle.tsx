@@ -3,7 +3,7 @@ import { useLanguage } from '@/i18n/LanguageContext';
 
 export type InputSourceMode = 'audio' | 'transcript';
 
-interface InputSourceToggleProps {
+export interface InputSourceToggleProps {
   value: InputSourceMode;
   onChange: (value: InputSourceMode) => void;
   transcriptionEnabled: boolean;

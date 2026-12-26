@@ -6,11 +6,10 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.database import get_db
-from app.core.module_access import parse_module_settings, require_module_access_async
-from app.core.openai_client import normalize_ai_provider
+from app.core.jsonb_utils import merge_jsonb_column, parse_json_dict
+from app.core.module_access import require_module_access_async
 from app.core.security import get_current_user
 from app.models import Account, CallPin, CustomFieldDefinition, Lead, LeadTag, QcCallEvaluation
 from app.modules.call_pins.schemas import (
@@ -28,20 +27,19 @@ from app.modules.call_pins.schemas import (
 )
 from app.modules.call_pins.service import (
     NICHE_PRESETS,
-    SUPPORTED_LEAD_CUSTOM_FIELD_TYPES,
-    VALID_LEAD_FIELD_POLICIES,
-    VALID_SYSTEM_LEAD_FIELDS,
     _get_effective_model,
-    _get_template_fields,
-    ensure_webhook_secret,
     generate_pin_for_call,
-    normalize_input_source,
-    normalize_output_language,
     push_pin_fields_to_crm,
     push_pin_to_crm,
-    serialize_lead_fields_config,
     serialize_pin,
     serialize_pins_batch,
+)
+from app.modules.call_pins.settings import (
+    apply_call_pins_settings_update,
+    build_call_pins_settings_patch,
+    load_supported_custom_fields,
+    normalize_lead_fields_config_input,
+    parse_call_pins_settings,
 )
 
 router = APIRouter(tags=["Call Pins"])
@@ -107,24 +105,6 @@ def _build_webhook_url(request: Request, account_id: int, secret: str) -> str:
     return f"{proto}://{host}/webhooks/amocrm/{account_id}/{secret}"
 
 
-async def _load_supported_custom_fields(
-    session: AsyncSession,
-    account_id: int,
-) -> List[CustomFieldDefinition]:
-    rows = (
-        await session.execute(
-            select(CustomFieldDefinition)
-            .where(
-                CustomFieldDefinition.account_id == account_id,
-                CustomFieldDefinition.is_archived == False,
-                CustomFieldDefinition.field_type.in_(SUPPORTED_LEAD_CUSTOM_FIELD_TYPES),
-            )
-            .order_by(CustomFieldDefinition.sort_order.asc(), CustomFieldDefinition.id.asc())
-        )
-    ).scalars().all()
-    return [cf for cf in rows if cf.external_id and str(cf.external_id).isdigit()]
-
-
 async def _load_available_lead_fields(
     session: AsyncSession,
     account_id: int,
@@ -149,7 +129,7 @@ async def _load_available_lead_fields(
             enums=None,
         ),
     ]
-    cfs = await _load_supported_custom_fields(session, account_id)
+    cfs = await load_supported_custom_fields(session, account_id)
     for cf in cfs:
         options.append(
             CallPinFieldOptionDto(
@@ -165,172 +145,34 @@ async def _load_available_lead_fields(
     return options
 
 
-def _normalize_lead_fields_config_input(
-    raw_cfg: Any,
-    valid_custom_fields_map: Optional[Dict[int, CustomFieldDefinition]] = None,
-) -> Dict[str, Any]:
-    if hasattr(raw_cfg, "model_dump"):
-        data = raw_cfg.model_dump()
-    elif isinstance(raw_cfg, dict):
-        data = raw_cfg
-    else:
-        raise HTTPException(status_code=400, detail="leadFieldsConfig must be an object")
-
-    raw_disabled = data.get("disabledPipelineIds")
-    if raw_disabled is None:
-        raw_disabled = data.get("disabled_pipeline_ids") or []
-    disabled_pipes: List[int] = []
-    if isinstance(raw_disabled, list):
-        for x in raw_disabled:
-            if isinstance(x, bool):
-                continue
-            s = str(x).strip()
-            if s.isdigit():
-                val = int(s)
-                if val not in disabled_pipes:
-                    disabled_pipes.append(val)
-
-    raw_rules = data.get("rules") or []
-    if not isinstance(raw_rules, list):
-        raise HTTPException(status_code=400, detail="leadFieldsConfig.rules must be a list")
-    if len(raw_rules) > 20:
-        raise HTTPException(status_code=400, detail="Maximum 20 lead field rules allowed")
-
-    cleaned_rules: List[Dict[str, Any]] = []
-    seen_targets: set[tuple] = set()
-    seen_ids: set[str] = set()
-
-    for idx, r in enumerate(raw_rules):
-        if hasattr(r, "model_dump"):
-            r = r.model_dump()
-        if not isinstance(r, dict):
-            raise HTTPException(status_code=400, detail=f"Invalid rule at index {idx}")
-
-        rule_id = str(r.get("id") or "").strip()[:80]
-        if not rule_id:
-            raise HTTPException(status_code=400, detail=f"Rule at index {idx} is missing id")
-        if rule_id in seen_ids:
-            raise HTTPException(status_code=400, detail=f"Duplicate rule id: {rule_id}")
-        seen_ids.add(rule_id)
-
-        target_type = str(r.get("targetType") if r.get("targetType") is not None else (r.get("target_type") or "")).strip().lower()
-        if target_type not in ("system", "custom"):
-            raise HTTPException(status_code=400, detail=f"Invalid target_type '{target_type}' for rule '{rule_id}'")
-
-        system_field: Optional[str] = None
-        field_id: Optional[int] = None
-        field_type = str(r.get("fieldType") if r.get("fieldType") is not None else (r.get("field_type") or "text")).strip().lower()
-        field_name = str(r.get("fieldName") if r.get("fieldName") is not None else (r.get("field_name") or "")).strip()[:120]
-
-        if target_type == "system":
-            system_field = str(r.get("systemField") if r.get("systemField") is not None else (r.get("system_field") or "")).strip().lower()
-            if system_field not in VALID_SYSTEM_LEAD_FIELDS:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Invalid system_field '{system_field}' for rule '{rule_id}'. Allowed: name, price",
-                )
-            field_type = "text" if system_field == "name" else "numeric"
-            if not field_name:
-                field_name = "Название сделки" if system_field == "name" else "Бюджет"
-            target_key: tuple = ("system", system_field)
-        else:
-            raw_fid = r.get("fieldId") if r.get("fieldId") is not None else r.get("field_id")
-            if raw_fid is None or isinstance(raw_fid, bool) or not str(raw_fid).strip().isdigit():
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"Custom field rule '{rule_id}' requires a valid numeric field_id",
-                )
-            field_id = int(str(raw_fid).strip())
-            if valid_custom_fields_map is not None:
-                cf = valid_custom_fields_map.get(field_id)
-                if not cf or cf.is_archived or cf.field_type not in SUPPORTED_LEAD_CUSTOM_FIELD_TYPES:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"Custom field {field_id} is not found, archived, or unsupported",
-                    )
-                field_type = cf.field_type
-                if not field_name:
-                    field_name = str(cf.name or "").strip()[:120]
-            target_key = ("custom", field_id)
-
-        if target_key in seen_targets:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Duplicate target field in leadFieldsConfig rules: {target_key}",
-            )
-        seen_targets.add(target_key)
-
-        policy = str(r.get("policy") or "fill_if_empty").strip().lower()
-        if policy not in VALID_LEAD_FIELD_POLICIES:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Invalid policy '{policy}' for rule '{rule_id}'. Allowed: fill_if_empty, overwrite, append",
-            )
-        if policy == "append" and (target_type != "custom" or field_type not in ("text", "textarea")):
-            raise HTTPException(
-                status_code=400,
-                detail=f"Policy 'append' is only supported for custom text/textarea fields (rule '{rule_id}', type '{field_type}')",
-            )
-
-        sep_raw = r.get("appendSeparator") if "appendSeparator" in r else r.get("append_separator")
-        append_separator = (str(sep_raw) if sep_raw is not None else "\n")[:20]
-        instruction = str(r.get("instruction") or "").strip()[:400]
-
-        cleaned_rules.append(
-            {
-                "id": rule_id,
-                "enabled": bool(r.get("enabled", True)),
-                "target_type": target_type,
-                "system_field": system_field,
-                "field_id": field_id,
-                "field_name": field_name,
-                "field_type": field_type,
-                "instruction": instruction,
-                "policy": policy,
-                "append_separator": append_separator,
-            }
-        )
-
-    auto_apply = data.get("autoApply") if "autoApply" in data else data.get("auto_apply", True)
-    only_meaningful = data.get("onlyMeaningful") if "onlyMeaningful" in data else data.get("only_meaningful", True)
-
-    return {
-        "enabled": bool(data.get("enabled", False)),
-        "auto_apply": bool(auto_apply),
-        "only_meaningful": bool(only_meaningful),
-        "disabled_pipeline_ids": disabled_pipes,
-        "rules": cleaned_rules,
-    }
-
-
 def _serialize_settings(
     request: Request,
     acc: Account,
     is_admin: bool,
     available_lead_fields: Optional[List[CallPinFieldOptionDto]] = None,
 ) -> CallPinsSettingsDto:
-    cfg = dict(acc.call_pins_settings or {})
-    is_enabled, vis = parse_module_settings(cfg)
+    cfg = parse_json_dict(acc.call_pins_settings)
+    s = parse_call_pins_settings(cfg)
     secret = str(acc.webhook_secret or "").strip()
     webhook_url = _build_webhook_url(request, acc.id, secret) if (is_admin and secret) else None
     return CallPinsSettingsDto(
         accountId=acc.id,
-        isEnabled=is_enabled,
-        visibilityLevel=vis,
-        autoPostToCrm=bool(cfg.get("auto_post_to_crm", True)),
-        outputLanguage=normalize_output_language(cfg.get("output_language")),
-        inputSource=normalize_input_source(cfg.get("input_source")),
-        aiProvider=normalize_ai_provider(cfg.get("ai_provider")),
-        aiModel=str(cfg.get("ai_model") or ""),
+        isEnabled=s["is_enabled"],
+        visibilityLevel=s["visibility_level"],
+        autoPostToCrm=s["auto_post_to_crm"],
+        outputLanguage=s["output_language"],
+        inputSource=s["input_source"],
+        aiProvider=s["ai_provider"],
+        aiModel=s["ai_model"],
         effectiveAiModel=_get_effective_model(acc, cfg),
-        minDurationSec=int(cfg.get("min_duration_sec") or 30),
-        disabledPipelineIds=[int(x) for x in (cfg.get("disabled_pipeline_ids") or []) if str(x).isdigit()],
-        templateFields=_get_template_fields(cfg),
+        minDurationSec=s["min_duration_sec"],
+        disabledPipelineIds=s["disabled_pipeline_ids"],
+        templateFields=s["template_fields"],
         presets=[CallPinPresetDto(**p) for p in NICHE_PRESETS],
-        leadFieldsConfig=CallPinLeadFieldsConfigDto(**serialize_lead_fields_config(cfg)),
+        leadFieldsConfig=CallPinLeadFieldsConfigDto(**s["lead_fields_config"]),
         availableLeadFields=available_lead_fields or [],
-        systemPrompt=cfg.get("system_prompt"),
-        startedAt=cfg.get("activated_at") or cfg.get("started_at"),
+        systemPrompt=s["system_prompt"],
+        startedAt=s["started_at"],
         webhookUrl=webhook_url,
         hasWebhookSecret=bool(secret),
     )
@@ -366,135 +208,6 @@ async def get_call_pins_settings(
     return _serialize_settings(request, acc, is_admin, available_lead_fields=available_fields)
 
 
-def apply_call_pins_settings_update(
-    acc: Account,
-    *,
-    is_enabled: Optional[bool] = None,
-    visibility_level: Optional[int] = None,
-    auto_post_to_crm: Optional[bool] = None,
-    output_language: Optional[str] = None,
-    input_source: Optional[str] = None,
-    ai_provider: Optional[str] = None,
-    ai_model: Optional[str] = None,
-    min_duration_sec: Optional[int] = None,
-    disabled_pipeline_ids: Optional[list[int]] = None,
-    template_fields: Optional[list[dict]] = None,
-    lead_fields_config: Optional[Any] = None,
-    valid_custom_fields_map: Optional[Dict[int, CustomFieldDefinition]] = None,
-    system_prompt: Optional[str] = None,
-    regenerate_secret: bool = False,
-    now_utc: Optional[datetime] = None,
-) -> dict:
-    """Applies partial updates to acc.call_pins_settings while preserving untouched fields."""
-    cfg = dict(acc.call_pins_settings or {})
-    ts = now_utc or datetime.now(timezone.utc)
-
-    if is_enabled is not None:
-        if is_enabled and not cfg.get("is_enabled", False):
-            ts_iso = ts.isoformat()
-            cfg["activated_at"] = ts_iso
-            cfg["started_at"] = ts_iso
-        cfg["is_enabled"] = is_enabled
-    if visibility_level is not None:
-        cfg["visibility_level"] = max(1, min(3, visibility_level))
-    if auto_post_to_crm is not None:
-        cfg["auto_post_to_crm"] = auto_post_to_crm
-    if output_language is not None:
-        cfg["output_language"] = normalize_output_language(output_language)
-    if input_source is not None:
-        norm_input_source = str(input_source).strip().lower()
-        if norm_input_source not in ("audio", "transcript"):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid input_source. Allowed values: 'audio', 'transcript'",
-            )
-        if norm_input_source == "transcript":
-            if not bool((acc.transcription_settings or {}).get("is_enabled")):
-                raise HTTPException(
-                    status_code=400,
-                    detail="Transcription module must be enabled before switching input_source to 'transcript'",
-                )
-        cfg["input_source"] = norm_input_source
-
-    effective_input_source = normalize_input_source(cfg.get("input_source"))
-    if ai_provider is not None:
-        norm_provider = str(ai_provider).strip().lower()
-        if norm_provider not in ("gemini", "openai"):
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid ai_provider. Allowed values: 'gemini', 'openai'",
-            )
-        if norm_provider == "openai":
-            if effective_input_source != "transcript":
-                raise HTTPException(
-                    status_code=400,
-                    detail="OpenAI (GPT) provider is supported only in 'transcript' mode",
-                )
-            if not acc.openai_encrypted_token:
-                raise HTTPException(
-                    status_code=400,
-                    detail="OpenAI API key must be configured first",
-                )
-        cfg["ai_provider"] = norm_provider
-    elif input_source is not None and effective_input_source == "audio":
-        cfg["ai_provider"] = "gemini"
-
-    if ai_model is not None:
-        cfg["ai_model"] = ai_model.strip() or None
-    if min_duration_sec is not None:
-        cfg["min_duration_sec"] = max(5, min(3600, int(min_duration_sec)))
-    if disabled_pipeline_ids is not None:
-        coerced: list[int] = []
-        for x in disabled_pipeline_ids:
-            if isinstance(x, bool):
-                continue
-            s = str(x).strip()
-            if s.isdigit():
-                coerced.append(int(s))
-        cfg["disabled_pipeline_ids"] = coerced
-    if template_fields is not None:
-        cleaned_fields: list[dict[str, str]] = []
-        seen_keys: set[str] = set()
-        for f in template_fields:
-            if not isinstance(f, dict):
-                continue
-            key = "_".join(str(f.get("key") or "").strip().split()).lower()
-            label = str(f.get("label") or "").strip()[:80]
-            if not key or not label or key in seen_keys:
-                continue
-            seen_keys.add(key)
-            cleaned_fields.append(
-                {
-                    "key": key,
-                    "label": label,
-                    "instruction": str(f.get("instruction") or "").strip()[:300],
-                }
-            )
-            if len(cleaned_fields) >= 20:
-                break
-        if not cleaned_fields:
-            raise HTTPException(
-                status_code=400,
-                detail="At least one valid template field is required",
-            )
-        cfg["template_fields"] = cleaned_fields
-    if lead_fields_config is not None:
-        cfg["lead_fields_config"] = _normalize_lead_fields_config_input(
-            lead_fields_config,
-            valid_custom_fields_map=valid_custom_fields_map,
-        )
-    if system_prompt is not None:
-        cfg["system_prompt"] = system_prompt.strip() or None
-
-    acc.call_pins_settings = cfg
-    flag_modified(acc, "call_pins_settings")
-
-    if regenerate_secret or (is_enabled and not str(acc.webhook_secret or "").strip()):
-        ensure_webhook_secret(acc, force_regenerate=regenerate_secret)
-
-    return dict(acc.call_pins_settings or {})
-
-
 @router.patch("/accounts/{account_id}/call-pins/settings", response_model=CallPinsSettingsDto)
 async def update_call_pins_settings(
     account_id: int,
@@ -523,11 +236,13 @@ async def update_call_pins_settings(
 
     valid_cf_map: Optional[Dict[int, CustomFieldDefinition]] = None
     if dto.leadFieldsConfig is not None:
-        cfs = await _load_supported_custom_fields(session, acc.id)
+        cfs = await load_supported_custom_fields(session, acc.id)
         valid_cf_map = {int(cf.external_id): cf for cf in cfs}
 
-    apply_call_pins_settings_update(
-        acc,
+    pins_patch = build_call_pins_settings_patch(
+        acc.call_pins_settings,
+        has_openai_token=bool(acc.openai_encrypted_token),
+        transcription_enabled=bool(parse_json_dict(acc.transcription_settings).get("is_enabled")),
         is_enabled=dto.isEnabled,
         visibility_level=dto.visibilityLevel,
         auto_post_to_crm=dto.autoPostToCrm,
@@ -541,10 +256,28 @@ async def update_call_pins_settings(
         lead_fields_config=dto.leadFieldsConfig,
         valid_custom_fields_map=valid_cf_map,
         system_prompt=dto.systemPrompt,
-        regenerate_secret=bool(dto.regenerateSecret),
     )
 
+    if dto.regenerateSecret or (dto.isEnabled and not str(acc.webhook_secret or "").strip()):
+        acc.webhook_secret = secrets.token_urlsafe(24)
+
+    pins_remove_keys = (
+        ("webhook_secret",)
+        if str(acc.webhook_secret or "").strip()
+        and "webhook_secret" in parse_json_dict(acc.call_pins_settings)
+        else ()
+    )
+
+    await merge_jsonb_column(
+        session,
+        "accounts",
+        "call_pins_settings",
+        acc.id,
+        pins_patch,
+        remove_keys=pins_remove_keys,
+    )
     await session.commit()
+    await session.refresh(acc)
     available_fields = await _load_available_lead_fields(session, acc.id)
     return _serialize_settings(request, acc, is_admin=is_admin, available_lead_fields=available_fields)
 

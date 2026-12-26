@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import re
 import secrets
@@ -7,12 +8,12 @@ from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import and_, delete, desc, func, or_, select
+from sqlalchemy import and_, delete, desc, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm.attributes import flag_modified
 
 from app.core.database import AsyncSessionLocal
-from app.core.module_access import parse_json_dict, parse_module_settings
+from app.core.jsonb_utils import clamp_int, merge_jsonb_column, parse_json_dict
+from app.core.module_access import parse_module_settings
 from app.core.security import decrypt_token, encrypt_token
 from app.models.models import (
     Account,
@@ -80,6 +81,76 @@ def format_period_label(report_date_str: str, lang: str = "ru") -> str:
         return f"{dt.day} {months[dt.month]} {dt.year}"
     except Exception:
         return report_date_str
+
+
+def parse_tg_settings(raw: Any) -> Dict[str, Any]:
+    """Parses accounts.telegram_bots_settings JSONB with safe defaults (no connect_code mutation)."""
+    cfg = parse_json_dict(raw)
+    is_enabled, vis = parse_module_settings(cfg)
+    return {
+        "is_enabled": is_enabled,
+        "visibility_level": vis,
+        "connect_code": str(cfg.get("connect_code") or "").strip(),
+        "format": "jpg" if cfg.get("format") == "jpg" else "png",
+        "language": "uz" if cfg.get("language") == "uz" else "ru",
+        "include_sales": bool(cfg.get("include_sales", True)),
+        "include_calls": bool(cfg.get("include_calls", True)),
+        "include_tasks": bool(cfg.get("include_tasks", True)),
+        "include_loss_reasons": bool(cfg.get("include_loss_reasons", False)),
+        "include_qc": bool(cfg.get("include_qc", True)),
+        "include_qc_details": bool(cfg.get("include_qc_details", False)),
+        "include_anomalies": bool(cfg.get("include_anomalies", True)),
+    }
+
+
+def build_tg_settings_patch(
+    *,
+    is_enabled: Optional[bool] = None,
+    visibility_level: Optional[int] = None,
+    connect_code: Optional[str] = None,
+    updates: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Builds a partial JSONB patch for accounts.telegram_bots_settings."""
+    patch: Dict[str, Any] = {}
+    if is_enabled is not None:
+        patch["is_enabled"] = bool(is_enabled)
+    if visibility_level is not None:
+        patch["visibility_level"] = clamp_int(visibility_level, 1, 1, 3)
+    if connect_code is not None:
+        patch["connect_code"] = str(connect_code).strip()
+    if updates:
+        mapping = {
+            "format": "format",
+            "language": "language",
+            "includeSales": "include_sales",
+            "includeCalls": "include_calls",
+            "includeTasks": "include_tasks",
+            "includeLossReasons": "include_loss_reasons",
+            "includeQc": "include_qc",
+            "includeQcDetails": "include_qc_details",
+            "includeAnomalies": "include_anomalies",
+        }
+        for dto_key, db_key in mapping.items():
+            if dto_key in updates and updates[dto_key] is not None:
+                patch[db_key] = updates[dto_key]
+    return patch
+
+
+async def _ensure_connect_code_atomic(db: AsyncSession, account_id: int) -> None:
+    """Conditionally sets connect_code only if missing/blank so concurrent calls never overwrite."""
+    candidate = _generate_connect_code()
+    await db.execute(
+        text("""
+            UPDATE accounts
+            SET telegram_bots_settings = COALESCE(telegram_bots_settings, '{}'::jsonb) || CAST(:patch AS jsonb)
+            WHERE id = :id
+              AND (
+                  telegram_bots_settings->>'connect_code' IS NULL
+                  OR btrim(telegram_bots_settings->>'connect_code') = ''
+              )
+        """),
+        {"id": account_id, "patch": json.dumps({"connect_code": candidate})},
+    )
 
 
 def default_tg_settings(existing: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -216,12 +287,16 @@ async def get_account_tg_settings(db: AsyncSession, account_id: int) -> Dict[str
     acc = (await db.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
-    had_code = bool(parse_json_dict(acc.telegram_bots_settings).get("connect_code"))
-    cfg = default_tg_settings(acc.telegram_bots_settings)
-    if not had_code:
-        acc.telegram_bots_settings = cfg
-        flag_modified(acc, "telegram_bots_settings")
+    raw_settings = acc.telegram_bots_settings
+    if not parse_tg_settings(raw_settings)["connect_code"]:
+        await _ensure_connect_code_atomic(db, account_id)
         await db.commit()
+        raw_settings = (
+            await db.execute(
+                select(Account.telegram_bots_settings).where(Account.id == account_id)
+            )
+        ).scalar_one_or_none()
+    cfg = default_tg_settings(raw_settings)
     gcfg = await get_or_create_global_config(db)
     return serialize_tg_settings(
         cfg,
@@ -235,24 +310,13 @@ async def update_account_tg_settings(db: AsyncSession, account_id: int, updates:
     acc = (await db.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
-    cfg = default_tg_settings(acc.telegram_bots_settings)
-    mapping = {
-        "format": "format",
-        "language": "language",
-        "includeSales": "include_sales",
-        "includeCalls": "include_calls",
-        "includeTasks": "include_tasks",
-        "includeLossReasons": "include_loss_reasons",
-        "includeQc": "include_qc",
-        "includeQcDetails": "include_qc_details",
-        "includeAnomalies": "include_anomalies",
-    }
-    for dto_key, db_key in mapping.items():
-        if dto_key in updates and updates[dto_key] is not None:
-            cfg[db_key] = updates[dto_key]
-    acc.telegram_bots_settings = cfg
-    flag_modified(acc, "telegram_bots_settings")
+    if not parse_tg_settings(acc.telegram_bots_settings)["connect_code"]:
+        await _ensure_connect_code_atomic(db, account_id)
+    patch = build_tg_settings_patch(updates=updates)
+    await merge_jsonb_column(db, "accounts", "telegram_bots_settings", account_id, patch)
     await db.commit()
+    await db.refresh(acc)
+    cfg = default_tg_settings(acc.telegram_bots_settings)
     gcfg = await get_or_create_global_config(db)
     return serialize_tg_settings(
         cfg,
@@ -266,11 +330,11 @@ async def regenerate_connect_code(db: AsyncSession, account_id: int) -> Dict[str
     acc = (await db.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
     if not acc:
         raise HTTPException(status_code=404, detail="Account not found")
-    cfg = default_tg_settings(acc.telegram_bots_settings)
-    cfg["connect_code"] = _generate_connect_code()
-    acc.telegram_bots_settings = cfg
-    flag_modified(acc, "telegram_bots_settings")
+    patch = build_tg_settings_patch(connect_code=_generate_connect_code())
+    await merge_jsonb_column(db, "accounts", "telegram_bots_settings", account_id, patch)
     await db.commit()
+    await db.refresh(acc)
+    cfg = default_tg_settings(acc.telegram_bots_settings)
     gcfg = await get_or_create_global_config(db)
     return serialize_tg_settings(
         cfg,

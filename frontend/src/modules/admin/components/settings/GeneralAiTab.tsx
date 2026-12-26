@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2, Sparkles } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
+import { ModelInputField } from '@/shared/components/settings';
 import ModuleStatusCard from './ModuleStatusCard';
 
 interface GeneralAiTabProps {
@@ -64,27 +65,25 @@ export default function GeneralAiTab({
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
         <div className="ui-card p-5 space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {t('ai_model_label')}{' '}
-              <span className="text-slate-400 font-normal">
-                ({isUz ? 'Asosiy / Standart' : 'Базовая / По умолчанию'})
-              </span>
-            </label>
-            <input
-              type="text"
-              value={model}
-              onChange={(e) => onModelChange(e.target.value)}
-              placeholder="gemini-2.5-flash"
-              className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-              required
-            />
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
-              {isUz
+          <ModelInputField
+            value={model}
+            onChange={onModelChange}
+            placeholder="gemini-2.5-flash"
+            required
+            label={
+              <>
+                {t('ai_model_label')}{' '}
+                <span className="text-slate-400 font-normal">
+                  ({isUz ? 'Asosiy / Standart' : 'Базовая / По умолчанию'})
+                </span>
+              </>
+            }
+            helperText={
+              isUz
                 ? 'Barcha modullar uchun umumiy model. Agar boshqa modulda model maydoni bo‘sh qoldirilsa, shu model ishlatiladi.'
-                : 'Базовая модель системы. Если в одном из модулей ниже поле модели оставить пустым, будет использоваться эта модель.'}
-            </p>
-          </div>
+                : 'Базовая модель системы. Если в одном из модулей ниже поле модели оставить пустым, будет использоваться эта модель.'
+            }
+          />
 
           <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800 space-y-2">
             <div className="flex flex-wrap justify-between items-center gap-2">

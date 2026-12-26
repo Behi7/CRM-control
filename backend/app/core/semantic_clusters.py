@@ -13,6 +13,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.core.ai_limiter import acquire_gemini_slot
 from app.core.audio_fetch import validate_gemini_model_name
 from app.core.database import AsyncSessionLocal
+from app.core.jsonb_utils import merge_jsonb_column
 from app.core.openai_client import (
     DEFAULT_OPENAI_MODEL,
     normalize_ai_provider,
@@ -2005,10 +2006,14 @@ async def classify_qc_topics(
     if qc is None:
         qc = QcSettings(account_id=account_id)
         db.add(qc)
-    cur_tree = dict(qc.tree_settings) if isinstance(qc.tree_settings, dict) else {}
-    cur_tree["last_run_at"] = now_utc.isoformat()
-    qc.tree_settings = cur_tree
-    flag_modified(qc, "tree_settings")
+        await db.flush()
+    await merge_jsonb_column(
+        db,
+        "qc_settings",
+        "tree_settings",
+        account_id,
+        {"last_run_at": now_utc.isoformat()},
+    )
     await db.commit()
 
     logger.info(

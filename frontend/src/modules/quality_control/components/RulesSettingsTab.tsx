@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Plus, Trash2, Edit2, X, Sparkles, Loader2, SlidersHorizontal, Inbox } from 'lucide-react';
 import { qcApi, QcRule } from '../api/qcApi';
 import { useLanguage } from '../../../i18n/LanguageContext';
+import { LiveSaveBadge } from '../../../shared/components/settings';
 
 interface RulesSettingsTabProps {
   accountId: number;
@@ -142,7 +143,8 @@ export default function RulesSettingsTab({ accountId, pipelines, pipelineId }: R
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <LiveSaveBadge />
           <button
             type="button"
             disabled={seedDefaultMut.isPending}

@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { Plus, Send } from 'lucide-react';
 import { adminApi } from '@/api/client';
 import { useLanguage } from '@/i18n/LanguageContext';
-import AiSettingsModal from '@/components/AiSettingsModal';
+import AiSettingsModal from '@/modules/admin/components/settings/AiSettingsModal';
 import AccountWebhookModal from '@/modules/admin/components/AccountWebhookModal';
 import AccountFormModal from '@/modules/admin/components/AccountFormModal';
 import AdminKpiStrip, { type AdminAccountFilter } from '@/modules/admin/components/AdminKpiStrip';
@@ -171,6 +171,12 @@ export default function AdminClientsPage() {
           accountId={aiAccount.id}
           subdomain={aiAccount.subdomain}
           onClose={() => setAiAccount(null)}
+          onOpenWebhook={() => {
+            if (!aiAccount) return;
+            const acc = aiAccount;
+            setAiAccount(null);
+            setWebhookAccount(acc);
+          }}
         />
       )}
       {webhookAccount && (

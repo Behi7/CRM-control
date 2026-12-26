@@ -1,14 +1,13 @@
 import { useMemo } from 'react';
 import {
   AlertTriangle,
-  Check,
   Info,
   Plus,
   Trash2,
   Wand2,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
-import ToggleSwitch from '../../../components/ai_settings/ToggleSwitch';
+import { PipelineToggleGrid, ToggleSwitch } from '../../../shared/components/settings';
 import type {
   CallPinAvailableLeadField,
   CallPinLeadFieldPolicy,
@@ -114,14 +113,6 @@ export default function CallPinsLeadFieldsSection({
 
   const patchConfig = (patch: Partial<CallPinLeadFieldsConfig>) => {
     onChange({ ...config, ...patch });
-  };
-
-  const handleTogglePipeline = (pipeId: number) => {
-    const excluded = config.disabledPipelineIds.includes(pipeId);
-    const nextIds = excluded
-      ? config.disabledPipelineIds.filter((id) => id !== pipeId)
-      : [...config.disabledPipelineIds, pipeId];
-    patchConfig({ disabledPipelineIds: nextIds });
   };
 
   const handleAddRule = () => {
@@ -318,37 +309,21 @@ export default function CallPinsLeadFieldsSection({
 
       {/* Card 2: Active pipelines chips */}
       {pipelines.length > 0 && (
-        <div className="ui-card p-5 space-y-3">
-          <div>
-            <h4 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-              {isUz ? 'Avtoto‘ldirish ishlaydigan voronkalar' : 'Воронки для автозаполнения'}
-            </h4>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
-              {isUz
+        <div className="ui-card p-5">
+          <PipelineToggleGrid
+            variant="chip"
+            pipelines={pipelines}
+            disabledPipelineIds={config.disabledPipelineIds}
+            onDisabledPipelineIdsChange={(ids) => patchConfig({ disabledPipelineIds: ids })}
+            label={
+              isUz ? 'Avtoto‘ldirish ishlaydigan voronkalar' : 'Воронки для автозаполнения'
+            }
+            description={
+              isUz
                 ? "Faol voronkalar belgilangan. O'chirilgan voronkalardagi bitim maydonlari avtomatik yangilanmaydi."
-                : 'Активные воронки отмечены галочкой. По выключенным воронкам поля сделки не обновляются.'}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {pipelines.map((pipe) => {
-              const isActive = !config.disabledPipelineIds.includes(pipe.id);
-              return (
-                <button
-                  key={pipe.id}
-                  type="button"
-                  onClick={() => handleTogglePipeline(pipe.id)}
-                  className={`h-8 px-3 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border-indigo-200 dark:border-indigo-700/80 hover:bg-indigo-100 dark:hover:bg-indigo-500/25'
-                      : 'bg-slate-50 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 border-slate-200/80 dark:border-slate-700/60 hover:text-slate-700 dark:hover:text-slate-200'
-                  }`}
-                >
-                  {isActive && <Check size={13} className="shrink-0" />}
-                  <span>{pipe.name}</span>
-                </button>
-              );
-            })}
-          </div>
+                : 'Активные воронки отмечены галочкой. По выключенным воронкам поля сделки не обновляются.'
+            }
+          />
         </div>
       )}
 

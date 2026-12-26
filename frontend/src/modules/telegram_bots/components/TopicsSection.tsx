@@ -13,7 +13,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
-import ToggleSwitch from '../../../components/ai_settings/ToggleSwitch';
+import { LiveSaveBadge, ToggleSwitch } from '../../../shared/components/settings';
 import { telegramBotsApi, TgTopicDto } from '../api/telegramBots.api';
 
 interface TopicsSectionProps {
@@ -150,7 +150,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
   return (
     <div className="space-y-5">
       {botPausedWarning && (
-        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-2xl px-4 py-3 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300">
+        <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/50 rounded-xl px-4 py-3 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-300">
           <ShieldAlert size={16} className="shrink-0" />
           <span>
             {lang === 'uz'
@@ -216,7 +216,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
           </div>
         )}
         {pollErr && (
-          <div className="text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 px-3 py-2 rounded-xl flex items-center gap-2">
+          <div className="text-xs text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 px-3 py-2 rounded-lg flex items-center gap-2">
             <ShieldAlert size={14} className="shrink-0" />
             <span>{pollErr}</span>
           </div>
@@ -225,7 +225,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
 
       {/* Pending approvals */}
       {pendingTopics.length > 0 && (
-        <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 rounded-2xl p-5 space-y-3">
+        <div className="bg-amber-50/70 dark:bg-amber-950/20 border border-amber-200 dark:border-amber-900/50 rounded-xl p-5 space-y-3">
           <div className="flex items-center gap-2 text-amber-800 dark:text-amber-300 text-sm font-bold">
             <ShieldAlert size={16} />
             <span>
@@ -243,7 +243,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
             {pendingTopics.map((t) => (
               <div
                 key={t.id}
-                className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-amber-900/40 rounded-xl px-4 py-3"
+                className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-amber-200/80 dark:border-amber-900/40 rounded-lg px-4 py-3"
               >
                 <div className="text-xs space-y-0.5">
                   <div className="font-bold text-slate-900 dark:text-white">
@@ -270,7 +270,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                         ? 'Faqat ushbu mavzuni tasdiqlash'
                         : 'Одобрить только этот топик (без добавления в глобальный список)'
                     }
-                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                    className="h-8 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors"
                   >
                     <CheckCircle2 size={13} />
                     <span>{lang === 'uz' ? 'Mavzuni tasdiqlash' : 'Одобрить топик'}</span>
@@ -278,7 +278,7 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
                   <button
                     type="button"
                     onClick={() => deleteTopicMut.mutate(t.id)}
-                    className="px-3 py-1.5 rounded-xl border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                    className="h-8 px-3 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 text-xs font-medium flex items-center gap-1 cursor-pointer transition-colors"
                   >
                     <X size={13} />
                     <span>{lang === 'uz' ? 'Rad etish' : 'Отклонить'}</span>
@@ -292,9 +292,12 @@ export default function TopicsSection({ accountId }: TopicsSectionProps) {
 
       {/* Active topics */}
       <div className="ui-card p-5 space-y-4">
-        <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-          <MessageSquare size={16} className="text-indigo-600 dark:text-indigo-400" />
-          <span>{lang === 'uz' ? `Ulangan mavzular (${activeTopics.length})` : `Активные топики (${activeTopics.length})`}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+            <MessageSquare size={16} className="text-indigo-600 dark:text-indigo-400" />
+            <span>{lang === 'uz' ? `Ulangan mavzular (${activeTopics.length})` : `Активные топики (${activeTopics.length})`}</span>
+          </div>
+          <LiveSaveBadge />
         </div>
 
         {activeTopics.length === 0 ? (

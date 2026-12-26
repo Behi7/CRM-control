@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle2, Loader2, Save } from 'lucide-react';
+import { SettingsSaveBar } from '../../../shared/components/settings';
 import {
   callPinsApi,
   type CallPinLeadFieldsConfig,
@@ -261,46 +261,22 @@ export default function CallPinsUserSettingsTab({
 
   return (
     <div className="space-y-5">
-      {/* Single cohesive top header bar with one Save button */}
+      {/* Single cohesive top header bar with SettingsSaveBar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            {isUz ? 'Modul sozlamalari' : 'Настройки модуля'}
-          </h2>
-          {isDirty && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/70">
-              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-              {isUz ? "Saqlanmagan o'zgarishlar" : 'Есть несохранённые изменения'}
-            </span>
-          )}
-        </div>
-        <button
-          type="button"
-          disabled={!isDirty || saveMut.isPending || settingsQuery.isLoading || settingsQuery.isError}
-          onClick={() => saveMut.mutate()}
-          className="h-9 px-4 rounded-lg text-[13px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-        >
-          {saveMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-          <span>{isUz ? 'Sozlamalarni saqlash' : 'Сохранить настройки'}</span>
-        </button>
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 shrink-0">
+          {isUz ? 'Modul sozlamalari' : 'Настройки модуля'}
+        </h2>
+        <SettingsSaveBar
+          className="sm:!w-auto sm:flex-1 min-w-0"
+          isDirty={isDirty}
+          isSaving={saveMut.isPending}
+          saveSuccess={feedback?.type === 'ok'}
+          error={feedback?.type === 'err' ? feedback.text : null}
+          onSave={() => saveMut.mutate()}
+          disabled={!isDirty || settingsQuery.isLoading || settingsQuery.isError}
+          savedLabel={feedback?.type === 'ok' ? feedback.text : undefined}
+        />
       </div>
-
-      {feedback && (
-        <div
-          className={`px-3.5 py-2.5 rounded-lg text-xs font-medium border flex items-center gap-2 ${
-            feedback.type === 'ok'
-              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200/80 dark:border-emerald-800/70 text-emerald-700 dark:text-emerald-300'
-              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200/80 dark:border-rose-800/70 text-rose-700 dark:text-rose-300'
-          }`}
-        >
-          {feedback.type === 'ok' ? (
-            <CheckCircle2 size={14} className="shrink-0" />
-          ) : (
-            <AlertCircle size={14} className="shrink-0" />
-          )}
-          <span>{feedback.text}</span>
-        </div>
-      )}
 
       <CallPinsSettingsSection
         mode="user"

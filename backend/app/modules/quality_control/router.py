@@ -31,6 +31,7 @@ from app.modules.quality_control.service import (
     fetch_qc_call_detail,
     fetch_qc_stats,
 )
+from app.modules.quality_control.settings import apply_qc_settings_update
 
 router = APIRouter(prefix="", tags=["Quality Control"])
 
@@ -138,82 +139,21 @@ async def update_qc_settings(
         qc = QcSettings(account_id=account_id)
         db.add(qc)
 
-    if dto.isEnabled is not None:
-        if dto.isEnabled and not qc.is_enabled:
-            now_utc = datetime.now(timezone.utc)
-            qc.activated_at = now_utc
-            # Мгновенно переводим все звонки, накопившиеся во время паузы КК, в статус skipped_qc_disabled
-            skip_stmt = (
-                update(QcCallEvaluation)
-                .where(
-                    QcCallEvaluation.account_id == account_id,
-                    QcCallEvaluation.status == "pending",
-                    QcCallEvaluation.call_date < now_utc
-                )
-                .values(
-                    status="skipped_qc_disabled",
-                    skip_reason="Звонок совершен до активации контроля качества"
-                )
-            )
-            await db.execute(skip_stmt)
-        qc.is_enabled = dto.isEnabled
-    if dto.aiModel is not None:
-        qc.ai_model = dto.aiModel.strip()
-    if dto.minDurationSec is not None:
-        qc.min_duration_sec = max(5, dto.minDurationSec)
-    if dto.maxDurationSec is not None:
-        qc.max_duration_sec = max((qc.min_duration_sec or 20) + 10, dto.maxDurationSec)
-    if dto.systemPrompt is not None:
-        qc.system_prompt = dto.systemPrompt.strip() if dto.systemPrompt else None
-    if dto.disabledPipelineIds is not None:
-        qc.disabled_pipeline_ids = dto.disabledPipelineIds
-    acc = None
-    if dto.inputSource is not None:
-        normalized_input_source = dto.inputSource.strip().lower()
-        if normalized_input_source not in ("audio", "transcript"):
-            raise HTTPException(
-                status_code=400,
-                detail="inputSource must be 'audio' or 'transcript'",
-            )
-        if normalized_input_source == "transcript":
-            acc = (
-                await db.execute(select(Account).where(Account.id == account_id))
-            ).scalar_one_or_none()
-            if not acc or not (acc.transcription_settings or {}).get("is_enabled"):
-                raise HTTPException(
-                    status_code=400,
-                    detail="Transcription module must be enabled before switching input_source to 'transcript'",
-                )
-        qc.input_source = normalized_input_source
+    await apply_qc_settings_update(
+        db,
+        account_id,
+        qc,
+        is_enabled=dto.isEnabled,
+        ai_model=dto.aiModel,
+        ai_provider=dto.aiProvider,
+        min_duration_sec=dto.minDurationSec,
+        max_duration_sec=dto.maxDurationSec,
+        system_prompt=dto.systemPrompt,
+        disabled_pipeline_ids=dto.disabledPipelineIds,
+        input_source=dto.inputSource,
+        skip_pending_on_disable=False,
+    )
 
-    effective_input_source = (qc.input_source or "audio").strip().lower()
-    if dto.aiProvider is not None:
-        normalized_provider = dto.aiProvider.strip().lower()
-        if normalized_provider not in ("gemini", "openai"):
-            raise HTTPException(
-                status_code=400,
-                detail="aiProvider must be 'gemini' or 'openai'",
-            )
-        if normalized_provider == "openai":
-            if effective_input_source != "transcript":
-                raise HTTPException(
-                    status_code=400,
-                    detail="OpenAI (GPT) provider is supported only in 'transcript' mode",
-                )
-            if acc is None:
-                acc = (
-                    await db.execute(select(Account).where(Account.id == account_id))
-                ).scalar_one_or_none()
-            if not acc or not acc.openai_encrypted_token:
-                raise HTTPException(
-                    status_code=400,
-                    detail="OpenAI API key must be configured first",
-                )
-        qc.ai_provider = normalized_provider
-    elif dto.inputSource is not None and effective_input_source == "audio":
-        qc.ai_provider = "gemini"
-
-    qc.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(qc)
 

@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { useLanguage } from '@/i18n/LanguageContext';
+import { ModelInputField } from '@/shared/components/settings';
 import ModuleStatusCard from './ModuleStatusCard';
 import { DEFAULT_ANOMALY_SYSTEM_PROMPT, type VisibilityLevel } from './types';
 
@@ -86,27 +87,27 @@ export default function AnomaliesSettingsTab({
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 items-start">
-        <div className="ui-card p-5 space-y-2">
-          <label className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
-            <Sparkles size={14} className="text-indigo-600 dark:text-indigo-400" />
-            <span>{t('ai_anomalies_model_label')}</span>
-          </label>
-          <input
-            type="text"
+        <div className="ui-card p-5">
+          <ModelInputField
             value={model}
-            onChange={(e) => onModelChange(e.target.value)}
+            onChange={onModelChange}
+            label={
+              <span className="font-semibold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
+                <Sparkles size={14} className="text-indigo-600 dark:text-indigo-400" />
+                <span>{t('ai_anomalies_model_label')}</span>
+              </span>
+            }
             placeholder={
               baseModel
                 ? `${isUz ? 'Asosiy sozlamalardan' : 'По умолчанию из общих'}: ${baseModel}`
                 : 'gemini-2.5-flash'
             }
-            className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
+            helperText={
+              isUz
+                ? `Bo‘sh qoldirilsa, umumiy model (${baseModel || 'gemini-2.5-flash'}) ishlatiladi.`
+                : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-2.5-flash'}).`
+            }
           />
-          <p className="text-[11px] text-slate-500 dark:text-slate-400">
-            {isUz
-              ? `Bo‘sh qoldirilsa, umumiy model (${baseModel || 'gemini-2.5-flash'}) ishlatiladi.`
-              : `Если оставить пустым, будет использоваться базовая модель из общих настроек (${baseModel || 'gemini-2.5-flash'}).`}
-          </p>
         </div>
 
         <div className="ui-card p-5 space-y-2.5">

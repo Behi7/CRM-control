@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import {
   ArrowLeft,
@@ -29,6 +29,7 @@ export default function TranscriptionPage() {
   const { lang } = useLanguage();
   const { role } = useAuth();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const params = useParams<{ accountId?: string }>();
   const isUz = lang === 'uz';
 
@@ -56,8 +57,31 @@ export default function TranscriptionPage() {
 
   const [page, setPage] = useState<number>(1);
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [dictModalOpen, setDictModalOpen] = useState(false);
+  const [dictModalOpen, setDictModalOpen] = useState(
+    () => searchParams.get('modal') === 'speech-tags'
+  );
   const prevAccountRef = useRef<number>(accountId);
+
+  const modalParam = searchParams.get('modal');
+  useEffect(() => {
+    if (modalParam === 'speech-tags') {
+      setDictModalOpen(true);
+    }
+  }, [modalParam]);
+
+  const handleCloseDictModal = () => {
+    setDictModalOpen(false);
+    if (searchParams.get('modal') === 'speech-tags') {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('modal');
+          return next;
+        },
+        { replace: true }
+      );
+    }
+  };
 
   useEffect(() => {
     if (prevAccountRef.current !== accountId) {
@@ -398,7 +422,7 @@ export default function TranscriptionPage() {
       {dictModalOpen && (
         <SpeechTagsModal
           accountId={accountId}
-          onClose={() => setDictModalOpen(false)}
+          onClose={handleCloseDictModal}
         />
       )}
     </div>
