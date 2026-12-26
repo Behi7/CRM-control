@@ -1,6 +1,6 @@
-import React from 'react';
 import { Sun, Moon } from 'lucide-react';
 import { useTheme } from '../theme/ThemeContext';
+import { cn } from '../lib/utils';
 
 interface ThemeToggleProps {
   className?: string;
@@ -14,17 +14,12 @@ export default function ThemeToggle({ className = '' }: ThemeToggleProps) {
     <button
       type="button"
       onClick={toggleTheme}
-      className={`inline-flex items-center justify-center p-1.5 rounded-lg border transition-all cursor-pointer select-none text-xs font-medium ${
-        isDark
-          ? 'bg-slate-800 hover:bg-slate-700 text-indigo-300 border-slate-700 hover:border-slate-600 shadow-sm'
-          : 'bg-white hover:bg-slate-100 text-amber-500 border-slate-300/80 hover:border-slate-400 shadow-xs'
-      } ${className}`}
-    >
-      {isDark ? (
-        <Moon size={16} className="text-indigo-300 animate-in -spin-in-90 duration-200" />
-      ) : (
-        <Sun size={16} className="text-amber-500 animate-in spin-in-90 duration-200" />
+      className={cn(
+        'h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/80 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors cursor-pointer select-none',
+        className,
       )}
+    >
+      {isDark ? <Moon size={15} /> : <Sun size={15} />}
     </button>
   );
 }
