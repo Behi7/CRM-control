@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, GitBranch, Loader2, Pin, Settings } from 'lucide-react';
+import { AlertCircle, ArrowLeft, GitBranch, Loader2, Pin, Search, Settings, X } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api, userApi } from '../../../api/client';
@@ -26,7 +26,7 @@ export default function CallPinsPage() {
   const params = useParams<{ accountId?: string }>();
   const isUz = lang === 'uz';
 
-  const { effectiveAccountId, applied, pipelines: ctxPipelines } = useFilterContext();
+  const { effectiveAccountId, applied, applyFilters, pipelines: ctxPipelines } = useFilterContext();
   const hasRouteParam = params.accountId !== undefined;
   const parsedRouteId =
     hasRouteParam && /^\d+$/.test(params.accountId || '') ? Number(params.accountId) : null;
@@ -81,6 +81,34 @@ export default function CallPinsPage() {
     'call_pins_objections'
   );
 
+  // List-tab extra filters wired into shared FilterBar (matching QualityControlPage)
+  const [draftStatusFilter, setDraftStatusFilter] = useState<string>('all');
+  const [appliedStatusFilter, setAppliedStatusFilter] = useState<string>('all');
+  const [draftSearch, setDraftSearch] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
+
+  useEffect(() => {
+    setDraftStatusFilter('all');
+    setAppliedStatusFilter('all');
+    setDraftSearch('');
+    setAppliedSearch('');
+  }, [accountId]);
+
+  const isExtraDirty =
+    draftStatusFilter !== appliedStatusFilter || draftSearch !== appliedSearch;
+
+  const handleApplyExtra = () => {
+    setAppliedStatusFilter(draftStatusFilter);
+    setAppliedSearch(draftSearch);
+  };
+
+  const handleResetExtra = () => {
+    setDraftStatusFilter('all');
+    setAppliedStatusFilter('all');
+    setDraftSearch('');
+    setAppliedSearch('');
+  };
+
   const currentAcc = accountId !== null ? accountsQuery.data?.find((a: any) => a.id === accountId) : undefined;
   const vis = resolveModuleVisibility(role, currentAcc, 'callPins', true);
   const isLocked = role !== 'admin' && vis === 2;
@@ -106,15 +134,23 @@ export default function CallPinsPage() {
     .map((p: any) => ({ id: Number(p.id), name: String(p.name || `#${p.id}`) }))
     .filter((p: { id: number; name: string }) => Number.isFinite(p.id) && p.id > 0);
 
-  const treePeriodDays = derivePeriodDays(applied.dateFrom, applied.dateTo, applied.datePreset);
-  const treeDateRangeLabel = formatDateRangeLabel(applied.dateFrom, applied.dateTo, isUz);
+  const hasDateFilter =
+    applied.datePreset !== 'all' && Boolean(applied.dateFrom || applied.dateTo);
+  const treePeriodDays = hasDateFilter
+    ? derivePeriodDays(applied.dateFrom, applied.dateTo, applied.datePreset)
+    : undefined;
+  const treeDateRangeLabel = hasDateFilter
+    ? formatDateRangeLabel(applied.dateFrom, applied.dateTo, isUz)
+    : undefined;
 
   const treeFilterParams: SemanticTreeFilterParams = {
     periodDays: treePeriodDays,
-    dateFrom: applied.dateFrom || undefined,
-    dateTo: applied.dateTo || undefined,
+    dateFrom: hasDateFilter ? applied.dateFrom || undefined : undefined,
+    dateTo: hasDateFilter ? applied.dateTo || undefined : undefined,
     pipelineId: applied.pipelineId || undefined,
     managers: applied.managerIds.length > 0 ? applied.managerIds : undefined,
+    dealStatus: applied.status !== 'all' ? applied.status : undefined,
+    tags: applied.tagIds.length > 0 ? applied.tagIds : undefined,
     lang,
   };
 
@@ -122,11 +158,15 @@ export default function CallPinsPage() {
     'call-pins-semantic-tree',
     accountId,
     sourceType,
+    applied.datePreset,
     treePeriodDays,
     applied.pipelineId,
     applied.managerIds,
-    applied.dateFrom,
-    applied.dateTo,
+    applied.status,
+    applied.tagIds,
+    hasDateFilter ? applied.dateFrom : undefined,
+    hasDateFilter ? applied.dateTo : undefined,
+    lang,
   ] as const;
 
   const semanticTreeQuery = useQuery({
@@ -255,28 +295,81 @@ export default function CallPinsPage() {
 
   return (
     <div className="ui-page">
-      <header className="flex flex-wrap items-center justify-between gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-50">
             {isUz ? "Qo'ng'iroq xulosalari" : 'Итоги звонков'}
           </h1>
-          <p className="text-[13px] text-slate-500 dark:text-slate-400 mt-1">
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
             {isUz
               ? "Qo'ng'iroqlardan avtomatik ajratib olingan muhim kelishuvlar va AmoCRMga yuborish lentasi"
               : 'Автоматические выжимки ключевых фактов из звонков с записью примечаний в AmoCRM'}
           </p>
         </div>
-
       </header>
 
-      {/* Shared FilterBar above underline tabs on topics tab */}
-      {activeTab === 'topics' && <FilterBar showStatus={false} showTags={false} />}
+      {/* Shared FilterBar above underline tabs for both List and Topics tabs */}
+      {activeTab !== 'settings' && (
+        <FilterBar
+          showStatus={true}
+          showManagers={true}
+          showTags={true}
+          isExtraDirty={activeTab === 'list' ? isExtraDirty : false}
+          onApplyExtra={activeTab === 'list' ? handleApplyExtra : undefined}
+          onResetExtra={activeTab === 'list' ? handleResetExtra : undefined}
+        >
+          {activeTab === 'list' && (
+            <>
+              <select
+                value={draftStatusFilter}
+                onChange={(e) => setDraftStatusFilter(e.target.value)}
+                aria-label={isUz ? 'Holat' : 'Статус'}
+                className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+              >
+                <option value="all">{isUz ? 'Barcha holatlar' : 'Все статусы'}</option>
+                <option value="completed">{isUz ? 'Tayyor' : 'Готовые'}</option>
+                <option value="processing">{isUz ? 'Ishlanmoqda' : 'В обработке'}</option>
+                <option value="skipped">{isUz ? "O'tkazilgan" : 'Пропущенные'}</option>
+                <option value="error">{isUz ? 'Xatolar' : 'Ошибки'}</option>
+                <option value="pending">{isUz ? 'Navbatda' : 'В очереди'}</option>
+              </select>
 
-      {/* Linear Underline Navigation Tabs (matching AnalyticsPage) */}
+              <div className="relative min-w-[220px] max-w-xs flex-1 sm:flex-none">
+                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={draftSearch}
+                  onChange={(e) => setDraftSearch(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      applyFilters();
+                      handleApplyExtra();
+                    }
+                  }}
+                  placeholder={isUz ? 'Bitim ID yoki sarlavha...' : 'ID сделки или заголовок...'}
+                  className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+                {draftSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setDraftSearch('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label={isUz ? 'Tozalash' : 'Очистить'}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </FilterBar>
+      )}
+
+      {/* Linear Underline Navigation Tabs (matching AnalyticsPage / QualityControlPage) */}
       <div className="flex items-center gap-1 border-b border-slate-200/80 dark:border-slate-800 overflow-x-auto">
         {([
           { id: 'list' as const, label: isUz ? 'Yakunlar' : 'Итоги', icon: Pin },
-          { id: 'topics' as const, label: isUz ? "E'tirozlar mavzulari" : 'Темы возражений', icon: GitBranch },
+          { id: 'topics' as const, label: isUz ? 'Mavzular' : 'Темы', icon: GitBranch },
           { id: 'settings' as const, label: isUz ? 'Sozlamalar' : 'Настройки', icon: Settings },
         ]).map((tab) => {
           const Icon = tab.icon;
@@ -367,7 +460,17 @@ export default function CallPinsPage() {
           }
         />
       ) : (
-        <CallPinsListTab accountId={accountId} />
+        <CallPinsListTab
+          accountId={accountId}
+          dateFrom={hasDateFilter ? applied.dateFrom || undefined : undefined}
+          dateTo={hasDateFilter ? applied.dateTo || undefined : undefined}
+          pipelineId={applied.pipelineId || undefined}
+          managerIds={applied.managerIds}
+          dealStatus={applied.status !== 'all' ? applied.status : undefined}
+          tagIds={applied.tagIds}
+          statusFilter={appliedStatusFilter}
+          search={appliedSearch}
+        />
       )}
     </div>
   );

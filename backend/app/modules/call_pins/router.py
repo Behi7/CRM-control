@@ -12,7 +12,7 @@ from app.core.database import get_db
 from app.core.module_access import parse_module_settings, require_module_access_async
 from app.core.openai_client import normalize_ai_provider
 from app.core.security import get_current_user
-from app.models import Account, CallPin, CustomFieldDefinition
+from app.models import Account, CallPin, CustomFieldDefinition, Lead, LeadTag, QcCallEvaluation
 from app.modules.call_pins.schemas import (
     BuildCallPinSemanticTreeDto,
     CallPinFieldOptionDto,
@@ -56,6 +56,46 @@ router = APIRouter(tags=["Call Pins"])
 def check_account_access(user: dict, account_id: int) -> None:
     if user.get("role") != "admin" and user.get("accountId") != account_id:
         raise HTTPException(status_code=403, detail="Access denied to this account")
+
+
+def _parse_date_param(raw: Optional[str], end_of_day: bool = False) -> Optional[datetime]:
+    if not raw:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        if "T" in s:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        else:
+            time_part = "23:59:59.999999+00:00" if end_of_day else "00:00:00+00:00"
+            dt = datetime.fromisoformat(f"{s}T{time_part}")
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        else:
+            dt = dt.astimezone(timezone.utc)
+        return dt
+    except Exception:
+        return None
+
+
+def _parse_int_ids(raw: Optional[str]) -> List[int]:
+    if not raw:
+        return []
+    result: List[int] = []
+    for part in raw.split(","):
+        s = part.strip()
+        if s.isdigit():
+            val = int(s)
+            if val > 0:
+                result.append(val)
+    return result
+
+
+def _parse_str_list(raw: Optional[str]) -> List[str]:
+    if not raw:
+        return []
+    return [s for part in raw.split(",") if (s := part.strip().lower()) and s != "all"]
 
 
 _WEBHOOK_HOST_RE = re.compile(r"^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$")
@@ -520,6 +560,12 @@ async def list_call_pins(
     status: Optional[str] = Query(None),
     lead_id: Optional[int] = Query(None, alias="leadId"),
     search: Optional[str] = Query(None),
+    date_from: Optional[str] = Query(None, alias="dateFrom"),
+    date_to: Optional[str] = Query(None, alias="dateTo"),
+    pipeline_id: Optional[int] = Query(None, alias="pipelineId"),
+    managers: Optional[str] = Query(None),
+    deal_status: Optional[str] = Query(None, alias="dealStatus"),
+    tags: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=100, alias="pageSize"),
     session: AsyncSession = Depends(get_db),
@@ -533,6 +579,30 @@ async def list_call_pins(
         filters.append(CallPin.status == status)
     if lead_id is not None:
         filters.append(CallPin.lead_id == lead_id)
+
+    pin_dt = func.coalesce(QcCallEvaluation.call_date, CallPin.created_at)
+    dt_from = _parse_date_param(date_from, end_of_day=False)
+    dt_to = _parse_date_param(date_to, end_of_day=True)
+    if dt_from is not None:
+        filters.append(pin_dt >= dt_from)
+    if dt_to is not None:
+        filters.append(pin_dt <= dt_to)
+    if pipeline_id is not None:
+        filters.append(
+            or_(QcCallEvaluation.pipeline_id == pipeline_id, Lead.pipeline_id == pipeline_id)
+        )
+    manager_ids = _parse_int_ids(managers)
+    if manager_ids:
+        filters.append(
+            func.coalesce(QcCallEvaluation.amo_user_id, Lead.responsible_user_id).in_(manager_ids)
+        )
+    statuses = _parse_str_list(deal_status)
+    if statuses:
+        filters.append(Lead.status.in_(statuses))
+    tag_ids = _parse_int_ids(tags)
+    if tag_ids:
+        filters.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(tag_ids))))
+
     if search and search.strip():
         q = f"%{search.strip()}%"
         filters.append(
@@ -541,15 +611,28 @@ async def list_call_pins(
                 CallPin.lead_external_id.ilike(q),
                 CallPin.external_call_id.ilike(q),
                 CallPin.formatted_note.ilike(q),
+                Lead.name.ilike(q),
+                QcCallEvaluation.phone.ilike(q),
             )
         )
 
     total = int(
-        (await session.execute(select(func.count(CallPin.id)).where(*filters))).scalar() or 0
+        (
+            await session.execute(
+                select(func.count(CallPin.id))
+                .select_from(CallPin)
+                .outerjoin(QcCallEvaluation, CallPin.call_id == QcCallEvaluation.id)
+                .outerjoin(Lead, CallPin.lead_id == Lead.id)
+                .where(*filters)
+            )
+        ).scalar()
+        or 0
     )
     rows = (
         await session.execute(
             select(CallPin)
+            .outerjoin(QcCallEvaluation, CallPin.call_id == QcCallEvaluation.id)
+            .outerjoin(Lead, CallPin.lead_id == Lead.id)
             .where(*filters)
             .order_by(desc(CallPin.created_at), desc(CallPin.id))
             .offset((page - 1) * page_size)
@@ -642,12 +725,6 @@ async def push_call_pin_fields_endpoint(
 _ALLOWED_CALL_PIN_SOURCE_TYPES = ("call_pins_objections", "call_pins_request")
 
 
-def _parse_ids_list(ids_str: Optional[str]) -> List[int]:
-    if not ids_str:
-        return []
-    return [int(x.strip()) for x in ids_str.split(",") if x.strip().isdigit()]
-
-
 @router.get("/accounts/{account_id}/call-pins/semantic-tree")
 async def get_call_pins_semantic_tree(
     account_id: int,
@@ -671,17 +748,18 @@ async def get_call_pins_semantic_tree(
             detail=f"sourceType must be one of: {', '.join(_ALLOWED_CALL_PIN_SOURCE_TYPES)}",
         )
     try:
+        has_dates = bool((dateFrom and dateFrom.strip()) or (dateTo and dateTo.strip()))
         return await get_latest_semantic_tree(
             session,
             account_id=account_id,
             source_type=norm_source,
-            period_days=periodDays,
+            period_days=None if has_dates else periodDays,
             date_from=dateFrom,
             date_to=dateTo,
             pipeline_id=pipelineId,
-            manager_ids=_parse_ids_list(managers) or None,
+            manager_ids=_parse_int_ids(managers) or None,
             deal_status=dealStatus,
-            tag_ids=_parse_ids_list(tags) or None,
+            tag_ids=_parse_int_ids(tags) or None,
         )
     except SemanticClusterError as e:
         raise HTTPException(status_code=400, detail=str(e))

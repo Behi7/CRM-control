@@ -18,11 +18,9 @@ import {
   PhoneIncoming,
   PhoneOutgoing,
   RefreshCw,
-  Search,
   Send,
   SkipForward,
   Wand2,
-  X,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
@@ -31,6 +29,14 @@ import { callPinsApi, type CallPinItem, type CallPinTemplateField } from '../api
 interface CallPinsListTabProps {
   accountId: number;
   templateFields?: CallPinTemplateField[];
+  dateFrom?: string;
+  dateTo?: string;
+  pipelineId?: number;
+  managerIds?: number[];
+  dealStatus?: string;
+  tagIds?: number[];
+  statusFilter: string;
+  search: string;
 }
 
 const DEFAULT_FIELD_LABELS: Record<string, { ru: string; uz: string }> = {
@@ -104,16 +110,24 @@ function formatDuration(sec?: number | null): string {
   return `${m}:${String(rem).padStart(2, '0')}`;
 }
 
-export default function CallPinsListTab({ accountId, templateFields }: CallPinsListTabProps) {
+export default function CallPinsListTab({
+  accountId,
+  templateFields,
+  dateFrom,
+  dateTo,
+  pipelineId,
+  managerIds,
+  dealStatus,
+  tagIds,
+  statusFilter,
+  search,
+}: CallPinsListTabProps) {
   const { lang } = useLanguage();
   const { role } = useAuth();
   const qc = useQueryClient();
   const isUz = lang === 'uz';
   const isAdmin = role === 'admin';
 
-  const [statusFilter, setStatusFilter] = useState<string>('all');
-  const [search, setSearch] = useState<string>('');
-  const [debouncedSearch, setDebouncedSearch] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [expandedNotes, setExpandedNotes] = useState<Record<number, boolean>>({});
   const [copiedId, setCopiedId] = useState<number | null>(null);
@@ -121,6 +135,8 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
 
   const feedbackTimerRef = useRef<number | null>(null);
   const copiedTimerRef = useRef<number | null>(null);
+  const managerKey = managerIds && managerIds.length > 0 ? managerIds.join(',') : '';
+  const tagKey = tagIds && tagIds.length > 0 ? tagIds.join(',') : '';
 
   const clearFeedbackTimer = () => {
     if (feedbackTimerRef.current !== null) {
@@ -158,22 +174,14 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
     clearFeedbackTimer();
     clearCopiedTimer();
     setPage(1);
-    setStatusFilter('all');
-    setSearch('');
-    setDebouncedSearch('');
     setExpandedNotes({});
     setCopiedId(null);
     setFeedback(null);
   }, [accountId]);
 
   useEffect(() => {
-    if (search === debouncedSearch) return;
-    const timer = window.setTimeout(() => {
-      setDebouncedSearch(search);
-      setPage(1);
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [search, debouncedSearch]);
+    setPage(1);
+  }, [dateFrom, dateTo, pipelineId, managerKey, dealStatus, tagKey, statusFilter, search]);
 
   const customFieldLabels = useMemo(() => {
     const map = new Map<string, string>();
@@ -187,11 +195,29 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
   }, [templateFields]);
 
   const listQuery = useQuery({
-    queryKey: ['call-pins-list', accountId, statusFilter, debouncedSearch, page],
+    queryKey: [
+      'call-pins-list',
+      accountId,
+      statusFilter,
+      search,
+      dateFrom,
+      dateTo,
+      pipelineId,
+      managerKey,
+      dealStatus,
+      tagKey,
+      page,
+    ],
     queryFn: () =>
       callPinsApi.listPins(accountId, {
         status: statusFilter,
-        search: debouncedSearch,
+        search,
+        dateFrom,
+        dateTo,
+        pipelineId,
+        managers: managerIds && managerIds.length > 0 ? managerIds : undefined,
+        dealStatus,
+        tags: tagIds && tagIds.length > 0 ? tagIds : undefined,
         page,
         pageSize: 20,
       }),
@@ -339,32 +365,32 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
       completed: {
         cls: 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/70',
         label: isUz ? 'Tayyor' : 'Готово',
-        icon: <CheckCircle2 size={11} />,
+        icon: <CheckCircle2 size={12} />,
       },
       skipped: {
         cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700',
         label: isUz ? "O'tkazildi" : 'Пропущен',
-        icon: <SkipForward size={11} />,
+        icon: <SkipForward size={12} />,
       },
       error: {
         cls: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/70',
         label: isUz ? 'Xatolik' : 'Ошибка',
-        icon: <AlertCircle size={11} />,
+        icon: <AlertCircle size={12} />,
       },
       processing: {
         cls: 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200/80 dark:border-indigo-800/70',
         label: isUz ? 'Ishlanmoqda' : 'В обработке',
-        icon: <Loader2 size={11} className="animate-spin" />,
+        icon: <Loader2 size={12} className="animate-spin" />,
       },
       pending: {
         cls: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/70',
         label: isUz ? 'Navbatda' : 'Ожидает',
-        icon: <Clock size={11} />,
+        icon: <Clock size={12} />,
       },
     };
     const spec = map[status] || map.pending;
     return (
-      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border ${spec.cls}`}>
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium border ${spec.cls}`}>
         {spec.icon}
         <span>{spec.label}</span>
       </span>
@@ -393,8 +419,8 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
         ? isUz ? 'CRM: Qayta urinish' : 'CRM: Повтор'
         : isUz ? 'CRM: Navbatda' : 'CRM: В очереди';
     return (
-      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border tabular-nums ${cls}`}>
-        <Send size={10} />
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-medium border tabular-nums ${cls}`}>
+        <Send size={11} />
         <span>{label}</span>
       </span>
     );
@@ -429,7 +455,7 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
       label: status,
     };
     return (
-      <span className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium border ${spec.cls}`}>
+      <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium border ${spec.cls}`}>
         {spec.label}
       </span>
     );
@@ -456,7 +482,7 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
     };
     const spec = map[status] || map.skipped;
     return (
-      <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 ${spec.cls}`}>
+      <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium border shrink-0 ${spec.cls}`}>
         {spec.label}
       </span>
     );
@@ -464,8 +490,8 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
 
   return (
     <section className="ui-card overflow-hidden">
-      {/* Integrated Feed Header */}
-      <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+      {/* Compact Feed Header (filters live in shared FilterBar above) */}
+      <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <PhoneCall size={16} className="text-slate-500 dark:text-slate-400" />
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -476,58 +502,15 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value);
-              setPage(1);
-            }}
-            aria-label={isUz ? 'Holat' : 'Статус'}
-            className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-          >
-            <option value="all">{isUz ? 'Barcha holatlar' : 'Все статусы'}</option>
-            <option value="completed">{isUz ? 'Tayyor' : 'Готовые'}</option>
-            <option value="processing">{isUz ? 'Ishlanmoqda' : 'В обработке'}</option>
-            <option value="skipped">{isUz ? "O'tkazilgan" : 'Пропущенные'}</option>
-            <option value="error">{isUz ? 'Xatolar' : 'Ошибки'}</option>
-            <option value="pending">{isUz ? 'Navbatda' : 'В очереди'}</option>
-          </select>
-
-          <div className="relative flex-1 sm:w-64">
-            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={isUz ? 'Bitim ID yoki sarlavha...' : 'ID сделки или заголовок...'}
-              className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearch('');
-                  setDebouncedSearch('');
-                  setPage(1);
-                }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                aria-label={isUz ? 'Tozalash' : 'Очистить'}
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => listQuery.refetch()}
-            className="h-9 w-9 inline-flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 cursor-pointer transition-colors"
-            title={isUz ? 'Yangilash' : 'Обновить'}
-          >
-            <RefreshCw size={14} className={listQuery.isFetching ? 'animate-spin' : ''} />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => listQuery.refetch()}
+          className="h-8 px-3 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-xs font-medium text-slate-600 dark:text-slate-300 cursor-pointer transition-colors"
+          title={isUz ? 'Yangilash' : 'Обновить'}
+        >
+          <RefreshCw size={13} className={listQuery.isFetching ? 'animate-spin' : ''} />
+          <span className="hidden sm:inline">{isUz ? 'Yangilash' : 'Обновить'}</span>
+        </button>
       </div>
 
       {/* Inline feedback banner */}
@@ -595,36 +578,13 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                 {/* Row header */}
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1.5 min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-[15px] font-semibold text-slate-900 dark:text-slate-50 leading-snug">
+                        {pin.title || (isUz ? "Qo'ng'iroq xulosasi" : 'Итог звонка')}
+                      </h3>
                       {statusBadge(pin.status)}
-                      {pin.sourceMode && (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/70 dark:border-slate-700/70 tabular-nums">
-                          {pin.sourceMode === 'transcript' ? <FileText size={10} /> : <Mic size={10} />}
-                          <span>
-                            {pin.sourceMode === 'transcript'
-                              ? `${isUz ? 'Transkript' : 'Транскрипт'}${pin.transcriptId ? ` #${pin.transcriptId}` : ''}`
-                              : isUz
-                                ? 'Audio'
-                                : 'Аудио'}
-                          </span>
-                        </span>
-                      )}
-                      {pin.language && (
-                        <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold uppercase bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border border-indigo-200/70 dark:border-indigo-800/60">
-                          {pin.language}
-                        </span>
-                      )}
                       {outboxBadge(pin)}
-                      {isAdmin && pin.aiModel && (
-                        <span className="text-[11px] font-mono text-slate-400 dark:text-slate-500 pl-1">
-                          {pin.aiModel}
-                        </span>
-                      )}
                     </div>
-
-                    <h3 className="text-[15px] font-semibold text-slate-900 dark:text-slate-50 leading-snug">
-                      {pin.title || (isUz ? "Qo'ng'iroq xulosasi" : 'Итог звонка')}
-                    </h3>
 
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
                       <span className="inline-flex items-center gap-1">
@@ -639,6 +599,26 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                         <span className="text-slate-700 dark:text-slate-300 font-medium">
                           {isUz ? 'Bitim' : 'Сделка'}: {pin.leadName || `#${pin.leadExternalId}`}
                           {pin.leadExternalId ? ` (${pin.leadExternalId})` : ''}
+                        </span>
+                      )}
+                      {pin.sourceMode && (
+                        <span className="inline-flex items-center gap-1 tabular-nums">
+                          {pin.sourceMode === 'transcript' ? <FileText size={12} /> : <Mic size={12} />}
+                          {pin.sourceMode === 'transcript'
+                            ? `${isUz ? 'Transkript' : 'Транскрипт'}${pin.transcriptId ? ` #${pin.transcriptId}` : ''}`
+                            : isUz
+                              ? 'Audio'
+                              : 'Аудио'}
+                        </span>
+                      )}
+                      {pin.language && (
+                        <span className="uppercase font-medium text-slate-500 dark:text-slate-400">
+                          {pin.language}
+                        </span>
+                      )}
+                      {isAdmin && pin.aiModel && (
+                        <span className="font-mono text-slate-400 dark:text-slate-500">
+                          {pin.aiModel}
                         </span>
                       )}
                     </div>
@@ -681,7 +661,7 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                           (regenMut.isPending && !!pin.callId && regenMut.variables === pin.callId)
                         }
                         onClick={() => pushMut.mutate(pin.id)}
-                        className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                        className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-700/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                       >
                         <Send size={12} />
                         <span>
@@ -727,7 +707,7 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                         key;
                       return (
                         <div key={key} className="min-w-0">
-                          <dt className="ui-section-label text-[10px]">{lbl}</dt>
+                          <dt className="ui-section-label">{lbl}</dt>
                           <dd className="text-[13px] text-slate-800 dark:text-slate-200 mt-0.5 leading-snug">
                             {String(val)}
                           </dd>
@@ -736,7 +716,7 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                     })}
                     {customExtracted.map((item, idx) => (
                       <div key={`ext-${idx}`} className="min-w-0">
-                        <dt className="text-[10px] font-medium uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                        <dt className="text-xs font-medium uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                           {item.label}
                         </dt>
                         <dd className="text-[13px] text-slate-800 dark:text-slate-200 mt-0.5 leading-snug">
@@ -763,28 +743,28 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                   const isBusy = pushFieldsMut.isPending && pushFieldsMut.variables?.pinId === pin.id;
 
                   return (
-                    <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/35 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
+                    <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-slate-800/35 border border-slate-200/80 dark:border-slate-700/70 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
-                          <Wand2 size={13} className="text-indigo-600 dark:text-indigo-400" />
-                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                          <Wand2 size={14} className="text-indigo-600 dark:text-indigo-400" />
+                          <span className="text-[13px] font-semibold text-slate-800 dark:text-slate-100">
                             {isUz ? 'Bitim maydonlari' : 'Поля сделки'}
                           </span>
                           {fieldsOverallBadge(overallStatus)}
                         </div>
 
                         {pin.leadId && (
-                          <div className="flex flex-wrap items-center gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               disabled={pushFieldsMut.isPending}
                               onClick={() => pushFieldsMut.mutate({ pinId: pin.id, forceOverwrite: false })}
-                              className="h-7 px-2.5 rounded-lg text-[11px] font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-700/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                             >
                               {isBusy && !pushFieldsMut.variables?.forceOverwrite ? (
-                                <Loader2 size={11} className="animate-spin" />
+                                <Loader2 size={12} className="animate-spin" />
                               ) : (
-                                <Send size={11} />
+                                <Send size={12} />
                               )}
                               <span>{isUz ? "Maydonlarni qo'llash" : 'Применить поля'}</span>
                             </button>
@@ -794,10 +774,10 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                                 type="button"
                                 disabled={pushFieldsMut.isPending}
                                 onClick={() => handleForceOverwriteFields(pin.id)}
-                                className="h-7 px-2.5 rounded-lg text-[11px] font-medium border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                className="h-8 px-3 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
                               >
                                 {isBusy && pushFieldsMut.variables?.forceOverwrite && (
-                                  <Loader2 size={11} className="animate-spin" />
+                                  <Loader2 size={12} className="animate-spin" />
                                 )}
                                 <span>{isUz ? 'Qayta yozish' : 'Перезаписать'}</span>
                               </button>
@@ -807,13 +787,13 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                       </div>
 
                       {pin.fieldsUpdateData?.error && (
-                        <div className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50 text-[11px] text-rose-700 dark:text-rose-300">
+                        <div className="px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
                           {pin.fieldsUpdateData.error}
                         </div>
                       )}
 
                       {fieldItems.length > 0 ? (
-                        <div className="divide-y divide-slate-200/60 dark:divide-slate-700/60">
+                        <div className="divide-y divide-slate-200/70 dark:divide-slate-700/60">
                           {fieldItems.map((it, idx) => {
                             const reasonLabel = it.reason
                               ? FIELD_REASON_LABELS[it.reason]?.[isUz ? 'uz' : 'ru'] || it.reason
@@ -823,39 +803,39 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                             return (
                               <div
                                 key={`${it.rule_id || it.field_name}-${idx}`}
-                                className="py-1.5 first:pt-0 last:pb-0 flex flex-col gap-0.5 text-xs"
+                                className="py-2.5 first:pt-0 last:pb-0 flex flex-col gap-1"
                               >
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <span className="font-medium text-slate-800 dark:text-slate-100">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="text-[13px] font-medium text-slate-800 dark:text-slate-100">
                                     {it.field_name}
                                   </span>
                                   {fieldItemStatusBadge(it.status)}
                                   {reasonLabel && (
-                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                      ({reasonLabel})
+                                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                                      {reasonLabel}
                                     </span>
                                   )}
                                 </div>
-                                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                                <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300">
                                   <span>
-                                    <span className="text-slate-400 dark:text-slate-500">
+                                    <span className="text-slate-500 dark:text-slate-400">
                                       {isUz ? 'Ajratilgan:' : 'Извлечено:'}{' '}
                                     </span>
-                                    <span className="font-medium">
+                                    <span className="font-medium text-slate-800 dark:text-slate-200">
                                       {formatFieldValue(it.extracted_value, isUz)}
                                     </span>
                                   </span>
                                   {showPrev && (
                                     <span>
-                                      <span className="text-slate-400 dark:text-slate-500">
-                                        {isUz ? 'Avval (CRM):' : 'Было (CRM):'}{' '}
+                                      <span className="text-slate-500 dark:text-slate-400">
+                                        {isUz ? 'Avval (CRM):' : 'Было в CRM:'}{' '}
                                       </span>
                                       <span>{formatFieldValue(it.previous_value, isUz)}</span>
                                     </span>
                                   )}
                                   {showWritten && (
                                     <span>
-                                      <span className="text-slate-400 dark:text-slate-500">
+                                      <span className="text-slate-500 dark:text-slate-400">
                                         {isUz ? 'Yozildi:' : 'Записано:'}{' '}
                                       </span>
                                       <span className="text-emerald-700 dark:text-emerald-300 font-medium">
@@ -872,7 +852,7 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                         <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
                           {rawLeadFields.map(([k, v]) => (
                             <div key={k}>
-                              <span className="text-slate-400 dark:text-slate-500">{k}: </span>
+                              <span className="text-slate-500 dark:text-slate-400">{k}: </span>
                               <span className="text-slate-800 dark:text-slate-200 font-medium">
                                 {formatFieldValue(v, isUz)}
                               </span>

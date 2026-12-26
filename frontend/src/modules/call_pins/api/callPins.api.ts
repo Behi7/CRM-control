@@ -187,6 +187,12 @@ export const callPinsApi = {
       status?: string;
       leadId?: number;
       search?: string;
+      dateFrom?: string;
+      dateTo?: string;
+      pipelineId?: number;
+      managers?: number[];
+      dealStatus?: string;
+      tags?: number[];
       page?: number;
       pageSize?: number;
     } = {}
@@ -195,6 +201,12 @@ export const callPinsApi = {
     if (params.status && params.status !== 'all') query.set('status', params.status);
     if (params.leadId !== undefined) query.set('leadId', String(params.leadId));
     if (params.search && params.search.trim()) query.set('search', params.search.trim());
+    if (params.dateFrom) query.set('dateFrom', params.dateFrom);
+    if (params.dateTo) query.set('dateTo', params.dateTo);
+    if (params.pipelineId) query.set('pipelineId', String(params.pipelineId));
+    if (params.managers && params.managers.length > 0) query.set('managers', params.managers.join(','));
+    if (params.dealStatus && params.dealStatus !== 'all') query.set('dealStatus', params.dealStatus);
+    if (params.tags && params.tags.length > 0) query.set('tags', params.tags.join(','));
     if (params.page) query.set('page', String(params.page));
     if (params.pageSize) query.set('pageSize', String(params.pageSize));
     const qs = query.toString();
@@ -238,11 +250,15 @@ export const callPinsApi = {
   ) => {
     const qs = new URLSearchParams();
     qs.set('sourceType', params.sourceType);
-    qs.set('periodDays', String(params.periodDays ?? 30));
+    if (params.periodDays !== undefined && params.periodDays !== null) {
+      qs.set('periodDays', String(params.periodDays));
+    }
     if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
     if (params.dateTo) qs.set('dateTo', params.dateTo);
     if (params.pipelineId) qs.set('pipelineId', String(params.pipelineId));
     if (params.managers && params.managers.length > 0) qs.set('managers', params.managers.join(','));
+    if (params.dealStatus && params.dealStatus !== 'all') qs.set('dealStatus', params.dealStatus);
+    if (params.tags && params.tags.length > 0) qs.set('tags', params.tags.join(','));
     if (params.lang) qs.set('lang', params.lang);
     return baseApi<SemanticTreeResponse>(
       `/accounts/${accountId}/call-pins/semantic-tree?${qs.toString()}`
@@ -255,12 +271,16 @@ export const callPinsApi = {
   ) => {
     const payload: Record<string, unknown> = {
       sourceType: body.sourceType,
-      periodDays: body.periodDays ?? 30,
     };
+    if (body.periodDays !== undefined && body.periodDays !== null) {
+      payload.periodDays = body.periodDays;
+    }
     if (body.dateFrom) payload.dateFrom = body.dateFrom;
     if (body.dateTo) payload.dateTo = body.dateTo;
     if (body.pipelineId) payload.pipelineId = body.pipelineId;
     if (body.managers && body.managers.length > 0) payload.managers = body.managers;
+    if (body.dealStatus && body.dealStatus !== 'all') payload.dealStatus = body.dealStatus;
+    if (body.tags && body.tags.length > 0) payload.tags = body.tags;
     if (body.lang) payload.lang = body.lang;
     return baseApi<SemanticTreeResponse>(
       `/accounts/${accountId}/call-pins/semantic-tree/build`,

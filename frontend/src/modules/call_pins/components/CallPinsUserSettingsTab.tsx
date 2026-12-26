@@ -277,18 +277,24 @@ export default function CallPinsUserSettingsTab({
 
   return (
     <div className="space-y-5">
-      {/* Top action bar */}
+      {/* Single cohesive top header bar with one Save button */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="text-xs text-slate-500 dark:text-slate-400">
-          {isUz
-            ? "Barcha o'zgarishlar saqlangandan keyin yangi qo'ng'iroqlarga qo'llaniladi"
-            : 'Изменения применяются к новым звонкам после сохранения'}
+        <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            {isUz ? 'Modul sozlamalari' : 'Настройки модуля'}
+          </h2>
+          {isDirty && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/70">
+              <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+              {isUz ? "Saqlanmagan o'zgarishlar" : 'Есть несохранённые изменения'}
+            </span>
+          )}
         </div>
         <button
           type="button"
           disabled={!isDirty || saveMut.isPending || settingsQuery.isLoading || settingsQuery.isError}
           onClick={() => saveMut.mutate()}
-          className="h-9 px-4 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          className="h-9 px-4 rounded-lg text-[13px] font-medium bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           {saveMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
           <span>{isUz ? 'Sozlamalarni saqlash' : 'Сохранить настройки'}</span>
@@ -334,21 +340,6 @@ export default function CallPinsUserSettingsTab({
         isLoading={settingsQuery.isLoading}
         isError={settingsQuery.isError}
       />
-
-      {/* Bottom save bar when content is loaded */}
-      {!settingsQuery.isLoading && !settingsQuery.isError && (
-        <div className="flex items-center justify-end pt-1">
-          <button
-            type="button"
-            disabled={!isDirty || saveMut.isPending}
-            onClick={() => saveMut.mutate()}
-            className="h-9 px-4 rounded-lg text-xs font-medium bg-indigo-600 hover:bg-indigo-700 text-white inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            {saveMut.isPending ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
-            <span>{isUz ? 'Sozlamalarni saqlash' : 'Сохранить настройки'}</span>
-          </button>
-        </div>
-      )}
     </div>
   );
 }

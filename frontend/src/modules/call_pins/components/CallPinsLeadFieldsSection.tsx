@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import {
   AlertTriangle,
+  Check,
   Info,
   Plus,
   Trash2,
@@ -43,11 +44,31 @@ const FALLBACK_SYSTEM_FIELDS: CallPinAvailableLeadField[] = [
 ];
 
 const SEPARATOR_OPTIONS = [
-  { value: '\n', labelRu: 'Новая строка (\\n)', labelUz: 'Yangi qator (\\n)' },
+  { value: '\n', labelRu: 'Новая строка', labelUz: 'Yangi qator' },
   { value: '; ', labelRu: 'Точка с запятой (; )', labelUz: 'Nuqtali vergul (; )' },
   { value: ', ', labelRu: 'Запятая (, )', labelUz: 'Vergul (, )' },
-  { value: ' | ', labelRu: 'Разделитель ( | )', labelUz: 'Ajratuvchi ( | )' },
+  { value: ' | ', labelRu: 'Вертикальная черта ( | )', labelUz: 'Ajratuvchi ( | )' },
 ];
+
+const FIELD_TYPE_LABELS: Record<string, { ru: string; uz: string }> = {
+  text: { ru: 'Текст', uz: 'Matn' },
+  textarea: { ru: 'Многострочный текст', uz: "Ko'p qatorli matn" },
+  numeric: { ru: 'Число', uz: 'Raqam' },
+  price: { ru: 'Сумма', uz: 'Summa' },
+  select: { ru: 'Список', uz: "Ro'yxat" },
+  multiselect: { ru: 'Множ. выбор', uz: "Ko'p tanlov" },
+  checkbox: { ru: 'Флажок', uz: 'Belgi' },
+  date: { ru: 'Дата', uz: 'Sana' },
+  date_time: { ru: 'Дата и время', uz: 'Sana va vaqt' },
+  url: { ru: 'Ссылка', uz: 'Havola' },
+};
+
+function formatFieldTypeLabel(fieldType: string, isUz: boolean): string {
+  const key = (fieldType || '').toLowerCase();
+  const entry = FIELD_TYPE_LABELS[key];
+  if (entry) return isUz ? entry.uz : entry.ru;
+  return fieldType;
+}
 
 function getFieldKey(field: {
   targetType: 'system' | 'custom';
@@ -189,12 +210,12 @@ export default function CallPinsLeadFieldsSection({
       <div className="ui-card p-5 space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+            <div className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
               {isUz
                 ? "Bitim kartasini avtoto'ldirish"
                 : 'Автозаполнение карточки сделки'}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isUz
                 ? "AI qo'ng'iroqdan kerakli qiymatlarni ajratib, AmoCRM bitim maydonlariga yozadi"
                 : 'ИИ извлекает значения из звонка и заполняет выбранные поля сделки в AmoCRM'}
@@ -213,12 +234,12 @@ export default function CallPinsLeadFieldsSection({
 
         <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
+            <div className="text-[13px] font-medium text-slate-800 dark:text-slate-200">
               {isUz
                 ? "Qo'ng'iroq xulosasidan keyin avtomatik qo'llash"
                 : 'Автоматически применять после итога звонка'}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isUz
                 ? "O'chirilgan bo'lsa, qiymatlar faqat lentadagi tugma orqali qo'lda yuboriladi"
                 : 'Если выключить, извлечённые значения можно применять вручную кнопкой в ленте'}
@@ -237,12 +258,12 @@ export default function CallPinsLeadFieldsSection({
 
         <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <div className="text-xs font-medium text-slate-800 dark:text-slate-200">
+            <div className="text-[13px] font-medium text-slate-800 dark:text-slate-200">
               {isUz
                 ? "Mazmunsiz qo'ng'iroqlarni o'tkazib yuborish"
                 : 'Пропускать незначащие звонки'}
             </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {isUz
                 ? "Qisqa, javobsiz yoki xizmat qo'ng'iroqlarida maydonlarni o'zgartirmaslik"
                 : 'Не менять поля сделки по коротким, техническим или несодержательным звонкам'}
@@ -259,47 +280,48 @@ export default function CallPinsLeadFieldsSection({
           />
         </div>
 
-        <div className="flex items-start gap-2 px-3 py-2.5 rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/30 text-[11px] leading-relaxed text-indigo-800 dark:text-indigo-200">
+        <div className="flex items-start gap-2.5 px-3.5 py-2.5 rounded-lg border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/30 text-xs leading-relaxed text-indigo-800 dark:text-indigo-200">
           <Info
-            size={14}
+            size={15}
             className="text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5"
           />
           <span>
             {isUz
-              ? "AmoCRMda leads[update] vebxukini yoqish tavsiya etiladi — shunda fill_if_empty rejimi menejerlar kiritgan so'nggi o'zgarishlarni real vaqtda ko'radi."
-              : 'Убедитесь, что в AmoCRM включён вебхук leads[update] — тогда режим «Заполнять если пусто» будет видеть свежие правки менеджеров в реальном времени.'}
+              ? "AmoCRMda bitim o'zgarishi bo'yicha vebxuk yoqilganiga ishonch hosil qiling — shunda «Bo'sh bo'lsa to'ldirish» rejimi menejerlar kiritgan so'nggi tahrirlarni ko'radi."
+              : 'Убедитесь, что в AmoCRM включён вебхук на изменение сделки, чтобы режим «Заполнять если пусто» видел свежие правки менеджеров.'}
           </span>
         </div>
       </div>
 
-      {/* Excluded pipelines chips */}
+      {/* Active pipelines chips (unified with CallPinsSettingsSection) */}
       {pipelines.length > 0 && (
-        <div className="ui-card p-5 space-y-2.5">
+        <div className="ui-card p-5 space-y-3">
           <div>
-            <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-              {isUz ? 'Istisno qilingan voronkalar' : 'Исключённые воронки'}
+            <h4 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+              {isUz ? 'Avtoto‘ldirish ishlaydigan voronkalar' : 'Воронки для автозаполнения'}
             </h4>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 leading-relaxed">
               {isUz
-                ? "Tanlangan voronkalardagi bitimlarda maydonlar avtoto'ldirilmaydi"
-                : 'Нажмите на воронку, чтобы исключить её из автозаполнения полей'}
+                ? "Faol voronkalar belgilangan. O'chirilgan voronkalardagi bitim maydonlari avtomatik yangilanmaydi."
+                : 'Активные воронки отмечены галочкой. По выключенным воронкам поля сделки не обновляются.'}
             </p>
           </div>
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap gap-2">
             {pipelines.map((pipe) => {
-              const isExcluded = config.disabledPipelineIds.includes(pipe.id);
+              const isActive = !config.disabledPipelineIds.includes(pipe.id);
               return (
                 <button
                   key={pipe.id}
                   type="button"
                   onClick={() => handleTogglePipeline(pipe.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
-                    isExcluded
-                      ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/70 line-through'
-                      : 'bg-slate-50 dark:bg-slate-800/60 text-slate-700 dark:text-slate-200 border-slate-200/80 dark:border-slate-700 hover:border-indigo-400 dark:hover:border-indigo-500'
+                  className={`h-8 px-3 rounded-lg text-xs font-medium border inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    isActive
+                      ? 'bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-200 border-indigo-200 dark:border-indigo-700/80 hover:bg-indigo-100 dark:hover:bg-indigo-500/25'
+                      : 'bg-slate-50 dark:bg-slate-800/40 text-slate-500 dark:text-slate-400 border-slate-200/80 dark:border-slate-700/60 hover:text-slate-700 dark:hover:text-slate-200'
                   }`}
                 >
-                  {pipe.name}
+                  {isActive && <Check size={13} className="shrink-0" />}
+                  <span>{pipe.name}</span>
                 </button>
               );
             })}
@@ -307,14 +329,14 @@ export default function CallPinsLeadFieldsSection({
         </div>
       )}
 
-      {/* Rules list */}
-      <div className="ui-card p-5 space-y-3">
-        <div className="flex items-center justify-between gap-2">
+      {/* Rules list (flat divide-y inside one card) */}
+      <div className="ui-card overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h4 className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+            <h4 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
               {isUz ? "Avtoto'ldirish qoidalari" : 'Правила автозаполнения'}
             </h4>
-            <span className="px-1.5 py-0.5 rounded-full text-[10px] font-medium tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+            <span className="px-2 py-0.5 rounded-full text-xs font-medium tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
               {config.rules.length}
             </span>
           </div>
@@ -322,35 +344,35 @@ export default function CallPinsLeadFieldsSection({
             type="button"
             disabled={!nextAvailableField}
             onClick={handleAddRule}
-            className="h-7 px-2.5 rounded-lg text-[11px] font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+            className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed transition-colors"
           >
-            <Plus size={12} />
+            <Plus size={13} />
             <span>{isUz ? "Maydon qo'shish" : 'Добавить поле'}</span>
           </button>
         </div>
 
         {normalizedFields.customFields.length === 0 && (
-          <div className="flex items-start gap-2 px-3 py-2 rounded-lg border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] text-amber-800 dark:text-amber-200">
-            <AlertTriangle size={13} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+          <div className="mx-5 mt-4 flex items-start gap-2 px-3 py-2.5 rounded-lg border border-amber-200/80 dark:border-amber-900/60 bg-amber-50/70 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-200">
+            <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
             <span>
               {isUz
-                ? "AmoCRM custom maydonlari hali sinxronlashtirilmagan — hozircha faqat tizim maydonlari mavjud."
-                : 'Кастомные поля сделки ещё не синхронизированы — пока доступны только системные поля.'}
+                ? "Qo'shimcha AmoCRM maydonlari hali sinxronlashtirilmagan — hozircha faqat asosiy maydonlar mavjud."
+                : 'Дополнительные поля сделки ещё не синхронизированы — пока доступны только базовые поля.'}
             </span>
           </div>
         )}
 
         {config.rules.length === 0 ? (
-          <div className="py-8 px-4 rounded-xl border border-dashed border-slate-200 dark:border-slate-700/80 bg-slate-50/40 dark:bg-slate-800/20 text-center space-y-2">
-            <Wand2 size={22} className="mx-auto text-slate-300 dark:text-slate-600" />
-            <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+          <div className="py-10 px-5 text-center space-y-2">
+            <Wand2 size={24} className="mx-auto text-slate-300 dark:text-slate-600" />
+            <p className="text-[13px] text-slate-500 dark:text-slate-400 max-w-md mx-auto">
               {isUz
                 ? "Hozircha avtoto'ldirish qoidalari yo'q — AI bitim kartasini to'ldirishi uchun maydon qo'shing."
                 : 'Пока нет правил автозаполнения — добавьте поле, чтобы ИИ заполнял карточку сделки.'}
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
             {config.rules.map((rule) => {
               const currentKey = getFieldKey(rule);
               const matchedField = normalizedFields.byKey.get(currentKey);
@@ -365,50 +387,46 @@ export default function CallPinsLeadFieldsSection({
               return (
                 <div
                   key={rule.id}
-                  className={`p-3 rounded-xl border space-y-2.5 transition-colors ${
-                    rule.enabled
-                      ? 'bg-slate-50/70 dark:bg-slate-800/40 border-slate-200/80 dark:border-slate-700/70'
-                      : 'bg-slate-50/30 dark:bg-slate-900/40 border-slate-200/50 dark:border-slate-800 opacity-75'
+                  className={`px-5 py-4 space-y-3 transition-opacity ${
+                    rule.enabled ? '' : 'opacity-65'
                   }`}
                 >
-                  {/* Top row: toggle + field selector + type badge + policy + delete */}
-                  <div className="flex flex-wrap items-center gap-2">
+                  {/* Top row: toggle + field selector + subtle type + policy + delete */}
+                  <div className="flex flex-wrap items-center gap-2.5">
                     <ToggleSwitch
                       checked={rule.enabled}
                       onChange={(v) => handleUpdateRule(rule.id, { enabled: v })}
                       label={rule.fieldName}
                     />
 
-                    <div className="flex-1 min-w-[180px] flex items-center gap-1.5">
+                    <div className="flex-1 min-w-[200px] flex items-center gap-2">
                       <select
                         value={currentKey}
                         onChange={(e) => handleSelectField(rule, e.target.value)}
-                        className="ui-control flex-1 min-w-0 px-2.5 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
+                        className="ui-control flex-1 min-w-0 px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                       >
                         {!matchedField && (
-                          <option value={currentKey}>
-                            {rule.fieldName} ({fieldType})
-                          </option>
+                          <option value={currentKey}>{rule.fieldName}</option>
                         )}
-                        <optgroup label={isUz ? 'Tizim maydonlari' : 'Системные поля'}>
+                        <optgroup label={isUz ? 'Asosiy maydonlar' : 'Системные поля'}>
                           {normalizedFields.systemFields.map((f) => {
                             const key = getFieldKey(f);
                             const disabled = key !== currentKey && usedKeys.has(key);
                             return (
                               <option key={key} value={key} disabled={disabled}>
-                                {getSystemFieldLabel(f.systemField, f.name, isUz)} ({f.fieldType})
+                                {getSystemFieldLabel(f.systemField, f.name, isUz)}
                               </option>
                             );
                           })}
                         </optgroup>
                         {normalizedFields.customFields.length > 0 && (
-                          <optgroup label={isUz ? 'Custom maydonlar' : 'Пользовательские поля'}>
+                          <optgroup label={isUz ? "Qo'shimcha maydonlar" : 'Пользовательские поля'}>
                             {normalizedFields.customFields.map((f) => {
                               const key = getFieldKey(f);
                               const disabled = key !== currentKey && usedKeys.has(key);
                               return (
                                 <option key={key} value={key} disabled={disabled}>
-                                  {f.name} ({f.fieldType})
+                                  {f.name}
                                 </option>
                               );
                             })}
@@ -416,8 +434,8 @@ export default function CallPinsLeadFieldsSection({
                         )}
                       </select>
 
-                      <span className="shrink-0 px-1.5 py-0.5 rounded-md text-[10px] font-mono bg-slate-200/70 dark:bg-slate-700/70 text-slate-600 dark:text-slate-300">
-                        {fieldType}
+                      <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
+                        {formatFieldTypeLabel(fieldType, isUz)}
                       </span>
                     </div>
 
@@ -428,7 +446,7 @@ export default function CallPinsLeadFieldsSection({
                           policy: e.target.value as CallPinLeadFieldPolicy,
                         })
                       }
-                      className="ui-control px-2.5 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
+                      className="ui-control px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                     >
                       <option value="fill_if_empty">
                         {isUz ? "Bo'sh bo'lsa to'ldirish" : 'Заполнять если пусто'}
@@ -450,7 +468,7 @@ export default function CallPinsLeadFieldsSection({
                           handleUpdateRule(rule.id, { appendSeparator: e.target.value })
                         }
                         title={isUz ? 'Ajratuvchi' : 'Разделитель'}
-                        className="ui-control px-2 text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
+                        className="ui-control px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                       >
                         {SEPARATOR_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -464,21 +482,22 @@ export default function CallPinsLeadFieldsSection({
                       type="button"
                       onClick={() => handleRemoveRule(rule.id)}
                       title={isUz ? "O'chirish" : 'Удалить'}
-                      className="p-1.5 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
+                      aria-label={isUz ? "O'chirish" : 'Удалить'}
+                      className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0 transition-colors"
                     >
                       <Trash2 size={14} />
                     </button>
                   </div>
 
                   {/* Instruction textarea */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
                         {isUz
-                          ? 'Nima yozish / AI uchun ko‘rsatma'
+                          ? "Nima yozish / AI uchun ko'rsatma"
                           : 'Что писать / инструкция для ИИ'}
                       </label>
-                      <span className="text-[10px] text-slate-400 tabular-nums">
+                      <span className="text-xs text-slate-400 tabular-nums">
                         {(rule.instruction || '').length}/400
                       </span>
                     </div>
@@ -496,31 +515,29 @@ export default function CallPinsLeadFieldsSection({
                           ? "Masalan: mijoz aytgan qulay yetkazib berish manzilini yozish..."
                           : 'Например: запиши согласованный адрес доставки или бюджет, озвученный клиентом...'
                       }
-                      className="w-full p-2 rounded-lg text-xs border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none resize-y"
+                      className="w-full p-2.5 rounded-lg text-[13px] border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none resize-y"
                     />
                   </div>
 
-                  {/* Enum preview chips for select / multiselect */}
+                  {/* Concise enum options preview for select / multiselect */}
                   {enums.length > 0 && (
-                    <div className="space-y-1">
-                      <span className="text-[10px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                        {isUz ? 'AmoCRM variantlari' : 'Варианты в AmoCRM'}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs text-slate-500 dark:text-slate-400 mr-1">
+                        {isUz ? 'Variantlar:' : 'Варианты:'}
                       </span>
-                      <div className="flex flex-wrap gap-1">
-                        {enums.slice(0, 20).map((item) => (
-                          <span
-                            key={item.id}
-                            className="px-2 py-0.5 rounded-md text-[10px] bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300"
-                          >
-                            {item.value}
-                          </span>
-                        ))}
-                        {enums.length > 20 && (
-                          <span className="px-2 py-0.5 rounded-md text-[10px] text-slate-400 tabular-nums">
-                            +{enums.length - 20}
-                          </span>
-                        )}
-                      </div>
+                      {enums.slice(0, 6).map((item) => (
+                        <span
+                          key={item.id}
+                          className="px-2 py-0.5 rounded-md text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                        >
+                          {item.value}
+                        </span>
+                      ))}
+                      {enums.length > 6 && (
+                        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                          +{enums.length - 6}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
