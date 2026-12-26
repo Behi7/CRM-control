@@ -673,7 +673,7 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                       </button>
                     )}
 
-                    {isAdmin && pin.formattedNote && pin.leadId && (
+                    {pin.formattedNote && pin.leadId && (
                       <button
                         type="button"
                         disabled={
@@ -773,7 +773,7 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                           {fieldsOverallBadge(overallStatus)}
                         </div>
 
-                        {isAdmin && pin.leadId && (
+                        {pin.leadId && (
                           <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               type="button"

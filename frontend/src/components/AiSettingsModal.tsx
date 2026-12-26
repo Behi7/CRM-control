@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -16,26 +17,11 @@ import { adminApi, analyticsApi } from '../api/client';
 import { useLanguage } from '../i18n/LanguageContext';
 import ModalPortal from '../shared/components/ModalPortal';
 import TopicsSection from '../modules/telegram_bots/components/TopicsSection';
-import CallPinsSettingsSection, {
-  createCallPinFieldUid,
-  remapCallPinFieldLabels,
-  resolveCallPinTargetLang,
-  type CallPinEditableField,
-} from '../modules/call_pins/components/CallPinsSettingsSection';
+import CallPinsSettingsSection from '../modules/call_pins/components/CallPinsSettingsSection';
 import {
   callPinsApi,
   type CallPinInputSource,
-  type CallPinLeadFieldsConfig,
-  type CallPinOutputLanguage,
 } from '../modules/call_pins/api/callPins.api';
-
-const DEFAULT_CALL_PINS_LEAD_FIELDS_CONFIG: CallPinLeadFieldsConfig = {
-  enabled: false,
-  autoApply: true,
-  onlyMeaningful: true,
-  disabledPipelineIds: [],
-  rules: [],
-};
 import type { AiProvider } from './ai_settings/AiProviderToggle';
 import AiSettingsSidebar from './ai_settings/AiSettingsSidebar';
 import AnomaliesSettingsTab from './ai_settings/AnomaliesSettingsTab';
@@ -61,6 +47,7 @@ export default function AiSettingsModal({
   onClose,
 }: AiSettingsModalProps) {
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const { t, lang } = useLanguage();
   const isUz = lang === 'uz';
 
@@ -108,19 +95,11 @@ export default function AiSettingsModal({
   const [crmNodesEnabled, setCrmNodesEnabled] = useState(false);
   const [telegramBotsEnabled, setTelegramBotsEnabled] = useState(false);
 
-  // Call Pins settings
+  // Call Pins system settings (working settings live in CallPinsPage → Settings)
   const [callPinsEnabled, setCallPinsEnabled] = useState(false);
-  const [callPinsAutoPostToCrm, setCallPinsAutoPostToCrm] = useState(true);
-  const [callPinsOutputLanguage, setCallPinsOutputLanguage] = useState<CallPinOutputLanguage>('auto');
   const [callPinsInputSource, setCallPinsInputSource] = useState<CallPinInputSource>('audio');
   const [callPinsAiProvider, setCallPinsAiProvider] = useState<AiProvider>('gemini');
-  const [callPinsMinDurationSec, setCallPinsMinDurationSec] = useState(30);
   const [callPinsAiModel, setCallPinsAiModel] = useState('');
-  const [callPinsTemplateFields, setCallPinsTemplateFields] = useState<CallPinEditableField[]>([]);
-  const [callPinsSystemPrompt, setCallPinsSystemPrompt] = useState('');
-  const [callPinsLeadFieldsConfig, setCallPinsLeadFieldsConfig] = useState<CallPinLeadFieldsConfig>(
-    DEFAULT_CALL_PINS_LEAD_FIELDS_CONFIG
-  );
   const callPinsHydratedForAccountRef = useRef<number | null>(null);
 
   // 3-Level Visibility settings (1: Hidden, 2: Teaser, 3: Active)
@@ -193,38 +172,10 @@ export default function AiSettingsModal({
     if (!data || data.accountId !== accountId) return;
     if (callPinsHydratedForAccountRef.current === accountId) return;
 
-    setCallPinsAutoPostToCrm(data.autoPostToCrm);
-    const loadedOutputLang = data.outputLanguage || 'auto';
-    setCallPinsOutputLanguage(loadedOutputLang);
     setCallPinsInputSource(data.inputSource === 'transcript' ? 'transcript' : 'audio');
-    setCallPinsMinDurationSec(data.minDurationSec || 30);
     setCallPinsAiModel(data.aiModel || '');
-    const hydratedFields: CallPinEditableField[] = (data.templateFields || []).map((f) => ({
-      _uid: createCallPinFieldUid(),
-      key: f.key,
-      label: f.label,
-      instruction: f.instruction || '',
-    }));
-    setCallPinsTemplateFields(
-      remapCallPinFieldLabels(
-        hydratedFields,
-        data.presets || [],
-        resolveCallPinTargetLang(loadedOutputLang, lang)
-      )
-    );
-    setCallPinsSystemPrompt(data.systemPrompt || '');
-    const rawLeadFields = data.leadFieldsConfig;
-    setCallPinsLeadFieldsConfig({
-      enabled: Boolean(rawLeadFields?.enabled),
-      autoApply: rawLeadFields?.autoApply ?? true,
-      onlyMeaningful: rawLeadFields?.onlyMeaningful ?? true,
-      disabledPipelineIds: Array.isArray(rawLeadFields?.disabledPipelineIds)
-        ? rawLeadFields.disabledPipelineIds
-        : [],
-      rules: Array.isArray(rawLeadFields?.rules) ? rawLeadFields.rules : [],
-    });
     callPinsHydratedForAccountRef.current = accountId;
-  }, [callPinsSettingsQuery.data, accountId, lang]);
+  }, [callPinsSettingsQuery.data, accountId]);
 
   useEffect(() => {
     const d = settingsQuery.data;
@@ -506,46 +457,8 @@ export default function AiSettingsModal({
         ...(transcriptionResetActivatedAt ? { transcriptionResetActivatedAt: true } : {}),
       };
       if (callPinsHydratedForAccountRef.current === accountId) {
-        const sanitizedMinDuration = Math.max(5, Number(callPinsMinDurationSec) || 30);
-        const sanitizedEditableFields = callPinsTemplateFields
-          .map((f) => ({
-            ...f,
-            key: f.key.trim().replace(/\s+/g, '_').toLowerCase(),
-            label: f.label.trim(),
-            instruction: (f.instruction || '').trim(),
-          }))
-          .filter((f) => f.key && f.label);
-
-        payload.callPinsAutoPostToCrm = callPinsAutoPostToCrm;
-        payload.callPinsOutputLanguage = callPinsOutputLanguage;
         payload.callPinsInputSource = callPinsInputSource;
-        payload.callPinsMinDurationSec = sanitizedMinDuration;
         payload.callPinsAiModel = callPinsAiModel.trim();
-        payload.callPinsTemplateFields = sanitizedEditableFields.map(({ _uid, ...rest }) => rest);
-        payload.callPinsSystemPrompt = callPinsSystemPrompt.trim();
-        const sanitizedLeadFieldsConfig: CallPinLeadFieldsConfig = {
-          enabled: Boolean(callPinsLeadFieldsConfig.enabled),
-          autoApply: Boolean(callPinsLeadFieldsConfig.autoApply),
-          onlyMeaningful: Boolean(callPinsLeadFieldsConfig.onlyMeaningful),
-          disabledPipelineIds: Array.isArray(callPinsLeadFieldsConfig.disabledPipelineIds)
-            ? callPinsLeadFieldsConfig.disabledPipelineIds
-            : [],
-          rules: (callPinsLeadFieldsConfig.rules || []).map((rule) => {
-            const ft = (rule.fieldType || '').toLowerCase();
-            const canAppend = ft === 'text' || ft === 'textarea';
-            return {
-              ...rule,
-              instruction: (rule.instruction || '').trim().slice(0, 400),
-              policy: rule.policy === 'append' && !canAppend ? 'fill_if_empty' : rule.policy,
-              appendSeparator: rule.appendSeparator || '\n',
-            };
-          }),
-        };
-        payload.callPinsLeadFieldsConfig = sanitizedLeadFieldsConfig;
-
-        setCallPinsMinDurationSec(sanitizedMinDuration);
-        setCallPinsTemplateFields(sanitizedEditableFields);
-        setCallPinsLeadFieldsConfig(sanitizedLeadFieldsConfig);
       } else if (settingsQuery.data?.callPinsInputSource !== undefined) {
         payload.callPinsInputSource = callPinsInputSource;
       }
@@ -838,30 +751,22 @@ export default function AiSettingsModal({
                         disabledNotice={t('ai_module_disabled_hint')}
                       />
                       <CallPinsSettingsSection
-                        autoPostToCrm={callPinsAutoPostToCrm}
-                        onAutoPostToCrmChange={setCallPinsAutoPostToCrm}
-                        outputLanguage={callPinsOutputLanguage}
-                        onOutputLanguageChange={setCallPinsOutputLanguage}
+                        mode="admin"
                         inputSource={callPinsInputSource}
                         onInputSourceChange={handleCallPinsInputSourceChange}
                         transcriptionEnabled={transcriptionEnabled}
-                        minDurationSec={callPinsMinDurationSec}
-                        onMinDurationSecChange={setCallPinsMinDurationSec}
                         aiModel={callPinsAiModel}
                         onAiModelChange={setCallPinsAiModel}
                         aiProvider={callPinsAiProvider}
                         onAiProviderChange={setCallPinsAiProvider}
                         hasOpenaiKey={hasOpenaiKey}
-                        templateFields={callPinsTemplateFields}
-                        onTemplateFieldsChange={setCallPinsTemplateFields}
-                        systemPrompt={callPinsSystemPrompt}
-                        onSystemPromptChange={setCallPinsSystemPrompt}
                         effectiveAiModel={callPinsSettingsQuery.data?.effectiveAiModel || model || 'gemini-2.5-flash'}
-                        presets={callPinsSettingsQuery.data?.presets || []}
-                        leadFieldsConfig={callPinsLeadFieldsConfig}
-                        onLeadFieldsConfigChange={setCallPinsLeadFieldsConfig}
-                        availableLeadFields={callPinsSettingsQuery.data?.availableLeadFields || []}
-                        pipelines={pipelines}
+                        webhookUrl={callPinsSettingsQuery.data?.webhookUrl}
+                        hasWebhookSecret={callPinsSettingsQuery.data?.hasWebhookSecret}
+                        onOpenModuleSettings={() => {
+                          onClose();
+                          navigate(`/admin/call-pins/${accountId}?tab=settings`);
+                        }}
                         isLoading={callPinsSettingsQuery.isLoading}
                         isError={callPinsSettingsQuery.isError}
                       />

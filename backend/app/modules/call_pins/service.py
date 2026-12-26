@@ -2570,11 +2570,9 @@ async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
                 ])
             if started_at_dt is not None:
                 filters.append(QcCallEvaluation.call_date >= started_at_dt)
-            if acc_input_source != "transcript" and disabled_pipes:
-                filters.append(
-                    (QcCallEvaluation.pipeline_id.is_(None))
-                    | (QcCallEvaluation.pipeline_id.notin_(disabled_pipes))
-                )
+            if disabled_pipes:
+                eff_pipe = func.coalesce(Lead.pipeline_id, QcCallEvaluation.pipeline_id)
+                filters.append(eff_pipe.is_(None) | eff_pipe.notin_(disabled_pipes))
             account_clauses.append(and_(*filters))
 
         remaining = limit - len(candidate_ids)
@@ -2589,6 +2587,8 @@ async def _find_candidate_call_ids(limit: int = 10) -> List[int]:
                 )
                 .label("rn"),
             )
+            .select_from(QcCallEvaluation)
+            .outerjoin(Lead, Lead.id == QcCallEvaluation.lead_id)
             .where(or_(*account_clauses), not_(subq))
             .subquery("ranked_new")
         )

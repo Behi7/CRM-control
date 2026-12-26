@@ -470,12 +470,21 @@ async def update_call_pins_settings(
     user: dict = Depends(get_current_user),
 ):
     check_account_access(user, account_id)
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admin can update call pins settings")
-
-    acc = (await session.execute(select(Account).where(Account.id == account_id))).scalar_one_or_none()
-    if not acc:
-        raise HTTPException(status_code=404, detail="Account not found")
+    is_admin = user.get("role") == "admin"
+    if not is_admin:
+        if (
+            dto.isEnabled is not None
+            or dto.visibilityLevel is not None
+            or dto.inputSource is not None
+            or dto.aiProvider is not None
+            or dto.aiModel is not None
+            or bool(dto.regenerateSecret)
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Only admin can modify system call pins settings",
+            )
+    acc, _, _ = await require_module_access_async(session, account_id, user, "call_pins")
 
     valid_cf_map: Optional[Dict[int, CustomFieldDefinition]] = None
     if dto.leadFieldsConfig is not None:
@@ -502,7 +511,7 @@ async def update_call_pins_settings(
 
     await session.commit()
     available_fields = await _load_available_lead_fields(session, acc.id)
-    return _serialize_settings(request, acc, is_admin=True, available_lead_fields=available_fields)
+    return _serialize_settings(request, acc, is_admin=is_admin, available_lead_fields=available_fields)
 
 
 @router.get("/accounts/{account_id}/call-pins/list", response_model=CallPinListResponseDto)
@@ -589,8 +598,6 @@ async def push_call_pin_endpoint(
     user: dict = Depends(get_current_user),
 ):
     check_account_access(user, account_id)
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admin can push call summaries to CRM")
     await require_module_access_async(session, account_id, user, "call_pins")
 
     pin, outbox = await push_pin_to_crm(session, account_id, pin_id)
@@ -611,8 +618,6 @@ async def push_call_pin_fields_endpoint(
     user: dict = Depends(get_current_user),
 ):
     check_account_access(user, account_id)
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admin can push call pin fields to CRM")
     acc, _, _ = await require_module_access_async(session, account_id, user, "call_pins")
 
     pin = (

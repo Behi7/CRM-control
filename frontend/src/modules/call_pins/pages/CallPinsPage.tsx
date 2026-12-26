@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, GitBranch, Loader2, Pin } from 'lucide-react';
+import { AlertCircle, ArrowLeft, GitBranch, Loader2, Pin, Settings } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
-import { adminApi, py2Api } from '../../../api/client';
+import { adminApi, py2Api, userApi } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
@@ -16,15 +16,17 @@ import SemanticTreePanel, {
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
 import { callPinsApi } from '../api/callPins.api';
 import CallPinsListTab from '../components/CallPinsListTab';
+import CallPinsUserSettingsTab from '../components/CallPinsUserSettingsTab';
 
 export default function CallPinsPage() {
   const { lang } = useLanguage();
   const { role } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const params = useParams<{ accountId?: string }>();
   const isUz = lang === 'uz';
 
-  const { effectiveAccountId, applied } = useFilterContext();
+  const { effectiveAccountId, applied, pipelines: ctxPipelines } = useFilterContext();
   const hasRouteParam = params.accountId !== undefined;
   const parsedRouteId =
     hasRouteParam && /^\d+$/.test(params.accountId || '') ? Number(params.accountId) : null;
@@ -61,7 +63,20 @@ export default function CallPinsPage() {
             )
           : null;
 
-  const [activeTab, setActiveTab] = useState<'list' | 'topics'>('list');
+  const initialTabParam = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState<'list' | 'topics' | 'settings'>(
+    initialTabParam === 'settings'
+      ? 'settings'
+      : initialTabParam === 'topics'
+        ? 'topics'
+        : 'list'
+  );
+
+  useEffect(() => {
+    if (initialTabParam === 'settings' || initialTabParam === 'topics' || initialTabParam === 'list') {
+      setActiveTab(initialTabParam);
+    }
+  }, [initialTabParam]);
   const [sourceType, setSourceType] = useState<'call_pins_objections' | 'call_pins_request'>(
     'call_pins_objections'
   );
@@ -70,6 +85,26 @@ export default function CallPinsPage() {
   const vis = resolveModuleVisibility(role, currentAcc, 'callPins', true);
   const isLocked = role !== 'admin' && vis === 2;
   const isHidden = role !== 'admin' && vis === 1;
+
+  const accountPipelinesQuery = useQuery({
+    queryKey: ['pipelines', accountId],
+    queryFn: () => userApi.pipelines(accountId!),
+    enabled:
+      activeTab === 'settings' &&
+      accountId !== null &&
+      accountId !== effectiveAccountId &&
+      !isLocked &&
+      !isHidden,
+    staleTime: 60_000,
+  });
+
+  const rawPipelines =
+    accountId !== null && accountId === effectiveAccountId
+      ? ctxPipelines
+      : accountPipelinesQuery.data?.items || [];
+  const pagePipelines: Array<{ id: number; name: string }> = rawPipelines
+    .map((p: any) => ({ id: Number(p.id), name: String(p.name || `#${p.id}`) }))
+    .filter((p: { id: number; name: string }) => Number.isFinite(p.id) && p.id > 0);
 
   const treePeriodDays = derivePeriodDays(applied.dateFrom, applied.dateTo, applied.datePreset);
   const treeDateRangeLabel = formatDateRangeLabel(applied.dateFrom, applied.dateTo, isUz);
@@ -242,6 +277,7 @@ export default function CallPinsPage() {
         {([
           { id: 'list' as const, label: isUz ? 'Yakunlar' : 'Итоги', icon: Pin },
           { id: 'topics' as const, label: isUz ? "E'tirozlar mavzulari" : 'Темы возражений', icon: GitBranch },
+          { id: 'settings' as const, label: isUz ? 'Sozlamalar' : 'Настройки', icon: Settings },
         ]).map((tab) => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -263,7 +299,13 @@ export default function CallPinsPage() {
         })}
       </div>
 
-      {activeTab === 'topics' ? (
+      {activeTab === 'settings' ? (
+        <CallPinsUserSettingsTab
+          accountId={accountId}
+          pipelines={pagePipelines}
+          isUz={isUz}
+        />
+      ) : activeTab === 'topics' ? (
         <SemanticTreePanel
           title={
             sourceType === 'call_pins_objections'
