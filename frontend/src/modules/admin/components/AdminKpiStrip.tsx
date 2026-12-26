@@ -3,7 +3,12 @@ import { useLanguage } from '@/i18n/LanguageContext';
 export type AdminAccountFilter = 'all' | 'active' | 'stopped' | 'issues' | 'ai';
 
 export function isAccountIssue(a: any): boolean {
-  return a.syncStatus !== 'active' || a.tokenStatus === 'expired' || a.backfillStatus === 'failed';
+  return (
+    a.syncStatus !== 'active' ||
+    a.status === 'disconnected' ||
+    a.tokenStatus === 'expired' ||
+    a.backfillStatus === 'failed'
+  );
 }
 
 interface AdminKpiStripProps {

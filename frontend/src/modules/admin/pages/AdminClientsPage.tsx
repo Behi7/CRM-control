@@ -58,18 +58,20 @@ export default function AdminClientsPage() {
   const stopSyncMut = useMutation({
     mutationFn: adminApi.stopSync,
     onSuccess: (updated: any) => {
-      qc.setQueryData(['accounts'], (old: any[]) =>
-        old ? old.map((a) => (a.id === updated.id ? { ...a, ...updated } : a)) : [],
-      );
+      qc.setQueryData(['accounts'], (old: any[] | undefined) => {
+        if (!updated?.id) return old;
+        return old ? old.map((a) => (a.id === updated.id ? { ...a, ...updated } : a)) : [];
+      });
       qc.invalidateQueries({ queryKey: ['accounts'] });
     },
   });
   const startSyncMut = useMutation({
     mutationFn: adminApi.startSync,
     onSuccess: (updated: any) => {
-      qc.setQueryData(['accounts'], (old: any[]) =>
-        old ? old.map((a) => (a.id === updated.id ? { ...a, ...updated } : a)) : [],
-      );
+      qc.setQueryData(['accounts'], (old: any[] | undefined) => {
+        if (!updated?.id) return old;
+        return old ? old.map((a) => (a.id === updated.id ? { ...a, ...updated } : a)) : [];
+      });
       qc.invalidateQueries({ queryKey: ['accounts'] });
     },
   });
@@ -141,7 +143,7 @@ export default function AdminClientsPage() {
         onOpenAi={setAiAccount}
         onRetryBackfill={(id) => retryMut.mutate(id)}
         onToggleSync={(a) => {
-          if (a.syncStatus === 'stopped') startSyncMut.mutate(a.id);
+          if (a.syncStatus === 'stopped' || a.status === 'disconnected') startSyncMut.mutate(a.id);
           else stopSyncMut.mutate(a.id);
         }}
         onDelete={(a) => {

@@ -58,7 +58,7 @@ export default function AdminClientsTable({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return accounts.filter((a) => {
-      if (filter === 'active' && a.syncStatus !== 'active') return false;
+      if (filter === 'active' && (a.syncStatus !== 'active' || a.status === 'disconnected')) return false;
       if (filter === 'stopped' && a.syncStatus === 'active') return false;
       if (filter === 'issues' && !isAccountIssue(a)) return false;
       if (filter === 'ai' && !a.aiEnabled) return false;
@@ -180,6 +180,8 @@ export default function AdminClientsTable({
             ) : (
               filtered.map((a) => {
                 const isStopped = a.syncStatus === 'stopped';
+                const isDisconnected = a.status === 'disconnected';
+                const canStart = isStopped || isDisconnected;
                 const hasIssue = isAccountIssue(a);
                 const isTokenActive = a.tokenStatus === 'active';
                 return (
@@ -213,6 +215,11 @@ export default function AdminClientsTable({
 
                     <td className="px-4 py-3.5 align-middle">
                       <div className="flex flex-wrap items-center gap-1.5">
+                        {isDisconnected && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/60">
+                            {isUz ? 'Uzilgan' : 'Отключён'}
+                          </span>
+                        )}
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium ${
                             isTokenActive
@@ -249,14 +256,14 @@ export default function AdminClientsTable({
                           type="button"
                           onClick={() => onToggleSync(a)}
                           disabled={isSyncPending}
-                          title={isStopped ? t('start_sync') : t('stop_sync')}
+                          title={canStart ? t('start_sync') : t('stop_sync')}
                           className={`inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-xs font-medium border transition-colors cursor-pointer disabled:opacity-50 ${
-                            isStopped
+                            canStart
                               ? 'bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:hover:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800/70'
                               : 'bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/50 dark:hover:bg-rose-900/50 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800/70'
                           }`}
                         >
-                          {isStopped ? (
+                          {canStart ? (
                             <>
                               <Play size={11} className="fill-current" />
                               <span>{isUz ? 'Boshlash' : 'Старт'}</span>

@@ -441,7 +441,7 @@ async def stop_sync(account_id: int, db: AsyncSession = Depends(get_db)):
 
     acc.sync_status = "stopped"
     await db.commit()
-    return {"ok": True}
+    return {"ok": True, "id": acc.id, "syncStatus": acc.sync_status, "status": acc.status}
 
 @router.post("/accounts/{account_id}/start-sync")
 async def start_sync(account_id: int, db: AsyncSession = Depends(get_db)):
@@ -452,6 +452,7 @@ async def start_sync(account_id: int, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Account not found")
 
     acc.sync_status = "active"
+    acc.status = "connected"
 
     now_utc = datetime.now(timezone.utc)
     # При возобновлении синхронизации фиксируем курсор звонков на текущее время,
@@ -472,7 +473,7 @@ async def start_sync(account_id: int, db: AsyncSession = Depends(get_db)):
     )
 
     await db.commit()
-    return {"ok": True}
+    return {"ok": True, "id": acc.id, "syncStatus": acc.sync_status, "status": acc.status}
 
 @router.get("/accounts/{account_id}/webhook")
 async def get_account_webhook(account_id: int, request: Request, db: AsyncSession = Depends(get_db)):
