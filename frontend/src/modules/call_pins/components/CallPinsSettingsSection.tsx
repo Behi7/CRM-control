@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
@@ -160,9 +161,32 @@ export default function CallPinsSettingsSection({
   isError = false,
 }: CallPinsSettingsSectionProps) {
   const { lang } = useLanguage();
+  const [searchParams, setSearchParams] = useSearchParams();
   const isUz = lang === 'uz';
   const noteLang = resolveCallPinTargetLang(outputLanguage, lang);
-  const [subTab, setSubTab] = useState<'note' | 'fields'>('note');
+  const isUserMode = mode === 'user';
+  const sectionParam = isUserMode ? searchParams.get('section') : null;
+  const [subTab, setSubTab] = useState<'note' | 'fields'>(
+    isUserMode && sectionParam === 'fields' ? 'fields' : 'note'
+  );
+
+  useEffect(() => {
+    if (!isUserMode) return;
+    setSubTab(sectionParam === 'fields' ? 'fields' : 'note');
+  }, [isUserMode, sectionParam]);
+
+  const handleSelectSubTab = (nextSubTab: 'note' | 'fields') => {
+    setSubTab(nextSubTab);
+    if (!isUserMode) return;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('section', nextSubTab);
+        return next;
+      },
+      { replace: true }
+    );
+  };
   const [customModeUids, setCustomModeUids] = useState<string[]>([]);
   const showAdminControls = mode === 'admin' || mode === 'all';
   const showUserControls = mode === 'user' || mode === 'all';
@@ -610,7 +634,7 @@ export default function CallPinsSettingsSection({
         <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70">
           <button
             type="button"
-            onClick={() => setSubTab('note')}
+            onClick={() => handleSelectSubTab('note')}
             className={`h-8 px-3.5 rounded-md text-[13px] font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer ${
               subTab === 'note'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -627,7 +651,7 @@ export default function CallPinsSettingsSection({
           </button>
           <button
             type="button"
-            onClick={() => setSubTab('fields')}
+            onClick={() => handleSelectSubTab('fields')}
             className={`h-8 px-3.5 rounded-md text-[13px] font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer ${
               subTab === 'fields'
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'

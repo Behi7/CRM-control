@@ -22,7 +22,7 @@ export default function CallPinsPage() {
   const { lang } = useLanguage();
   const { role } = useAuth();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const params = useParams<{ accountId?: string }>();
   const isUz = lang === 'uz';
 
@@ -63,23 +63,60 @@ export default function CallPinsPage() {
             )
           : null;
 
-  const initialTabParam = searchParams.get('tab');
+  const tabParam = searchParams.get('tab');
+  const sourceParam = searchParams.get('source');
   const [activeTab, setActiveTab] = useState<'list' | 'topics' | 'settings'>(
-    initialTabParam === 'settings'
+    tabParam === 'settings'
       ? 'settings'
-      : initialTabParam === 'topics'
+      : tabParam === 'topics'
         ? 'topics'
         : 'list'
   );
+  const [sourceType, setSourceType] = useState<'call_pins_objections' | 'call_pins_request'>(
+    sourceParam === 'request' ? 'call_pins_request' : 'call_pins_objections'
+  );
 
   useEffect(() => {
-    if (initialTabParam === 'settings' || initialTabParam === 'topics' || initialTabParam === 'list') {
-      setActiveTab(initialTabParam);
+    if (tabParam === 'settings' || tabParam === 'topics' || tabParam === 'list') {
+      setActiveTab(tabParam);
+    } else if (tabParam === null) {
+      setActiveTab('list');
     }
-  }, [initialTabParam]);
-  const [sourceType, setSourceType] = useState<'call_pins_objections' | 'call_pins_request'>(
-    'call_pins_objections'
-  );
+  }, [tabParam]);
+
+  useEffect(() => {
+    if (sourceParam === 'request') {
+      setSourceType('call_pins_request');
+    } else if (sourceParam === 'objections' || sourceParam === null) {
+      setSourceType('call_pins_objections');
+    }
+  }, [sourceParam]);
+
+  const handleSelectTab = (tab: 'list' | 'topics' | 'settings') => {
+    setActiveTab(tab);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('tab', tab);
+        if (tab !== 'topics') next.delete('source');
+        if (tab !== 'settings') next.delete('section');
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  const handleSelectSource = (nextSource: 'call_pins_objections' | 'call_pins_request') => {
+    setSourceType(nextSource);
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.set('source', nextSource === 'call_pins_request' ? 'request' : 'objections');
+        return next;
+      },
+      { replace: true }
+    );
+  };
 
   // List-tab extra filters wired into shared FilterBar (matching QualityControlPage)
   const [draftStatusFilter, setDraftStatusFilter] = useState<string>('all');
@@ -378,7 +415,7 @@ export default function CallPinsPage() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleSelectTab(tab.id)}
               className={`inline-flex items-center gap-2 px-3.5 py-2.5 text-[13px] font-medium border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 active
                   ? 'border-indigo-600 text-indigo-600 dark:border-indigo-400 dark:text-indigo-400'
@@ -436,7 +473,7 @@ export default function CallPinsPage() {
             <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
               <button
                 type="button"
-                onClick={() => setSourceType('call_pins_objections')}
+                onClick={() => handleSelectSource('call_pins_objections')}
                 className={`px-2.5 h-7 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   sourceType === 'call_pins_objections'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
@@ -447,7 +484,7 @@ export default function CallPinsPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setSourceType('call_pins_request')}
+                onClick={() => handleSelectSource('call_pins_request')}
                 className={`px-2.5 h-7 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                   sourceType === 'call_pins_request'
                     ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'

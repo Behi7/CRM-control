@@ -82,6 +82,73 @@ const FIELD_REASON_LABELS: Record<string, { ru: string; uz: string }> = {
   },
 };
 
+const SKIP_REASON_LABELS: Record<string, { ru: string; uz: string }> = {
+  not_meaningful: {
+    ru: 'Короткий или несодержательный звонок',
+    uz: "Qisqa yoki mazmunsiz qo'ng'iroq",
+  },
+  no_recording_url: {
+    ru: 'Нет записи разговора',
+    uz: "Qo'ng'iroq yozuvi mavjud emas",
+  },
+  transcript_completed_empty: {
+    ru: 'В записи не обнаружена речь',
+    uz: 'Yozuvda nutq aniqlanmadi',
+  },
+};
+
+function looksLikeRawCodeOrError(text: string): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  if (/^[a-z0-9_]+$/i.test(t)) return true;
+  if (/^transcript_[a-z_]+/i.test(t)) return true;
+  if (
+    /(HTTP\s+\d{3}|Traceback|Exception|Error:|Errno|timeout|ECONN|outbox|SQL|psycopg|sqlalchemy|KeyError|ValueError|TypeError|AttributeError)/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function formatSkipReasonForUser(skipReason: string | null | undefined, isUz: boolean): string {
+  const fallback = isUz ? "Qo'ng'iroq o'tkazib yuborildi" : 'Звонок пропущен';
+  if (!skipReason) return fallback;
+  const key = skipReason.trim();
+  if (!key) return fallback;
+  const mapped = SKIP_REASON_LABELS[key];
+  if (mapped) return mapped[isUz ? 'uz' : 'ru'];
+  if (key.startsWith('transcript_')) {
+    return isUz ? 'Suhbat matni mavjud emas' : 'Не удалось получить текст разговора';
+  }
+  if (!looksLikeRawCodeOrError(key) && /\s/.test(key)) {
+    return key;
+  }
+  return fallback;
+}
+
+function sanitizeErrorForUser(
+  rawError: string | null | undefined,
+  kind: 'note' | 'fields',
+  isUz: boolean
+): string {
+  if (kind === 'fields') {
+    return isUz
+      ? "Bitim maydonlarini yangilab bo'lmadi"
+      : 'Не удалось обновить поля сделки';
+  }
+  const lower = (rawError || '').toLowerCase();
+  if (lower.includes('outbox') || lower.includes('crm') || lower.includes('amocrm') || lower.includes('http')) {
+    return isUz
+      ? "CRMga eslatma yuborib bo'lmadi"
+      : 'Не удалось отправить примечание в CRM';
+  }
+  return isUz
+    ? "Qo'ng'iroqni qayta ishlab bo'lmadi"
+    : 'Не удалось обработать звонок';
+}
+
 function hasFieldValue(val: unknown): boolean {
   if (val === null || val === undefined) return false;
   if (typeof val === 'string') return val.trim().length > 0;
@@ -130,6 +197,7 @@ export default function CallPinsListTab({
 
   const [page, setPage] = useState<number>(1);
   const [expandedNotes, setExpandedNotes] = useState<Record<number, boolean>>({});
+  const [expandedUnmentioned, setExpandedUnmentioned] = useState<Record<number, boolean>>({});
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'info' | 'warn' | 'err'; text: string } | null>(null);
 
@@ -175,6 +243,7 @@ export default function CallPinsListTab({
     clearCopiedTimer();
     setPage(1);
     setExpandedNotes({});
+    setExpandedUnmentioned({});
     setCopiedId(null);
     setFeedback(null);
   }, [accountId]);
@@ -303,7 +372,11 @@ export default function CallPinsListTab({
     onError: (e: any) => {
       showFeedback(
         'err',
-        e?.message || (isUz ? 'CRMga yuborishda xatolik' : 'Ошибка отправки в CRM')
+        isAdmin && e?.message
+          ? e.message
+          : isUz
+            ? "CRMga yuborib bo'lmadi"
+            : 'Не удалось отправить примечание в CRM'
       );
     },
   });
@@ -328,7 +401,11 @@ export default function CallPinsListTab({
     onError: (e: any) => {
       showFeedback(
         'err',
-        e?.message || (isUz ? "Maydonlarni qo'llashda xatolik" : 'Ошибка применения полей')
+        isAdmin && e?.message
+          ? e.message
+          : isUz
+            ? "Bitim maydonlarini yangilab bo'lmadi"
+            : 'Не удалось обновить поля сделки'
       );
     },
   });
@@ -410,7 +487,7 @@ export default function CallPinsListTab({
         : 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/70';
     const label =
       st === 'sent'
-        ? `${isUz ? 'CRM: Yuborildi' : 'CRM: Записано'}${pin.externalNoteId ? ` #${pin.externalNoteId}` : ''}`
+        ? `${isUz ? 'CRM: Yuborildi' : 'CRM: Записано'}${isAdmin && pin.externalNoteId ? ` #${pin.externalNoteId}` : ''}`
         : st === 'ambiguous'
         ? isUz ? 'CRM: Tekshirish kerak' : 'CRM: Требует проверки'
         : st === 'failed'
@@ -450,10 +527,15 @@ export default function CallPinsListTab({
         label: isUz ? 'Xatolik' : 'Ошибка',
       },
     };
-    const spec = map[status] || {
-      cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700',
-      label: status,
-    };
+    const spec = map[status];
+    if (!spec) {
+      if (!isAdmin) return null;
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium border bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700">
+          {status}
+        </span>
+      );
+    }
     return (
       <span className={`inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium border ${spec.cls}`}>
         {spec.label}
@@ -597,11 +679,17 @@ export default function CallPinsListTab({
                       <span className="tabular-nums">{dateStr}</span>
                       {(pin.leadName || pin.leadExternalId) && (
                         <span className="text-slate-700 dark:text-slate-300 font-medium">
-                          {isUz ? 'Bitim' : 'Сделка'}: {pin.leadName || `#${pin.leadExternalId}`}
-                          {pin.leadExternalId ? ` (${pin.leadExternalId})` : ''}
+                          {pin.leadName
+                            ? `${isUz ? 'Bitim' : 'Сделка'}: ${pin.leadName}`
+                            : isAdmin && pin.leadExternalId
+                              ? `${isUz ? 'Bitim' : 'Сделка'}: #${pin.leadExternalId}`
+                              : isUz
+                                ? 'Bitim'
+                                : 'Сделка'}
+                          {isAdmin && pin.leadName && pin.leadExternalId ? ` (${pin.leadExternalId})` : ''}
                         </span>
                       )}
-                      {pin.sourceMode && (
+                      {isAdmin && pin.sourceMode && (
                         <span className="inline-flex items-center gap-1 tabular-nums">
                           {pin.sourceMode === 'transcript' ? <FileText size={12} /> : <Mic size={12} />}
                           {pin.sourceMode === 'transcript'
@@ -611,7 +699,7 @@ export default function CallPinsListTab({
                               : 'Аудио'}
                         </span>
                       )}
-                      {pin.language && (
+                      {isAdmin && pin.language && (
                         <span className="uppercase font-medium text-slate-500 dark:text-slate-400">
                           {pin.language}
                         </span>
@@ -678,15 +766,21 @@ export default function CallPinsListTab({
                 {pin.status === 'skipped'
                   ? (pin.skipReason || pin.errorMessage) && (
                       <div className="px-3.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/70 text-xs text-slate-600 dark:text-slate-300">
-                        {isUz ? 'Sabab' : 'Причина пропуска'}:{' '}
-                        {pin.skipReason && pin.errorMessage && pin.skipReason !== pin.errorMessage
-                          ? `${pin.skipReason} (${pin.errorMessage})`
-                          : pin.skipReason || pin.errorMessage}
+                        {isAdmin ? (
+                          <>
+                            {isUz ? 'Sabab' : 'Причина пропуска'}:{' '}
+                            {pin.skipReason && pin.errorMessage && pin.skipReason !== pin.errorMessage
+                              ? `${pin.skipReason} (${pin.errorMessage})`
+                              : pin.skipReason || pin.errorMessage}
+                          </>
+                        ) : (
+                          formatSkipReasonForUser(pin.skipReason, isUz)
+                        )}
                       </div>
                     )
                   : pin.errorMessage && (
                       <div className="px-3.5 py-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200/80 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
-                        {pin.errorMessage}
+                        {isAdmin ? pin.errorMessage : sanitizeErrorForUser(pin.errorMessage, 'note', isUz)}
                       </div>
                     )}
 
@@ -730,20 +824,26 @@ export default function CallPinsListTab({
                 {/* Deal card auto-fill fields section */}
                 {(() => {
                   const fieldItems = pin.fieldsUpdateData?.items || [];
-                  const rawLeadFields =
-                    pin.pinData?.lead_fields && typeof pin.pinData.lead_fields === 'object'
-                      ? Object.entries(pin.pinData.lead_fields)
-                      : [];
-                  if (fieldItems.length === 0 && rawLeadFields.length === 0) return null;
-
-                  const overallStatus = pin.fieldsOutboxStatus || pin.fieldsUpdateData?.status;
-                  const hasAlreadyFilledSkip = fieldItems.some(
+                  const activeItems = fieldItems.filter((it) => it.reason !== 'not_mentioned_in_call');
+                  const unmentionedItems = fieldItems.filter((it) => it.reason === 'not_mentioned_in_call');
+                  const hasAlreadyFilledSkip = activeItems.some(
                     (it) => it.status === 'skipped' && it.reason === 'already_filled_in_crm'
                   );
+                  const hasExtractedActiveValue = activeItems.some((it) =>
+                    hasFieldValue(it.extracted_value)
+                  );
+                  const hasFieldsError = Boolean(pin.fieldsUpdateData?.error);
+
+                  if (activeItems.length === 0 && !hasAlreadyFilledSkip && !hasFieldsError) {
+                    return null;
+                  }
+
+                  const overallStatus = pin.fieldsOutboxStatus || pin.fieldsUpdateData?.status;
                   const isBusy = pushFieldsMut.isPending && pushFieldsMut.variables?.pinId === pin.id;
+                  const showUnmentioned = !!expandedUnmentioned[pin.id];
 
                   return (
-                    <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-slate-800/35 border border-slate-200/80 dark:border-slate-700/70 space-y-3">
+                    <div className="p-4 rounded-xl bg-slate-50/70 dark:bg-slate-800/35 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-2">
                           <Wand2 size={14} className="text-indigo-600 dark:text-indigo-400" />
@@ -753,21 +853,23 @@ export default function CallPinsListTab({
                           {fieldsOverallBadge(overallStatus)}
                         </div>
 
-                        {pin.leadId && (
+                        {pin.leadId && (hasExtractedActiveValue || hasAlreadyFilledSkip) && (
                           <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={pushFieldsMut.isPending}
-                              onClick={() => pushFieldsMut.mutate({ pinId: pin.id, forceOverwrite: false })}
-                              className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-700/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
-                            >
-                              {isBusy && !pushFieldsMut.variables?.forceOverwrite ? (
-                                <Loader2 size={12} className="animate-spin" />
-                              ) : (
-                                <Send size={12} />
-                              )}
-                              <span>{isUz ? "Maydonlarni qo'llash" : 'Применить поля'}</span>
-                            </button>
+                            {hasExtractedActiveValue && (
+                              <button
+                                type="button"
+                                disabled={pushFieldsMut.isPending}
+                                onClick={() => pushFieldsMut.mutate({ pinId: pin.id, forceOverwrite: false })}
+                                className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-700/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-colors"
+                              >
+                                {isBusy && !pushFieldsMut.variables?.forceOverwrite ? (
+                                  <Loader2 size={12} className="animate-spin" />
+                                ) : (
+                                  <Send size={12} />
+                                )}
+                                <span>{isUz ? "Maydonlarni qo'llash" : 'Применить поля'}</span>
+                              </button>
+                            )}
 
                             {hasAlreadyFilledSkip && (
                               <button
@@ -786,78 +888,130 @@ export default function CallPinsListTab({
                         )}
                       </div>
 
-                      {pin.fieldsUpdateData?.error && (
+                      {hasFieldsError && (
                         <div className="px-3 py-2 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
-                          {pin.fieldsUpdateData.error}
+                          {isAdmin
+                            ? pin.fieldsUpdateData!.error
+                            : sanitizeErrorForUser(pin.fieldsUpdateData!.error, 'fields', isUz)}
                         </div>
                       )}
 
-                      {fieldItems.length > 0 ? (
+                      {activeItems.length > 0 && (
                         <div className="divide-y divide-slate-200/70 dark:divide-slate-700/60">
-                          {fieldItems.map((it, idx) => {
+                          {activeItems.map((it, idx) => {
+                            const isAlreadyFilled =
+                              it.status === 'skipped' && it.reason === 'already_filled_in_crm';
                             const reasonLabel = it.reason
-                              ? FIELD_REASON_LABELS[it.reason]?.[isUz ? 'uz' : 'ru'] || it.reason
+                              ? FIELD_REASON_LABELS[it.reason]?.[isUz ? 'uz' : 'ru'] ||
+                                (isAdmin ? it.reason : null)
                               : null;
+                            const showExtracted = hasFieldValue(it.extracted_value);
                             const showPrev = hasFieldValue(it.previous_value);
                             const showWritten = hasFieldValue(it.written_value);
+
                             return (
                               <div
                                 key={`${it.rule_id || it.field_name}-${idx}`}
-                                className="py-2.5 first:pt-0 last:pb-0 flex flex-col gap-1"
+                                className="py-2 first:pt-0 last:pb-0 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs"
                               >
-                                <div className="flex flex-wrap items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2 min-w-0">
                                   <span className="text-[13px] font-medium text-slate-800 dark:text-slate-100">
                                     {it.field_name}
                                   </span>
                                   {fieldItemStatusBadge(it.status)}
-                                  {reasonLabel && (
+                                  {!isAlreadyFilled && reasonLabel && (
                                     <span className="text-xs text-slate-500 dark:text-slate-400">
                                       {reasonLabel}
                                     </span>
                                   )}
                                 </div>
-                                <div className="flex flex-wrap items-baseline gap-x-4 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300">
-                                  <span>
-                                    <span className="text-slate-500 dark:text-slate-400">
-                                      {isUz ? 'Ajratilgan:' : 'Извлечено:'}{' '}
+
+                                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs text-slate-600 dark:text-slate-300 min-w-0">
+                                  {isAlreadyFilled ? (
+                                    <>
+                                      {showPrev && (
+                                        <span>
+                                          <span className="text-slate-500 dark:text-slate-400">
+                                            {isUz ? 'CRMda allaqachon:' : 'В CRM уже указано:'}{' '}
+                                          </span>
+                                          <span className="text-slate-700 dark:text-slate-200">
+                                            {formatFieldValue(it.previous_value, isUz)}
+                                          </span>
+                                        </span>
+                                      )}
+                                      {showExtracted && (
+                                        <span>
+                                          <span className="text-slate-500 dark:text-slate-400">
+                                            {isUz ? 'Ajratilgan:' : 'Извлечено:'}{' '}
+                                          </span>
+                                          <span className="font-medium text-slate-800 dark:text-slate-100">
+                                            {formatFieldValue(it.extracted_value, isUz)}
+                                          </span>
+                                        </span>
+                                      )}
+                                    </>
+                                  ) : it.status === 'sent' && showWritten ? (
+                                    <span className="text-emerald-700 dark:text-emerald-300 font-medium">
+                                      {formatFieldValue(it.written_value, isUz)}
                                     </span>
-                                    <span className="font-medium text-slate-800 dark:text-slate-200">
-                                      {formatFieldValue(it.extracted_value, isUz)}
-                                    </span>
-                                  </span>
-                                  {showPrev && (
-                                    <span>
-                                      <span className="text-slate-500 dark:text-slate-400">
-                                        {isUz ? 'Avval (CRM):' : 'Было в CRM:'}{' '}
-                                      </span>
-                                      <span>{formatFieldValue(it.previous_value, isUz)}</span>
-                                    </span>
-                                  )}
-                                  {showWritten && (
-                                    <span>
-                                      <span className="text-slate-500 dark:text-slate-400">
-                                        {isUz ? 'Yozildi:' : 'Записано:'}{' '}
-                                      </span>
-                                      <span className="text-emerald-700 dark:text-emerald-300 font-medium">
-                                        {formatFieldValue(it.written_value, isUz)}
-                                      </span>
-                                    </span>
+                                  ) : (
+                                    <>
+                                      {showExtracted && (
+                                        <span className="font-medium text-slate-800 dark:text-slate-100">
+                                          {formatFieldValue(it.extracted_value, isUz)}
+                                        </span>
+                                      )}
+                                      {showPrev && (
+                                        <span className="text-slate-500 dark:text-slate-400">
+                                          ({isUz ? 'CRMda:' : 'в CRM:'}{' '}
+                                          {formatFieldValue(it.previous_value, isUz)})
+                                        </span>
+                                      )}
+                                    </>
                                   )}
                                 </div>
                               </div>
                             );
                           })}
                         </div>
-                      ) : (
-                        <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
-                          {rawLeadFields.map(([k, v]) => (
-                            <div key={k}>
-                              <span className="text-slate-500 dark:text-slate-400">{k}: </span>
-                              <span className="text-slate-800 dark:text-slate-200 font-medium">
-                                {formatFieldValue(v, isUz)}
-                              </span>
+                      )}
+
+                      {unmentionedItems.length > 0 && (
+                        <div className="pt-1 space-y-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedUnmentioned((prev) => ({
+                                ...prev,
+                                [pin.id]: !prev[pin.id],
+                              }))
+                            }
+                            className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 cursor-pointer transition-colors"
+                          >
+                            {showUnmentioned
+                              ? isUz
+                                ? 'Yashirish'
+                                : 'Скрыть'
+                              : isUz
+                                ? `Yana ${unmentionedItems.length} ta qo'ng'iroqda aytilmagan`
+                                : `Ещё ${unmentionedItems.length} не упомянуто в звонке`}
+                          </button>
+
+                          {showUnmentioned && (
+                            <div className="pt-1 border-t border-slate-200/70 dark:border-slate-700/60 divide-y divide-slate-200/50 dark:divide-slate-700/40">
+                              {unmentionedItems.map((it, idx) => (
+                                <div
+                                  key={`unm-${it.rule_id || it.field_name}-${idx}`}
+                                  className="py-1.5 flex items-center justify-between gap-3 text-xs text-slate-500 dark:text-slate-400"
+                                >
+                                  <span className="truncate">{it.field_name}</span>
+                                  <span className="shrink-0">
+                                    {FIELD_REASON_LABELS.not_mentioned_in_call[isUz ? 'uz' : 'ru']}
+                                  </span>
+                                </div>
+                              ))}
                             </div>
-                          ))}
+                          )}
                         </div>
                       )}
                     </div>
