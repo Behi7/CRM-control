@@ -14,7 +14,6 @@ from app.core.openai_client import normalize_ai_provider
 from app.core.security import get_current_user
 from app.models import Account, CallPin, CustomFieldDefinition, Lead, LeadTag, QcCallEvaluation
 from app.modules.call_pins.schemas import (
-    BuildCallPinSemanticTreeDto,
     CallPinFieldOptionDto,
     CallPinLeadFieldsConfigDto,
     CallPinListResponseDto,
@@ -26,11 +25,6 @@ from app.modules.call_pins.schemas import (
     PushPinFieldsResponseDto,
     PushPinResponseDto,
     UpdateCallPinsSettingsDto,
-)
-from app.core.semantic_clusters import (
-    SemanticClusterError,
-    build_semantic_tree,
-    get_latest_semantic_tree,
 )
 from app.modules.call_pins.service import (
     NICHE_PRESETS,
@@ -721,84 +715,3 @@ async def push_call_pin_fields_endpoint(
         force_overwrite=dto.forceOverwrite,
     )
     return PushPinFieldsResponseDto(**result)
-
-
-_ALLOWED_CALL_PIN_SOURCE_TYPES = ("call_pins_objections", "call_pins_request")
-
-
-@router.get("/accounts/{account_id}/call-pins/semantic-tree")
-async def get_call_pins_semantic_tree(
-    account_id: int,
-    sourceType: str = Query(default="call_pins_objections"),
-    periodDays: Optional[int] = Query(default=None),
-    dateFrom: Optional[str] = Query(default=None),
-    dateTo: Optional[str] = Query(default=None),
-    pipelineId: Optional[int] = Query(default=None),
-    managers: Optional[str] = Query(default=None),
-    dealStatus: Optional[str] = Query(default=None),
-    tags: Optional[str] = Query(default=None),
-    session: AsyncSession = Depends(get_db),
-    user: dict = Depends(get_current_user),
-):
-    check_account_access(user, account_id)
-    await require_module_access_async(session, account_id, user, "call_pins")
-    norm_source = str(sourceType or "").strip().lower()
-    if norm_source not in _ALLOWED_CALL_PIN_SOURCE_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"sourceType must be one of: {', '.join(_ALLOWED_CALL_PIN_SOURCE_TYPES)}",
-        )
-    try:
-        has_dates = bool((dateFrom and dateFrom.strip()) or (dateTo and dateTo.strip()))
-        return await get_latest_semantic_tree(
-            session,
-            account_id=account_id,
-            source_type=norm_source,
-            period_days=None if has_dates else periodDays,
-            date_from=dateFrom,
-            date_to=dateTo,
-            pipeline_id=pipelineId,
-            manager_ids=_parse_int_ids(managers) or None,
-            deal_status=dealStatus,
-            tag_ids=_parse_int_ids(tags) or None,
-        )
-    except SemanticClusterError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@router.post("/accounts/{account_id}/call-pins/semantic-tree/build")
-async def build_call_pins_semantic_tree(
-    account_id: int,
-    dto: BuildCallPinSemanticTreeDto = BuildCallPinSemanticTreeDto(),
-    session: AsyncSession = Depends(get_db),
-    user: dict = Depends(get_current_user),
-):
-    check_account_access(user, account_id)
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Only admin can build semantic tree")
-    await require_module_access_async(session, account_id, user, "call_pins")
-    norm_source = str(dto.sourceType or "").strip().lower()
-    if norm_source not in _ALLOWED_CALL_PIN_SOURCE_TYPES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"sourceType must be one of: {', '.join(_ALLOWED_CALL_PIN_SOURCE_TYPES)}",
-        )
-    try:
-        return await build_semantic_tree(
-            session,
-            account_id=account_id,
-            source_type=norm_source,
-            period_days=dto.periodDays,
-            date_from=dto.dateFrom,
-            date_to=dto.dateTo,
-            pipeline_id=dto.pipelineId,
-            manager_ids=dto.managers,
-            deal_status=dto.dealStatus,
-            tag_ids=dto.tags,
-            provider=dto.provider,
-            lang=dto.lang,
-        )
-    except SemanticClusterError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except RuntimeError as e:
-        raise HTTPException(status_code=502, detail=str(e))

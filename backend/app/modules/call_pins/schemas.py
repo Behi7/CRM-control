@@ -156,16 +156,3 @@ class PushPinResponseDto(BaseModel):
     pinId: int
     outboxId: int
     outboxStatus: str
-
-
-class BuildCallPinSemanticTreeDto(BaseModel):
-    sourceType: str = "call_pins_objections"
-    periodDays: Optional[int] = None
-    dateFrom: Optional[str] = None
-    dateTo: Optional[str] = None
-    pipelineId: Optional[int] = None
-    managers: Optional[List[int]] = None
-    dealStatus: Optional[str] = None
-    tags: Optional[List[int]] = None
-    provider: Optional[str] = None
-    lang: Optional[str] = "ru"

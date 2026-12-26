@@ -1,10 +1,7 @@
 import type { ReactNode } from 'react';
 import type { DatePreset } from '../../types/filters';
 
-export type SemanticTreeSource =
-  | 'qc_bottleneck'
-  | 'call_pins_objections'
-  | 'call_pins_request';
+export type SemanticTreeSource = 'qc_bottleneck';
 
 export type SemanticTreePeriodDays = 7 | 30 | 90;
 

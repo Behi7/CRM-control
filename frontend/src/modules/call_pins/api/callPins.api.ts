@@ -1,8 +1,4 @@
 import { baseApi } from '../../../shared/api/base-client';
-import type {
-  SemanticTreeFilterParams,
-  SemanticTreeResponse,
-} from '../../../shared/components/SemanticTreePanel';
 
 export type CallPinOutputLanguage = 'auto' | 'ru' | 'uz';
 export type CallPinInputSource = 'audio' | 'transcript';
@@ -243,51 +239,4 @@ export const callPinsApi = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
-
-  getSemanticTree: (
-    accountId: number,
-    params: { sourceType: 'call_pins_objections' | 'call_pins_request' } & SemanticTreeFilterParams
-  ) => {
-    const qs = new URLSearchParams();
-    qs.set('sourceType', params.sourceType);
-    if (params.periodDays !== undefined && params.periodDays !== null) {
-      qs.set('periodDays', String(params.periodDays));
-    }
-    if (params.dateFrom) qs.set('dateFrom', params.dateFrom);
-    if (params.dateTo) qs.set('dateTo', params.dateTo);
-    if (params.pipelineId) qs.set('pipelineId', String(params.pipelineId));
-    if (params.managers && params.managers.length > 0) qs.set('managers', params.managers.join(','));
-    if (params.dealStatus && params.dealStatus !== 'all') qs.set('dealStatus', params.dealStatus);
-    if (params.tags && params.tags.length > 0) qs.set('tags', params.tags.join(','));
-    if (params.lang) qs.set('lang', params.lang);
-    return baseApi<SemanticTreeResponse>(
-      `/accounts/${accountId}/call-pins/semantic-tree?${qs.toString()}`
-    );
-  },
-
-  buildSemanticTree: (
-    accountId: number,
-    body: { sourceType: 'call_pins_objections' | 'call_pins_request' } & SemanticTreeFilterParams
-  ) => {
-    const payload: Record<string, unknown> = {
-      sourceType: body.sourceType,
-    };
-    if (body.periodDays !== undefined && body.periodDays !== null) {
-      payload.periodDays = body.periodDays;
-    }
-    if (body.dateFrom) payload.dateFrom = body.dateFrom;
-    if (body.dateTo) payload.dateTo = body.dateTo;
-    if (body.pipelineId) payload.pipelineId = body.pipelineId;
-    if (body.managers && body.managers.length > 0) payload.managers = body.managers;
-    if (body.dealStatus && body.dealStatus !== 'all') payload.dealStatus = body.dealStatus;
-    if (body.tags && body.tags.length > 0) payload.tags = body.tags;
-    if (body.lang) payload.lang = body.lang;
-    return baseApi<SemanticTreeResponse>(
-      `/accounts/${accountId}/call-pins/semantic-tree/build`,
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      }
-    );
-  },
 };

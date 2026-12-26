@@ -24,7 +24,6 @@ from app.core.security import decrypt_token
 from app.models import (
     Account,
     AmoUser,
-    CallPin,
     Lead,
     LeadTag,
     QcCallEvaluation,
@@ -34,11 +33,7 @@ from app.models import (
 
 logger = logging.getLogger("SemanticClusters")
 
-ALLOWED_SOURCE_TYPES: Tuple[str, ...] = (
-    "qc_bottleneck",
-    "call_pins_objections",
-    "call_pins_request",
-)
+ALLOWED_SOURCE_TYPES: Tuple[str, ...] = ("qc_bottleneck",)
 ALLOWED_PERIOD_DAYS: Tuple[int, ...] = (7, 30, 90)
 ALLOWED_TREE_SCHEDULES: Tuple[str, ...] = ("manual", "1d", "7d", "30d")
 _LEGACY_TREE_SCHEDULE_MAP: Dict[str, str] = {
@@ -64,21 +59,6 @@ DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
 
 _GEMINI_TRANSIENT_STATUSES = {429, 500, 502, 503, 504}
 _GEMINI_429_BACKOFF = (5.0, 15.0, 30.0, 60.0)
-_EMPTY_PLACEHOLDERS = {
-    "",
-    "-",
-    "—",
-    "–",
-    "null",
-    "none",
-    "n/a",
-    "na",
-    "нет",
-    "нет данных",
-    "не указано",
-    "ma'lumot yo'q",
-    "yo'q",
-}
 _OTHER_TITLE_HINTS = {"other", "прочее", "другое", "boshqalar", "boshqa"}
 _SAFE_KEY_RE = re.compile(r"[^a-zA-Z0-9_]+")
 
@@ -231,76 +211,11 @@ def _sanitize_key(raw: Any, fallback: str) -> str:
     return cleaned[:48]
 
 
-def _clean_text_value(raw: Any) -> str:
-    if raw is None:
-        return ""
-    if isinstance(raw, list):
-        parts = [_clean_text_value(x) for x in raw]
-        return "; ".join(p for p in parts if p)
-    if isinstance(raw, dict):
-        # Handle nested value wrappers gracefully if ever encountered
-        for k in ("value", "text", "label"):
-            if k in raw:
-                return _clean_text_value(raw[k])
-        return ""
-    text = " ".join(str(raw).strip().split())
-    if text.lower() in _EMPTY_PLACEHOLDERS:
-        return ""
-    return text
-
-
-def _extract_field_from_pin_fields(fields: Any, target_key: str) -> str:
-    target = target_key.lower()
-    if isinstance(fields, dict):
-        if target_key in fields:
-            return _clean_text_value(fields.get(target_key))
-        for k, v in fields.items():
-            if str(k).strip().lower() == target:
-                return _clean_text_value(v)
-        return ""
-    if isinstance(fields, list):
-        for entry in fields:
-            if not isinstance(entry, dict):
-                continue
-            ek = str(entry.get("key") or entry.get("name") or "").strip().lower()
-            if ek == target:
-                return _clean_text_value(entry.get("value"))
-    return ""
-
-
-def _extract_pin_text(pin_data: Any, source_type: str) -> str:
-    if not isinstance(pin_data, dict):
-        return ""
-    fields = pin_data.get("fields", {})
-    if source_type == "call_pins_objections":
-        text = _extract_field_from_pin_fields(fields, "objections")
-        if not text:
-            text = _extract_field_from_pin_fields(fields, "skip_reason")
-        if not text:
-            text = _clean_text_value(pin_data.get("skip_reason"))
-        return text
-    if source_type == "call_pins_request":
-        return _extract_field_from_pin_fields(fields, "request")
-    return ""
-
-
 def _source_topic_description(source_type: str, lang: str) -> str:
-    if source_type == "qc_bottleneck":
-        return (
-            "sotuv qo'ng'iroqlaridagi asosiy muammolar / zaif joylar (bottleneck)"
-            if lang == "uz"
-            else "главные узкие места и ошибки менеджеров в звонках (bottleneck)"
-        )
-    if source_type == "call_pins_objections":
-        return (
-            "mijozlarning e'tirozlari va rad etish sabablari"
-            if lang == "uz"
-            else "возражения клиентов и причины отказа"
-        )
     return (
-        "mijozlarning so'rovlari va ehtiyojlari"
+        "sotuv qo'ng'iroqlaridagi asosiy muammolar / zaif joylar (bottleneck)"
         if lang == "uz"
-        else "запросы и потребности клиентов"
+        else "главные узкие места и ошибки менеджеров в звонках (bottleneck)"
     )
 
 
@@ -355,25 +270,15 @@ async def _resolve_account_and_ai_config(
     if not acc:
         raise SemanticClusterError("Аккаунт не найден")
 
-    qc: Optional[QcSettings] = None
-    tree_cfg: Optional[Dict[str, Any]] = None
-    if source_type == "qc_bottleneck":
-        qc = (
-            await db.execute(select(QcSettings).where(QcSettings.account_id == account_id))
-        ).scalar_one_or_none()
-        tree_cfg = parse_qc_tree_settings(qc)
-        mod_provider = tree_cfg["ai_provider"]
-        mod_model = tree_cfg["ai_model"] or ""
-        qc_fallback_provider = normalize_ai_provider(qc.ai_provider if qc else None)
-        qc_fallback_model = str(qc.ai_model or "").strip() if qc else ""
-        tree_enabled = bool(tree_cfg["is_enabled"])
-    else:
-        cp_cfg = acc.call_pins_settings if isinstance(acc.call_pins_settings, dict) else {}
-        mod_provider = normalize_ai_provider(cp_cfg.get("ai_provider"))
-        mod_model = str(cp_cfg.get("ai_model") or "").strip()
-        qc_fallback_provider = mod_provider
-        qc_fallback_model = ""
-        tree_enabled = True
+    qc = (
+        await db.execute(select(QcSettings).where(QcSettings.account_id == account_id))
+    ).scalar_one_or_none()
+    tree_cfg = parse_qc_tree_settings(qc)
+    mod_provider = tree_cfg["ai_provider"]
+    mod_model = tree_cfg["ai_model"] or ""
+    qc_fallback_provider = normalize_ai_provider(qc.ai_provider if qc else None)
+    qc_fallback_model = str(qc.ai_model or "").strip() if qc else ""
+    tree_enabled = bool(tree_cfg["is_enabled"])
 
     has_openai_key = bool((acc.openai_encrypted_token or "").strip())
     has_gemini_key = bool((acc.ai_encrypted_token or "").strip())
@@ -398,30 +303,20 @@ async def _resolve_account_and_ai_config(
         provider = recommended_provider
 
     if provider == "openai":
-        if source_type == "qc_bottleneck":
-            if mod_provider == "openai" and mod_model:
-                raw_model = mod_model
-            elif qc_fallback_provider == "openai" and qc_fallback_model:
-                raw_model = qc_fallback_model
-            else:
-                raw_model = DEFAULT_OPENAI_MODEL
+        if mod_provider == "openai" and mod_model:
+            raw_model = mod_model
+        elif qc_fallback_provider == "openai" and qc_fallback_model:
+            raw_model = qc_fallback_model
         else:
-            raw_model = mod_model if (mod_provider == "openai" and mod_model) else DEFAULT_OPENAI_MODEL
+            raw_model = DEFAULT_OPENAI_MODEL
         ai_model = normalize_openai_model(raw_model, default=DEFAULT_OPENAI_MODEL)
     else:
-        if source_type == "qc_bottleneck":
-            if mod_provider == "gemini" and mod_model:
-                raw_model = mod_model
-            elif qc_fallback_provider == "gemini" and qc_fallback_model:
-                raw_model = qc_fallback_model
-            else:
-                raw_model = str(acc.ai_model or "").strip()
+        if mod_provider == "gemini" and mod_model:
+            raw_model = mod_model
+        elif qc_fallback_provider == "gemini" and qc_fallback_model:
+            raw_model = qc_fallback_model
         else:
-            raw_model = (
-                mod_model
-                if (mod_provider == "gemini" and mod_model)
-                else str(acc.ai_model or "").strip()
-            )
+            raw_model = str(acc.ai_model or "").strip()
         ai_model = validate_gemini_model_name(raw_model, default=DEFAULT_GEMINI_MODEL)
 
     return {
@@ -495,37 +390,6 @@ def _build_qc_filter_conditions(
     return conds
 
 
-def _build_call_pin_filter_conditions(
-    *,
-    account_id: int,
-    date_from: Optional[datetime],
-    date_to: Optional[datetime],
-    pipeline_id: Optional[int],
-    manager_ids: List[int],
-    deal_statuses: List[str],
-    tag_ids: List[int],
-) -> List[Any]:
-    pin_dt = func.coalesce(QcCallEvaluation.call_date, CallPin.created_at)
-    conds: List[Any] = [
-        CallPin.account_id == account_id,
-        CallPin.status == "completed",
-        CallPin.pin_data.is_not(None),
-    ]
-    if date_from is not None:
-        conds.append(pin_dt >= date_from)
-    if date_to is not None:
-        conds.append(pin_dt <= date_to)
-    if pipeline_id is not None:
-        conds.append(or_(QcCallEvaluation.pipeline_id == pipeline_id, Lead.pipeline_id == pipeline_id))
-    if manager_ids:
-        conds.append(func.coalesce(QcCallEvaluation.amo_user_id, Lead.responsible_user_id).in_(manager_ids))
-    if deal_statuses:
-        conds.append(Lead.status.in_(deal_statuses))
-    if tag_ids:
-        conds.append(Lead.id.in_(select(LeadTag.lead_id).where(LeadTag.tag_id.in_(tag_ids))))
-    return conds
-
-
 async def _fetch_qc_bottleneck_items(
     db: AsyncSession,
     *,
@@ -575,67 +439,6 @@ async def _fetch_qc_bottleneck_items(
     return items
 
 
-async def _fetch_call_pin_items(
-    db: AsyncSession,
-    *,
-    account_id: int,
-    source_type: str,
-    date_from: Optional[datetime] = None,
-    date_to: Optional[datetime] = None,
-    pipeline_id: Optional[int] = None,
-    manager_ids: Optional[List[int]] = None,
-    deal_statuses: Optional[List[str]] = None,
-    tag_ids: Optional[List[int]] = None,
-    limit: int = MAX_ITEMS_PER_BUILD,
-) -> List[Dict[str, Any]]:
-    conds = _build_call_pin_filter_conditions(
-        account_id=account_id,
-        date_from=date_from,
-        date_to=date_to,
-        pipeline_id=pipeline_id,
-        manager_ids=manager_ids or [],
-        deal_statuses=deal_statuses or [],
-        tag_ids=tag_ids or [],
-    )
-    pin_dt = func.coalesce(QcCallEvaluation.call_date, CallPin.created_at)
-    stmt = (
-        select(
-            CallPin,
-            AmoUser.name.label("manager_name"),
-            pin_dt.label("effective_date"),
-        )
-        .outerjoin(QcCallEvaluation, CallPin.call_id == QcCallEvaluation.id)
-        .outerjoin(Lead, CallPin.lead_id == Lead.id)
-        .outerjoin(
-            AmoUser,
-            AmoUser.id == func.coalesce(QcCallEvaluation.amo_user_id, Lead.responsible_user_id),
-        )
-        .where(*conds)
-        .order_by(desc(pin_dt), desc(CallPin.id))
-        .limit(limit * 4)
-    )
-    rows = (await db.execute(stmt)).all()
-    items: List[Dict[str, Any]] = []
-    for pin, manager_name, effective_date in rows:
-        txt = _extract_pin_text(pin.pin_data, source_type)
-        if not txt:
-            continue
-        items.append(
-            {
-                "itemId": int(pin.id),
-                "callId": int(pin.call_id) if pin.call_id is not None else None,
-                "leadId": int(pin.lead_id) if pin.lead_id is not None else None,
-                "managerName": str(manager_name).strip() if manager_name else None,
-                "callDate": effective_date.isoformat() if effective_date else None,
-                "text": txt,
-                "score": None,
-            }
-        )
-        if len(items) >= limit:
-            break
-    return items
-
-
 async def _fetch_items(
     db: AsyncSession,
     *,
@@ -649,22 +452,13 @@ async def _fetch_items(
     tag_ids: Optional[List[int]] = None,
     limit: int = MAX_ITEMS_PER_BUILD,
 ) -> List[Dict[str, Any]]:
-    if source_type == "qc_bottleneck":
-        return await _fetch_qc_bottleneck_items(
-            db,
-            account_id=account_id,
-            date_from=date_from,
-            date_to=date_to,
-            pipeline_id=pipeline_id,
-            manager_ids=manager_ids,
-            deal_statuses=deal_statuses,
-            tag_ids=tag_ids,
-            limit=limit,
+    if source_type != "qc_bottleneck":
+        raise SemanticClusterError(
+            f"Unsupported sourceType '{source_type}'. Allowed: {', '.join(ALLOWED_SOURCE_TYPES)}"
         )
-    return await _fetch_call_pin_items(
+    return await _fetch_qc_bottleneck_items(
         db,
         account_id=account_id,
-        source_type=source_type,
         date_from=date_from,
         date_to=date_to,
         pipeline_id=pipeline_id,
@@ -687,26 +481,11 @@ async def _count_current_samples(
     deal_statuses: Optional[List[str]] = None,
     tag_ids: Optional[List[int]] = None,
 ) -> int:
-    if source_type == "qc_bottleneck":
-        conds = _build_qc_filter_conditions(
-            account_id=account_id,
-            date_from=date_from,
-            date_to=date_to,
-            pipeline_id=pipeline_id,
-            manager_ids=manager_ids or [],
-            deal_statuses=deal_statuses or [],
-            tag_ids=tag_ids or [],
+    if source_type != "qc_bottleneck":
+        raise SemanticClusterError(
+            f"Unsupported sourceType '{source_type}'. Allowed: {', '.join(ALLOWED_SOURCE_TYPES)}"
         )
-        stmt = (
-            select(func.count(QcCallEvaluation.id))
-            .select_from(QcCallEvaluation)
-            .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
-            .where(*conds)
-        )
-        cnt = int((await db.execute(stmt)).scalar() or 0)
-        return min(cnt, MAX_ITEMS_PER_BUILD)
-
-    conds = _build_call_pin_filter_conditions(
+    conds = _build_qc_filter_conditions(
         account_id=account_id,
         date_from=date_from,
         date_to=date_to,
@@ -715,24 +494,14 @@ async def _count_current_samples(
         deal_statuses=deal_statuses or [],
         tag_ids=tag_ids or [],
     )
-    pin_dt = func.coalesce(QcCallEvaluation.call_date, CallPin.created_at)
     stmt = (
-        select(CallPin.pin_data)
-        .select_from(CallPin)
-        .outerjoin(QcCallEvaluation, CallPin.call_id == QcCallEvaluation.id)
-        .outerjoin(Lead, CallPin.lead_id == Lead.id)
+        select(func.count(QcCallEvaluation.id))
+        .select_from(QcCallEvaluation)
+        .outerjoin(Lead, QcCallEvaluation.lead_id == Lead.id)
         .where(*conds)
-        .order_by(desc(pin_dt), desc(CallPin.id))
-        .limit(MAX_ITEMS_PER_BUILD * 4)
     )
-    rows = (await db.execute(stmt)).scalars().all()
-    count = 0
-    for pin_data in rows:
-        if _extract_pin_text(pin_data, source_type):
-            count += 1
-            if count >= MAX_ITEMS_PER_BUILD:
-                break
-    return count
+    cnt = int((await db.execute(stmt)).scalar() or 0)
+    return min(cnt, MAX_ITEMS_PER_BUILD)
 
 
 async def _get_latest_snapshot(

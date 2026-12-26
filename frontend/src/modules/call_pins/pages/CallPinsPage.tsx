@@ -1,20 +1,14 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, ArrowLeft, GitBranch, Loader2, Pin, Search, Settings, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Loader2, Pin, Search, Settings, X } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import { useAuth } from '../../../auth/AuthContext';
 import { adminApi, py2Api, userApi } from '../../../api/client';
 import { useFilterContext } from '../../../shared/context/FilterContext';
 import { resolveModuleVisibility } from '../../../shared/lib/moduleVisibility';
 import FilterBar from '../../../shared/components/FilterBar';
-import SemanticTreePanel, {
-  derivePeriodDays,
-  formatDateRangeLabel,
-  type SemanticTreeFilterParams,
-} from '../../../shared/components/SemanticTreePanel';
 import ModuleUpsellView from '../../../components/ModuleUpsellView';
-import { callPinsApi } from '../api/callPins.api';
 import CallPinsListTab from '../components/CallPinsListTab';
 import CallPinsUserSettingsTab from '../components/CallPinsUserSettingsTab';
 
@@ -64,54 +58,26 @@ export default function CallPinsPage() {
           : null;
 
   const tabParam = searchParams.get('tab');
-  const sourceParam = searchParams.get('source');
-  const [activeTab, setActiveTab] = useState<'list' | 'topics' | 'settings'>(
-    tabParam === 'settings'
-      ? 'settings'
-      : tabParam === 'topics'
-        ? 'topics'
-        : 'list'
-  );
-  const [sourceType, setSourceType] = useState<'call_pins_objections' | 'call_pins_request'>(
-    sourceParam === 'request' ? 'call_pins_request' : 'call_pins_objections'
+  const [activeTab, setActiveTab] = useState<'list' | 'settings'>(
+    tabParam === 'settings' ? 'settings' : 'list'
   );
 
   useEffect(() => {
-    if (tabParam === 'settings' || tabParam === 'topics' || tabParam === 'list') {
+    if (tabParam === 'settings' || tabParam === 'list') {
       setActiveTab(tabParam);
     } else if (tabParam === null) {
       setActiveTab('list');
     }
   }, [tabParam]);
 
-  useEffect(() => {
-    if (sourceParam === 'request') {
-      setSourceType('call_pins_request');
-    } else if (sourceParam === 'objections' || sourceParam === null) {
-      setSourceType('call_pins_objections');
-    }
-  }, [sourceParam]);
-
-  const handleSelectTab = (tab: 'list' | 'topics' | 'settings') => {
+  const handleSelectTab = (tab: 'list' | 'settings') => {
     setActiveTab(tab);
     setSearchParams(
       (prev) => {
         const next = new URLSearchParams(prev);
         next.set('tab', tab);
-        if (tab !== 'topics') next.delete('source');
+        next.delete('source');
         if (tab !== 'settings') next.delete('section');
-        return next;
-      },
-      { replace: true }
-    );
-  };
-
-  const handleSelectSource = (nextSource: 'call_pins_objections' | 'call_pins_request') => {
-    setSourceType(nextSource);
-    setSearchParams(
-      (prev) => {
-        const next = new URLSearchParams(prev);
-        next.set('source', nextSource === 'call_pins_request' ? 'request' : 'objections');
         return next;
       },
       { replace: true }
@@ -173,48 +139,6 @@ export default function CallPinsPage() {
 
   const hasDateFilter =
     applied.datePreset !== 'all' && Boolean(applied.dateFrom || applied.dateTo);
-  const treePeriodDays = hasDateFilter
-    ? derivePeriodDays(applied.dateFrom, applied.dateTo, applied.datePreset)
-    : undefined;
-  const treeDateRangeLabel = hasDateFilter
-    ? formatDateRangeLabel(applied.dateFrom, applied.dateTo, isUz)
-    : undefined;
-
-  const treeFilterParams: SemanticTreeFilterParams = {
-    periodDays: treePeriodDays,
-    dateFrom: hasDateFilter ? applied.dateFrom || undefined : undefined,
-    dateTo: hasDateFilter ? applied.dateTo || undefined : undefined,
-    pipelineId: applied.pipelineId || undefined,
-    managers: applied.managerIds.length > 0 ? applied.managerIds : undefined,
-    dealStatus: applied.status !== 'all' ? applied.status : undefined,
-    tags: applied.tagIds.length > 0 ? applied.tagIds : undefined,
-    lang,
-  };
-
-  const treeQueryKey = [
-    'call-pins-semantic-tree',
-    accountId,
-    sourceType,
-    applied.datePreset,
-    treePeriodDays,
-    applied.pipelineId,
-    applied.managerIds,
-    applied.status,
-    applied.tagIds,
-    hasDateFilter ? applied.dateFrom : undefined,
-    hasDateFilter ? applied.dateTo : undefined,
-    lang,
-  ] as const;
-
-  const semanticTreeQuery = useQuery({
-    queryKey: treeQueryKey,
-    queryFn: () =>
-      callPinsApi.getSemanticTree(accountId!, {
-        sourceType,
-        ...treeFilterParams,
-      }),
-    enabled: activeTab === 'topics' && accountId !== null && !isLocked && !isHidden,
-  });
 
   if (isInvalidRouteAccountId) {
     return (
@@ -345,60 +269,56 @@ export default function CallPinsPage() {
         </div>
       </header>
 
-      {/* Shared FilterBar above underline tabs for both List and Topics tabs */}
+      {/* Shared FilterBar above underline tabs for List tab */}
       {activeTab !== 'settings' && (
         <FilterBar
           showStatus={true}
           showManagers={true}
           showTags={true}
-          isExtraDirty={activeTab === 'list' ? isExtraDirty : false}
-          onApplyExtra={activeTab === 'list' ? handleApplyExtra : undefined}
-          onResetExtra={activeTab === 'list' ? handleResetExtra : undefined}
+          isExtraDirty={isExtraDirty}
+          onApplyExtra={handleApplyExtra}
+          onResetExtra={handleResetExtra}
         >
-          {activeTab === 'list' && (
-            <>
-              <select
-                value={draftStatusFilter}
-                onChange={(e) => setDraftStatusFilter(e.target.value)}
-                aria-label={isUz ? 'Holat' : 'Статус'}
-                className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
-              >
-                <option value="all">{isUz ? 'Barcha holatlar' : 'Все статусы'}</option>
-                <option value="completed">{isUz ? 'Tayyor' : 'Готовые'}</option>
-                <option value="processing">{isUz ? 'Ishlanmoqda' : 'В обработке'}</option>
-                <option value="skipped">{isUz ? "O'tkazilgan" : 'Пропущенные'}</option>
-                <option value="error">{isUz ? 'Xatolar' : 'Ошибки'}</option>
-                <option value="pending">{isUz ? 'Navbatda' : 'В очереди'}</option>
-              </select>
+          <select
+            value={draftStatusFilter}
+            onChange={(e) => setDraftStatusFilter(e.target.value)}
+            aria-label={isUz ? 'Holat' : 'Статус'}
+            className="ui-control px-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 cursor-pointer"
+          >
+            <option value="all">{isUz ? 'Barcha holatlar' : 'Все статусы'}</option>
+            <option value="completed">{isUz ? 'Tayyor' : 'Готовые'}</option>
+            <option value="processing">{isUz ? 'Ishlanmoqda' : 'В обработке'}</option>
+            <option value="skipped">{isUz ? "O'tkazilgan" : 'Пропущенные'}</option>
+            <option value="error">{isUz ? 'Xatolar' : 'Ошибки'}</option>
+            <option value="pending">{isUz ? 'Navbatda' : 'В очереди'}</option>
+          </select>
 
-              <div className="relative min-w-[220px] max-w-xs flex-1 sm:flex-none">
-                <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={draftSearch}
-                  onChange={(e) => setDraftSearch(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      applyFilters();
-                      handleApplyExtra();
-                    }
-                  }}
-                  placeholder={isUz ? 'Bitim ID yoki sarlavha...' : 'ID сделки или заголовок...'}
-                  className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                />
-                {draftSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setDraftSearch('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
-                    aria-label={isUz ? 'Tozalash' : 'Очистить'}
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-            </>
-          )}
+          <div className="relative min-w-[220px] max-w-xs flex-1 sm:flex-none">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={draftSearch}
+              onChange={(e) => setDraftSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  applyFilters();
+                  handleApplyExtra();
+                }
+              }}
+              placeholder={isUz ? 'Bitim ID yoki sarlavha...' : 'ID сделки или заголовок...'}
+              className="ui-control w-full pl-9 pr-8 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+            />
+            {draftSearch && (
+              <button
+                type="button"
+                onClick={() => setDraftSearch('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                aria-label={isUz ? 'Tozalash' : 'Очистить'}
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
         </FilterBar>
       )}
 
@@ -406,7 +326,6 @@ export default function CallPinsPage() {
       <div className="flex items-center gap-1 border-b border-slate-200/80 dark:border-slate-800 overflow-x-auto">
         {([
           { id: 'list' as const, label: isUz ? 'Yakunlar' : 'Итоги', icon: Pin },
-          { id: 'topics' as const, label: isUz ? 'Mavzular' : 'Темы', icon: GitBranch },
           { id: 'settings' as const, label: isUz ? 'Sozlamalar' : 'Настройки', icon: Settings },
         ]).map((tab) => {
           const Icon = tab.icon;
@@ -434,67 +353,6 @@ export default function CallPinsPage() {
           accountId={accountId}
           pipelines={pagePipelines}
           isUz={isUz}
-        />
-      ) : activeTab === 'topics' ? (
-        <SemanticTreePanel
-          title={
-            sourceType === 'call_pins_objections'
-              ? isUz
-                ? "E'tirozlar mavzulari daraxti"
-                : 'Дерево тем возражений'
-              : isUz
-                ? "So'rovlar mavzulari daraxti"
-                : 'Дерево тем запросов'
-          }
-          subtitle={
-            sourceType === 'call_pins_objections'
-              ? isUz
-                ? "Mijozlar e'tirozlarini ikki darajali mavzularga guruhlash"
-                : 'Двухуровневая кластеризация возражений клиентов из итогов звонков'
-              : isUz
-                ? "Mijozlar so'rovlarini ikki darajali mavzularga guruhlash"
-                : 'Двухуровневая кластеризация запросов и потребностей клиентов из итогов звонков'
-          }
-          rootTitle={
-            sourceType === 'call_pins_objections'
-              ? isUz
-                ? "Mijozlar e'tirozlari"
-                : 'Возражения клиентов'
-              : isUz
-                ? "Mijozlar so'rovlari"
-                : 'Запросы клиентов'
-          }
-          unitLabel={isUz ? 'ta' : 'зв.'}
-          dateRangeLabel={treeDateRangeLabel}
-          data={semanticTreeQuery.data}
-          isLoading={semanticTreeQuery.isLoading}
-          isError={semanticTreeQuery.isError}
-          headerSlot={
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-700/70">
-              <button
-                type="button"
-                onClick={() => handleSelectSource('call_pins_objections')}
-                className={`px-2.5 h-7 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  sourceType === 'call_pins_objections'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                {isUz ? "E'tirozlar" : 'Возражения'}
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSelectSource('call_pins_request')}
-                className={`px-2.5 h-7 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                  sourceType === 'call_pins_request'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                }`}
-              >
-                {isUz ? "So'rovlar" : 'Запросы'}
-              </button>
-            </div>
-          }
         />
       ) : (
         <CallPinsListTab
