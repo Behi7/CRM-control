@@ -26,7 +26,10 @@ from app.core.semantic_clusters import (
 )
 from app.core.module_access import parse_module_settings, parse_qc_settings
 from app.modules.ai_chat.agent import normalize_thinking_level
-from app.modules.call_pins.router import apply_call_pins_settings_update
+from app.modules.call_pins.router import (
+    _load_supported_custom_fields,
+    apply_call_pins_settings_update,
+)
 from app.modules.call_pins.service import ensure_webhook_secret, normalize_input_source
 from app.modules.transcription.settings import (
     apply_transcription_settings_update,
@@ -917,6 +920,11 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
     )
 
     # Call Pins settings (preserve untouched keys such as template_fields, etc.)
+    valid_cf_map = None
+    if dto.callPinsLeadFieldsConfig is not None:
+        cfs = await _load_supported_custom_fields(db, account_id)
+        valid_cf_map = {int(cf.external_id): cf for cf in cfs}
+
     apply_call_pins_settings_update(
         acc,
         is_enabled=dto.callPinsEnabled,
@@ -929,6 +937,8 @@ async def update_ai_settings(account_id: int, dto: UpdateAiSettingsDto, db: Asyn
         min_duration_sec=dto.callPinsMinDurationSec,
         disabled_pipeline_ids=dto.callPinsDisabledPipelineIds,
         template_fields=dto.callPinsTemplateFields,
+        lead_fields_config=dto.callPinsLeadFieldsConfig,
+        valid_custom_fields_map=valid_cf_map,
         system_prompt=dto.callPinsSystemPrompt,
         now_utc=now_utc,
     )

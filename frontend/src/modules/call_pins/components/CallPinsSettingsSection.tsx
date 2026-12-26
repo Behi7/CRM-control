@@ -1,22 +1,28 @@
+import { useState } from 'react';
 import {
   AlertCircle,
+  FileText,
   Globe,
   Info,
   Loader2,
   Plus,
   Sparkles,
   Trash2,
+  Wand2,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
 import ToggleSwitch from '../../../components/ai_settings/ToggleSwitch';
 import AiProviderToggle, { type AiProvider } from '../../../components/ai_settings/AiProviderToggle';
 import InputSourceToggle from '../../../components/ai_settings/InputSourceToggle';
 import type {
+  CallPinAvailableLeadField,
   CallPinInputSource,
+  CallPinLeadFieldsConfig,
   CallPinOutputLanguage,
   CallPinPreset,
   CallPinTemplateField,
 } from '../api/callPins.api';
+import CallPinsLeadFieldsSection from './CallPinsLeadFieldsSection';
 
 export interface CallPinEditableField extends CallPinTemplateField {
   _uid: string;
@@ -86,6 +92,10 @@ interface CallPinsSettingsSectionProps {
   onSystemPromptChange: (value: string) => void;
   effectiveAiModel: string;
   presets: CallPinPreset[];
+  leadFieldsConfig?: CallPinLeadFieldsConfig;
+  onLeadFieldsConfigChange?: (config: CallPinLeadFieldsConfig) => void;
+  availableLeadFields?: CallPinAvailableLeadField[];
+  pipelines?: Array<{ id: number; name: string }>;
   isLoading?: boolean;
   isError?: boolean;
 }
@@ -111,11 +121,17 @@ export default function CallPinsSettingsSection({
   onSystemPromptChange,
   effectiveAiModel,
   presets,
+  leadFieldsConfig,
+  onLeadFieldsConfigChange,
+  availableLeadFields = [],
+  pipelines = [],
   isLoading = false,
   isError = false,
 }: CallPinsSettingsSectionProps) {
   const { lang } = useLanguage();
   const isUz = lang === 'uz';
+  const [subTab, setSubTab] = useState<'note' | 'fields'>('note');
+  const hasLeadFields = Boolean(leadFieldsConfig && onLeadFieldsConfigChange);
 
   const handleInputSourceChange = (next: CallPinInputSource) => {
     onInputSourceChange?.(next);
@@ -192,6 +208,53 @@ export default function CallPinsSettingsSection({
 
   return (
     <div className="space-y-5">
+      {hasLeadFields && (
+        <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700/70">
+          <button
+            type="button"
+            onClick={() => setSubTab('note')}
+            className={`h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+              subTab === 'note'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <FileText size={13} />
+            <span>{isUz ? 'Eslatma (xulosa)' : 'Примечание (итог)'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('fields')}
+            className={`h-8 px-3 rounded-md text-xs font-medium inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+              subTab === 'fields'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+            }`}
+          >
+            <Wand2 size={13} />
+            <span>{isUz ? 'Bitim maydonlari' : 'Поля сделки'}</span>
+            {leadFieldsConfig?.enabled && (
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            )}
+            {(leadFieldsConfig?.rules.length || 0) > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] tabular-nums bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300">
+                {leadFieldsConfig!.rules.length}
+              </span>
+            )}
+          </button>
+        </div>
+      )}
+
+      {subTab === 'fields' && leadFieldsConfig && onLeadFieldsConfigChange ? (
+        <CallPinsLeadFieldsSection
+          config={leadFieldsConfig}
+          onChange={onLeadFieldsConfigChange}
+          availableFields={availableLeadFields}
+          pipelines={pipelines}
+          isUz={isUz}
+        />
+      ) : (
+      <>
       {/* Core parameters card */}
       <div className="ui-card p-5 space-y-4">
         {/* Auto-post toggle switch */}
@@ -437,6 +500,8 @@ export default function CallPinsSettingsSection({
           ? 'AmoCRM vebxuki (Fast Bridge) admin paneldagi akkaunt qatorida alohida sozlanadi.'
           : 'Вебхук AmoCRM (Fast Bridge) настраивается отдельно в строке аккаунта в админке.'}
       </p>
+      </>
+      )}
     </div>
   );
 }

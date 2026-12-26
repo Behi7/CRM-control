@@ -2,12 +2,14 @@ import asyncio
 import base64
 import json
 import logging
+import math
 import re
 import secrets
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import asyncpg
@@ -34,6 +36,7 @@ from app.models import (
     CallPin,
     CallTranscript,
     CrmOutbox,
+    CustomFieldDefinition,
     Lead,
     QcCallEvaluation,
 )
@@ -74,6 +77,41 @@ def _is_retryable_error(err: Exception | str) -> bool:
 
 VALID_OUTPUT_LANGUAGES = {"auto", "ru", "uz"}
 VALID_INPUT_SOURCES = {"audio", "transcript"}
+
+SUPPORTED_LEAD_CUSTOM_FIELD_TYPES: Tuple[str, ...] = (
+    "text",
+    "textarea",
+    "url",
+    "numeric",
+    "checkbox",
+    "date",
+    "date_time",
+    "select",
+    "multiselect",
+)
+
+VALID_LEAD_FIELD_POLICIES = {"fill_if_empty", "overwrite", "append"}
+VALID_SYSTEM_LEAD_FIELDS = {"name", "price"}
+
+_EMPTY_PLACEHOLDERS = {
+    "не указано",
+    "неизвестно",
+    "нет данных",
+    "нет информации",
+    "отсутствует",
+    "n/a",
+    "na",
+    "null",
+    "none",
+    "-",
+    "—",
+    "ko'rsatilmagan",
+    "noma'lum",
+    "yo'q",
+}
+
+_BOOL_TRUE_VALUES = {"true", "1", "yes", "да", "ha"}
+_BOOL_FALSE_VALUES = {"false", "0", "no", "нет", "yo'q"}
 
 NICHE_PRESETS: List[Dict[str, Any]] = [
     {
@@ -321,6 +359,487 @@ def _get_template_fields(cfg: Dict[str, Any]) -> List[Dict[str, str]]:
     return [dict(f) for f in DEFAULT_TEMPLATE_FIELDS]
 
 
+def get_lead_fields_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Returns normalized snake_case lead_fields_config from acc.call_pins_settings."""
+    raw = cfg.get("lead_fields_config") if isinstance(cfg, dict) else None
+    if not isinstance(raw, dict):
+        return {
+            "enabled": False,
+            "auto_apply": True,
+            "only_meaningful": True,
+            "disabled_pipeline_ids": [],
+            "rules": [],
+        }
+
+    disabled_pipes: List[int] = []
+    for x in (raw.get("disabled_pipeline_ids") or []):
+        if isinstance(x, bool):
+            continue
+        s = str(x).strip()
+        if s.isdigit():
+            val = int(s)
+            if val not in disabled_pipes:
+                disabled_pipes.append(val)
+
+    rules: List[Dict[str, Any]] = []
+    raw_rules = raw.get("rules")
+    if isinstance(raw_rules, list):
+        for r in raw_rules:
+            if not isinstance(r, dict):
+                continue
+            r_id = str(r.get("id") or "").strip()
+            target_type = str(r.get("target_type") or "").strip().lower()
+            if not r_id or target_type not in ("system", "custom"):
+                continue
+            system_field = str(r.get("system_field") or "").strip().lower() or None
+            field_id: Optional[int] = None
+            if r.get("field_id") is not None and not isinstance(r.get("field_id"), bool):
+                s_fid = str(r.get("field_id")).strip()
+                if s_fid.isdigit():
+                    field_id = int(s_fid)
+            field_type = str(r.get("field_type") or "text").strip().lower()
+            policy = str(r.get("policy") or "fill_if_empty").strip().lower()
+            if policy not in VALID_LEAD_FIELD_POLICIES:
+                policy = "fill_if_empty"
+            if policy == "append" and field_type not in ("text", "textarea"):
+                policy = "fill_if_empty"
+            sep_raw = r.get("append_separator")
+            append_separator = str(sep_raw) if sep_raw is not None else "\n"
+            rules.append(
+                {
+                    "id": r_id,
+                    "enabled": bool(r.get("enabled", True)),
+                    "target_type": target_type,
+                    "system_field": system_field if target_type == "system" else None,
+                    "field_id": field_id if target_type == "custom" else None,
+                    "field_name": str(r.get("field_name") or "").strip()[:120],
+                    "field_type": field_type,
+                    "instruction": str(r.get("instruction") or "").strip()[:400],
+                    "policy": policy,
+                    "append_separator": append_separator[:20],
+                }
+            )
+
+    return {
+        "enabled": bool(raw.get("enabled", False)),
+        "auto_apply": bool(raw.get("auto_apply", True)),
+        "only_meaningful": bool(raw.get("only_meaningful", True)),
+        "disabled_pipeline_ids": disabled_pipes,
+        "rules": rules,
+    }
+
+
+def serialize_lead_fields_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Converts normalized lead_fields_config (snake_case) to camelCase DTO dict."""
+    norm = get_lead_fields_config(cfg)
+    return {
+        "enabled": norm["enabled"],
+        "autoApply": norm["auto_apply"],
+        "onlyMeaningful": norm["only_meaningful"],
+        "disabledPipelineIds": list(norm["disabled_pipeline_ids"]),
+        "rules": [
+            {
+                "id": r["id"],
+                "enabled": r["enabled"],
+                "targetType": r["target_type"],
+                "systemField": r["system_field"],
+                "fieldId": r["field_id"],
+                "fieldName": r["field_name"],
+                "fieldType": r["field_type"],
+                "instruction": r["instruction"],
+                "policy": r["policy"],
+                "appendSeparator": r["append_separator"],
+            }
+            for r in norm["rules"]
+        ],
+    }
+
+
+def _get_active_lead_field_rules(
+    lead_fields_cfg: Dict[str, Any],
+    lead_pipeline_id: Optional[int],
+) -> List[Dict[str, Any]]:
+    if not lead_fields_cfg.get("enabled"):
+        return []
+    disabled_pipes = lead_fields_cfg.get("disabled_pipeline_ids") or []
+    if lead_pipeline_id is not None and lead_pipeline_id in disabled_pipes:
+        return []
+    return [r for r in (lead_fields_cfg.get("rules") or []) if r.get("enabled")]
+
+
+async def _load_fresh_custom_fields_by_ext_id(
+    session: AsyncSession,
+    account_id: int,
+    field_ids: List[int],
+) -> Dict[int, CustomFieldDefinition]:
+    if not field_ids:
+        return {}
+    ext_ids = [str(fid) for fid in set(field_ids)]
+    rows = (
+        await session.execute(
+            select(CustomFieldDefinition)
+            .where(
+                CustomFieldDefinition.account_id == account_id,
+                CustomFieldDefinition.external_id.in_(ext_ids),
+            )
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().all()
+    result: Dict[int, CustomFieldDefinition] = {}
+    for cf in rows:
+        if cf.external_id and str(cf.external_id).isdigit():
+            result[int(cf.external_id)] = cf
+    return result
+
+
+def _is_placeholder_string(s: str) -> bool:
+    return not s or s.lower() in _EMPTY_PLACEHOLDERS
+
+
+def _extract_previous_lead_field_value(lead: Lead, rule: Dict[str, Any]) -> Tuple[Any, bool]:
+    """Returns (previous_value, is_empty) from fresh Lead row.
+
+    - For price: None or <= 0 is considered empty.
+    - For numeric: 0 IS a filled value.
+    - For checkbox: False/True IS a filled value; only None/""/[] is empty.
+    """
+    target_type = rule.get("target_type")
+    if target_type == "system":
+        sys_field = rule.get("system_field")
+        if sys_field == "name":
+            val = lead.name
+            if val is None or str(val).strip() == "":
+                return None, True
+            return str(val).strip(), False
+        if sys_field == "price":
+            val = lead.price
+            if val is None:
+                return None, True
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                return None, True
+            if not math.isfinite(num) or num <= 0:
+                return None, True
+            return (int(num) if num.is_integer() else num), False
+        return None, True
+
+    field_id = rule.get("field_id")
+    if field_id is None or not isinstance(lead.custom_fields, list):
+        return None, True
+
+    fid_str = str(field_id)
+    for cf in lead.custom_fields:
+        if not isinstance(cf, dict):
+            continue
+        if str(cf.get("id")) != fid_str:
+            continue
+        raw_vals = cf.get("values")
+        if not isinstance(raw_vals, list) or not raw_vals:
+            return None, True
+        cleaned: List[Any] = []
+        for item in raw_vals:
+            v = item.get("value") if isinstance(item, dict) else item
+            if v is None:
+                continue
+            if isinstance(v, bool):
+                cleaned.append(v)
+            elif isinstance(v, (int, float)):
+                cleaned.append(v)
+            elif str(v).strip() != "":
+                cleaned.append(str(v).strip())
+        if not cleaned:
+            return None, True
+        if rule.get("field_type") == "multiselect":
+            return cleaned, False
+        return cleaned[0], False
+
+    return None, True
+
+
+def _parse_positive_int_price(raw_value: Any) -> Optional[int]:
+    if isinstance(raw_value, bool):
+        return None
+    if isinstance(raw_value, (int, float)):
+        if not math.isfinite(raw_value):
+            return None
+        val = int(round(raw_value))
+        return val if val > 0 else None
+    if isinstance(raw_value, str):
+        s = raw_value.strip()
+        if _is_placeholder_string(s):
+            return None
+        # Keep digits, spaces, commas, dots, minus sign
+        cleaned = re.sub(r"[^\d.,\-\s]", "", s).strip()
+        if not cleaned or "-" in cleaned:
+            return None
+        # Remove spaces used as thousand separators
+        cleaned = cleaned.replace(" ", "").replace("\u00a0", "")
+        # Handle mixed/repeated separators
+        if "," in cleaned and "." in cleaned:
+            if cleaned.rfind(",") > cleaned.rfind("."):
+                # 1.500,50 -> 1500.50
+                cleaned = cleaned.replace(".", "").replace(",", ".")
+            else:
+                # 1,500.50 -> 1500.50
+                cleaned = cleaned.replace(",", "")
+        elif cleaned.count(",") > 1:
+            cleaned = cleaned.replace(",", "")
+        elif cleaned.count(".") > 1:
+            cleaned = cleaned.replace(".", "")
+        elif "," in cleaned:
+            parts = cleaned.split(",")
+            if len(parts) == 2 and len(parts[1]) == 3 and parts[0].isdigit():
+                cleaned = parts[0] + parts[1]
+            else:
+                cleaned = cleaned.replace(",", ".")
+        elif "." in cleaned:
+            parts = cleaned.split(".")
+            if len(parts) == 2 and len(parts[1]) == 3 and parts[0].isdigit() and len(parts[0]) >= 1:
+                cleaned = parts[0] + parts[1]
+        try:
+            num = float(cleaned)
+        except ValueError:
+            return None
+        if not math.isfinite(num):
+            return None
+        val = int(round(num))
+        return val if val > 0 else None
+    return None
+
+
+def _parse_numeric_value(raw_value: Any) -> Optional[int | float]:
+    if isinstance(raw_value, bool):
+        return None
+    if isinstance(raw_value, int):
+        return raw_value
+    if isinstance(raw_value, float):
+        if not math.isfinite(raw_value):
+            return None
+        return int(raw_value) if raw_value.is_integer() else raw_value
+    if isinstance(raw_value, str):
+        s = raw_value.strip()
+        if _is_placeholder_string(s):
+            return None
+        cleaned = s.replace(" ", "").replace("\u00a0", "").replace(",", ".")
+        try:
+            num = float(cleaned)
+        except ValueError:
+            return None
+        if not math.isfinite(num):
+            return None
+        return int(num) if num.is_integer() else num
+    return None
+
+
+def _parse_date_to_timestamp(raw_value: Any, field_type: str, tz_name: Optional[str]) -> Tuple[Optional[int], Optional[str]]:
+    if isinstance(raw_value, bool):
+        return None, None
+    tz: Any = timezone.utc
+    if tz_name:
+        try:
+            tz = ZoneInfo(tz_name)
+        except Exception:
+            tz = timezone.utc
+
+    dt: Optional[datetime] = None
+    if isinstance(raw_value, (int, float)):
+        if math.isfinite(raw_value) and raw_value > 0:
+            try:
+                dt = datetime.fromtimestamp(float(raw_value), tz=tz)
+            except (OverflowError, OSError, ValueError):
+                return None, None
+    elif isinstance(raw_value, str):
+        s = raw_value.strip()
+        if _is_placeholder_string(s):
+            return None, None
+        try:
+            dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        except ValueError:
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d", "%d.%m.%Y %H:%M", "%d.%m.%Y"):
+                try:
+                    dt = datetime.strptime(s, fmt)
+                    break
+                except ValueError:
+                    continue
+        if dt is not None and dt.tzinfo is None:
+            dt = dt.replace(tzinfo=tz)
+
+    if dt is None:
+        return None, None
+
+    ts = int(dt.timestamp())
+    local_dt = dt.astimezone(tz)
+    display = local_dt.strftime("%Y-%m-%d %H:%M") if field_type == "date_time" else local_dt.strftime("%Y-%m-%d")
+    return ts, display
+
+
+def _coerce_lead_field_value(
+    raw_value: Any,
+    *,
+    target_type: str,
+    system_field: Optional[str],
+    field_type: str,
+    enums: Optional[List[Dict[str, Any]]],
+    tz_name: Optional[str],
+) -> Tuple[bool, Any, Any, Optional[str]]:
+    """Validates and coerces an LLM-extracted value into AmoCRM PATCH format.
+
+    Returns (ok, amo_value, display_value, error_code).
+    For system fields amo_value is scalar (str/int).
+    For custom fields amo_value is the list for custom_fields_values[i]["values"].
+    """
+    if raw_value is None:
+        return False, None, None, "not_mentioned_in_call"
+
+    # Special handling for checkbox BEFORE empty-placeholder filter because "нет"/"yo'q" mean False
+    if target_type == "custom" and field_type == "checkbox":
+        if isinstance(raw_value, bool):
+            return True, [{"value": raw_value}], raw_value, None
+        if isinstance(raw_value, (int, float)):
+            if not math.isfinite(raw_value):
+                return False, None, None, "invalid_boolean"
+            if raw_value == 1:
+                return True, [{"value": True}], True, None
+            if raw_value == 0:
+                return True, [{"value": False}], False, None
+            return False, None, None, "invalid_boolean"
+        if isinstance(raw_value, str):
+            low = raw_value.strip().lower()
+            if not low:
+                return False, None, None, "not_mentioned_in_call"
+            if low in _BOOL_TRUE_VALUES:
+                return True, [{"value": True}], True, None
+            if low in _BOOL_FALSE_VALUES:
+                return True, [{"value": False}], False, None
+            if low in _EMPTY_PLACEHOLDERS:
+                return False, None, None, "not_mentioned_in_call"
+        return False, None, None, "invalid_boolean"
+
+    if isinstance(raw_value, str) and _is_placeholder_string(raw_value.strip()):
+        return False, None, None, "not_mentioned_in_call"
+    if isinstance(raw_value, list):
+        non_empty = [
+            x for x in raw_value
+            if x is not None and not (isinstance(x, str) and _is_placeholder_string(x.strip()))
+        ]
+        if not non_empty:
+            return False, None, None, "not_mentioned_in_call"
+        raw_value = non_empty
+
+    if target_type == "system":
+        if system_field == "name":
+            if isinstance(raw_value, (dict, list, bool)):
+                return False, None, None, "invalid_value"
+            s = str(raw_value).strip()[:255]
+            if _is_placeholder_string(s):
+                return False, None, None, "not_mentioned_in_call"
+            return True, s, s, None
+        if system_field == "price":
+            price_val = _parse_positive_int_price(raw_value)
+            if price_val is None:
+                return False, None, None, "invalid_price"
+            return True, price_val, price_val, None
+        return False, None, None, "unsupported_field_type"
+
+    if field_type in ("text", "textarea"):
+        if isinstance(raw_value, (dict, list, bool)):
+            return False, None, None, "invalid_value"
+        s = str(raw_value).strip()[:4000]
+        if _is_placeholder_string(s):
+            return False, None, None, "not_mentioned_in_call"
+        return True, [{"value": s}], s, None
+
+    if field_type == "url":
+        if not isinstance(raw_value, str):
+            return False, None, None, "invalid_url"
+        s = raw_value.strip()
+        if _is_placeholder_string(s):
+            return False, None, None, "not_mentioned_in_call"
+        parsed = urlparse(s)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+            return False, None, None, "invalid_url"
+        return True, [{"value": s}], s, None
+
+    if field_type == "numeric":
+        num = _parse_numeric_value(raw_value)
+        if num is None:
+            return False, None, None, "invalid_numeric"
+        return True, [{"value": num}], num, None
+
+    if field_type in ("date", "date_time"):
+        ts, display = _parse_date_to_timestamp(raw_value, field_type, tz_name)
+        if ts is None:
+            return False, None, None, "invalid_date"
+        return True, [{"value": ts}], display, None
+
+    if field_type in ("select", "multiselect"):
+        enum_map: Dict[str, Tuple[int, str]] = {}
+        for e in (enums or []):
+            if not isinstance(e, dict):
+                continue
+            eid = e.get("id")
+            eval_str = e.get("value")
+            if eid is None or eval_str is None:
+                continue
+            try:
+                eid_int = int(eid)
+            except (TypeError, ValueError):
+                continue
+            label_str = str(eval_str).strip()
+            if label_str:
+                enum_map[label_str.lower()] = (eid_int, label_str)
+
+        if not enum_map:
+            return False, None, None, "invalid_enum_value"
+
+        if field_type == "select":
+            candidate = raw_value[0] if isinstance(raw_value, list) and len(raw_value) == 1 else raw_value
+            if isinstance(candidate, (dict, list, bool)):
+                return False, None, None, "invalid_enum_value"
+            key = str(candidate).strip().lower()
+            if key in enum_map:
+                eid_int, label_str = enum_map[key]
+                return True, [{"enum_id": eid_int}], label_str, None
+            return False, None, None, "invalid_enum_value"
+
+        # multiselect
+        candidates: List[str] = []
+        if isinstance(raw_value, list):
+            for x in raw_value:
+                if isinstance(x, (dict, list, bool)):
+                    continue
+                sx = str(x).strip()
+                if sx and not _is_placeholder_string(sx):
+                    candidates.append(sx)
+        elif isinstance(raw_value, str):
+            whole = raw_value.strip()
+            if whole.lower() in enum_map:
+                candidates = [whole]
+            else:
+                candidates = [part.strip() for part in whole.split(",") if part.strip()]
+        else:
+            return False, None, None, "invalid_enum_value"
+
+        matched: List[Tuple[int, str]] = []
+        seen_ids: set[int] = set()
+        for c in candidates:
+            hit = enum_map.get(c.lower())
+            if hit and hit[0] not in seen_ids:
+                seen_ids.add(hit[0])
+                matched.append(hit)
+        if not matched:
+            return False, None, None, "invalid_enum_value"
+        return (
+            True,
+            [{"enum_id": eid} for eid, _ in matched],
+            [lbl for _, lbl in matched],
+            None,
+        )
+
+    return False, None, None, "unsupported_field_type"
+
+
 def ensure_webhook_secret(account: Account, *, force_regenerate: bool = False) -> str:
     secret = str(account.webhook_secret or "").strip()
     if not secret or force_regenerate:
@@ -429,6 +948,8 @@ def _build_pin_prompt(
     output_language: str,
     custom_prompt: Optional[str],
     company_context: Optional[str],
+    lead_field_rules: Optional[List[Dict[str, Any]]] = None,
+    custom_fields_map: Optional[Dict[int, CustomFieldDefinition]] = None,
 ) -> str:
     norm_lang = normalize_output_language(output_language)
     if norm_lang == "ru":
@@ -471,6 +992,70 @@ def _build_pin_prompt(
         else ""
     )
 
+    lead_fields_block = ""
+    lead_fields_schema_part = ""
+    if lead_field_rules:
+        cf_map = custom_fields_map or {}
+        rule_lines: List[str] = []
+        schema_lines: List[str] = []
+        for r in lead_field_rules:
+            r_id = r["id"]
+            label = r.get("field_name") or r.get("system_field") or r_id
+            ftype = r.get("field_type") or "text"
+            instruction = r.get("instruction") or ""
+            target_type = r.get("target_type")
+            extra_type_hint = ""
+            if target_type == "system" and r.get("system_field") == "price":
+                ftype = "price (positive integer)"
+                extra_type_hint = " Return a plain positive number without currency symbols, or null if not stated."
+            elif target_type == "custom" and r.get("field_id") is not None:
+                cf = cf_map.get(int(r["field_id"]))
+                if cf and not cf.is_archived:
+                    ftype = cf.field_type
+                    label = label or cf.name
+                    if cf.field_type in ("select", "multiselect"):
+                        enum_vals = [
+                            str(e.get("value")).strip()
+                            for e in (cf.enums or [])
+                            if isinstance(e, dict) and e.get("value") is not None and str(e.get("value")).strip()
+                        ]
+                        if enum_vals:
+                            allowed_json = json.dumps(enum_vals, ensure_ascii=False)
+                            if cf.field_type == "select":
+                                extra_type_hint = f" Return EXACTLY one string from {allowed_json}, or null if unclear."
+                            else:
+                                extra_type_hint = f" Return a JSON array of exact strings from {allowed_json}, or null if none apply."
+                else:
+                    # Skip archived/missing custom fields from prompt instructions
+                    continue
+
+            if ftype == "date":
+                extra_type_hint = " Return ISO date YYYY-MM-DD, or null."
+            elif ftype == "date_time":
+                extra_type_hint = " Return ISO datetime YYYY-MM-DD HH:MM, or null."
+            elif ftype == "checkbox":
+                extra_type_hint = " Return boolean true or false, or null if not discussed."
+            elif ftype == "numeric":
+                extra_type_hint = " Return a JSON number, or null."
+            elif ftype == "url":
+                extra_type_hint = " Return a full http:// or https:// URL, or null."
+
+            hint_text = f" — {instruction}" if instruction else ""
+            rule_lines.append(
+                f"- rule_id={json.dumps(r_id, ensure_ascii=False)}, label={json.dumps(label, ensure_ascii=False)}, type={ftype}{hint_text}{extra_type_hint}"
+            )
+            schema_lines.append(f'    {json.dumps(r_id, ensure_ascii=False)}: null')
+
+        if rule_lines:
+            lead_fields_block = (
+                '\nLEAD CARD FIELDS TO EXTRACT ("lead_fields"):\n'
+                "Extract ALL listed deal card fields directly from the call even if they might already be filled in the CRM. "
+                "Return null for any field not explicitly mentioned in the call — NEVER guess, fabricate, or emit placeholders like \"не указано\", \"нет данных\", \"n/a\", \"-\".\n"
+                + "\n".join(rule_lines)
+                + "\n"
+            )
+            lead_fields_schema_part = ",\n  \"lead_fields\": {\n" + ",\n".join(schema_lines) + "\n  }"
+
     return f"""You are a precise CRM call-note extractor for sales teams.
 Listen carefully to the call audio and produce a concise, structured summary card ("AI Call Pin") to be saved directly inside the CRM deal timeline.
 
@@ -489,7 +1074,7 @@ STRICT ACCURACY & ANTI-HALLUCINATION RULES:
 MEANINGFULNESS CHECK ("is_meaningful"):
 - Set false ONLY for voicemail, robocall, wrong number, silence, dropped call, or pure "busy, call back later" with zero substantive info.
 - Set true whenever there is a real conversation about a product, service, pricing, issue, order, appointment, or agreement.
-{company_block}{extra_block}
+{company_block}{extra_block}{lead_fields_block}
 RETURN STRICT JSON ONLY matching this exact schema:
 {{
   "language": "ru",
@@ -502,7 +1087,7 @@ RETURN STRICT JSON ONLY matching this exact schema:
   }},
   "custom_extracted": [
     {{"label": "Optional extra fact label", "value": "Exact value"}}
-  ]
+  ]{lead_fields_schema_part}
 }}"""
 
 
@@ -777,12 +1362,362 @@ async def _enqueue_pin_outbox(
     return existing
 
 
+async def _apply_lead_fields_and_enqueue(
+    session: AsyncSession,
+    account: Account,
+    pin: CallPin,
+    *,
+    lead_id: Optional[int],
+    is_meaningful: bool,
+    is_manual: bool = False,
+    force_overwrite: bool = False,
+) -> Tuple[Optional[CrmOutbox], Optional[Dict[str, Any]]]:
+    """Evaluates extracted lead_fields against fresh DB Lead/CustomFieldDefinition and enqueues PATCH outbox."""
+    now = datetime.now(timezone.utc)
+    now_iso = now.isoformat()
+    cfg = dict(account.call_pins_settings or {})
+    lf_cfg = get_lead_fields_config(cfg)
+
+    def _finish_skip(reason: str, items: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        data: Dict[str, Any] = {
+            "status": "skipped",
+            "error": reason,
+            "is_manual": is_manual,
+            "force_overwrite": force_overwrite,
+            "items": items or [],
+            "updated_at": now_iso,
+        }
+        pin.fields_update_data = data
+        flag_modified(pin, "fields_update_data")
+        pin.updated_at = now
+        return data
+
+    if not lf_cfg["enabled"]:
+        if not is_manual:
+            return None, None
+        return None, _finish_skip("disabled")
+
+    if not is_manual and not lf_cfg["auto_apply"]:
+        return None, _finish_skip("auto_apply_disabled")
+
+    if not lead_id:
+        return None, _finish_skip("no_lead")
+
+    # Always re-read fresh Lead state so concurrent crm_sync webhooks are respected
+    lead = (
+        await session.execute(
+            select(Lead)
+            .where(Lead.id == lead_id)
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if not lead or not lead.external_id:
+        return None, _finish_skip("no_lead")
+
+    if lf_cfg["only_meaningful"] and not is_meaningful:
+        return None, _finish_skip("not_meaningful")
+
+    disabled_pipes = lf_cfg.get("disabled_pipeline_ids") or []
+    if lead.pipeline_id is not None and lead.pipeline_id in disabled_pipes:
+        return None, _finish_skip("pipeline_disabled")
+
+    enabled_rules = [r for r in (lf_cfg.get("rules") or []) if r.get("enabled")]
+    if not enabled_rules:
+        if not is_manual:
+            return None, None
+        return None, _finish_skip("no_enabled_rules")
+
+    custom_field_ids = [
+        int(r["field_id"])
+        for r in enabled_rules
+        if r.get("target_type") == "custom" and r.get("field_id") is not None
+    ]
+    cf_map = await _load_fresh_custom_fields_by_ext_id(session, account.id, custom_field_ids)
+
+    raw_lead_fields = (
+        pin.pin_data.get("lead_fields")
+        if isinstance(pin.pin_data, dict) and isinstance(pin.pin_data.get("lead_fields"), dict)
+        else {}
+    )
+    tz_name = str(account.timezone or "").strip() or None
+
+    patch_payload: Dict[str, Any] = {}
+    custom_fields_values: List[Dict[str, Any]] = []
+    result_items: List[Dict[str, Any]] = []
+    queued_indices: List[int] = []
+
+    for rule in enabled_rules:
+        rule_id = rule["id"]
+        target_type = rule["target_type"]
+        sys_field = rule.get("system_field")
+        field_id = rule.get("field_id")
+        rule_field_name = rule.get("field_name") or ""
+        rule_field_type = rule.get("field_type") or "text"
+        effective_policy = "overwrite" if force_overwrite else str(rule.get("policy") or "fill_if_empty")
+        raw_val = raw_lead_fields.get(rule_id)
+
+        item: Dict[str, Any] = {
+            "rule_id": rule_id,
+            "target_type": target_type,
+            "system_field": sys_field,
+            "field_id": field_id,
+            "field_name": rule_field_name,
+            "field_type": rule_field_type,
+            "policy": effective_policy,
+            "status": "skipped",
+            "reason": None,
+            "previous_value": None,
+            "extracted_value": raw_val,
+            "final_value": None,
+        }
+
+        enums: Optional[List[Dict[str, Any]]] = None
+        eff_field_type = rule_field_type
+        if target_type == "custom":
+            cf = cf_map.get(int(field_id)) if field_id is not None else None
+            if not cf or cf.is_archived or cf.field_type not in SUPPORTED_LEAD_CUSTOM_FIELD_TYPES:
+                item["status"] = "skipped"
+                item["reason"] = "field_archived_or_unsupported"
+                result_items.append(item)
+                continue
+            eff_field_type = cf.field_type
+            item["field_type"] = eff_field_type
+            if not item["field_name"]:
+                item["field_name"] = cf.name
+            enums = cf.enums if isinstance(cf.enums, list) else None
+        elif sys_field not in VALID_SYSTEM_LEAD_FIELDS:
+            item["status"] = "skipped"
+            item["reason"] = "field_archived_or_unsupported"
+            result_items.append(item)
+            continue
+        else:
+            eff_field_type = "text" if sys_field == "name" else "numeric"
+            if not item["field_name"]:
+                item["field_name"] = "Название сделки" if sys_field == "name" else "Бюджет"
+
+        prev_val, prev_empty = _extract_previous_lead_field_value(lead, {**rule, "field_type": eff_field_type})
+        item["previous_value"] = prev_val
+
+        ok, amo_val, display_val, err_code = _coerce_lead_field_value(
+            raw_val,
+            target_type=target_type,
+            system_field=sys_field,
+            field_type=eff_field_type,
+            enums=enums,
+            tz_name=tz_name,
+        )
+        if not ok:
+            if err_code == "not_mentioned_in_call":
+                item["status"] = "skipped"
+                item["reason"] = "not_mentioned_in_call"
+            else:
+                item["status"] = "error"
+                item["reason"] = err_code
+            result_items.append(item)
+            continue
+
+        item["extracted_value"] = display_val
+
+        if effective_policy == "append" and (target_type != "custom" or eff_field_type not in ("text", "textarea")):
+            effective_policy = "fill_if_empty"
+            item["policy"] = effective_policy
+
+        if effective_policy == "fill_if_empty":
+            if not prev_empty:
+                item["status"] = "skipped"
+                item["reason"] = "already_filled_in_crm"
+                result_items.append(item)
+                continue
+            final_amo_val = amo_val
+            final_display_val = display_val
+        elif effective_policy == "append":
+            coerced_str = str(display_val).strip()
+            if not prev_empty:
+                prev_str = str(prev_val).strip()
+                if coerced_str.lower() in prev_str.lower():
+                    item["status"] = "skipped"
+                    item["reason"] = "already_contains_value"
+                    result_items.append(item)
+                    continue
+                sep = str(rule.get("append_separator") if rule.get("append_separator") is not None else "\n")
+                combined = f"{prev_str}{sep}{coerced_str}"[:4000]
+                final_amo_val = [{"value": combined}]
+                final_display_val = combined
+            else:
+                final_amo_val = amo_val
+                final_display_val = coerced_str
+        else:  # overwrite
+            final_amo_val = amo_val
+            final_display_val = display_val
+
+        if target_type == "system":
+            if sys_field == "name":
+                patch_payload["name"] = final_amo_val
+            elif sys_field == "price":
+                patch_payload["price"] = final_amo_val
+        else:
+            custom_fields_values.append({"field_id": int(field_id), "values": final_amo_val})
+
+        item["final_value"] = final_display_val
+        item["status"] = "queued"
+        queued_indices.append(len(result_items))
+        result_items.append(item)
+
+    if custom_fields_values:
+        patch_payload["custom_fields_values"] = custom_fields_values
+
+    if not patch_payload:
+        data = {
+            "status": "skipped",
+            "error": None,
+            "is_manual": is_manual,
+            "force_overwrite": force_overwrite,
+            "items": result_items,
+            "updated_at": now_iso,
+        }
+        pin.fields_update_data = data
+        flag_modified(pin, "fields_update_data")
+        pin.updated_at = now
+        return None, data
+
+    idem_key = f"call_pin_fields:{account.id}:{pin.external_call_id}"
+    if is_manual:
+        idem_key = f"{idem_key}:manual:{int(time.time() * 1000)}"
+
+    inserted_id = (
+        await session.execute(
+            pg_insert(CrmOutbox)
+            .values(
+                account_id=account.id,
+                action_type="update_lead_fields",
+                target_entity="leads",
+                target_external_id=str(lead.external_id),
+                lead_id=lead.id,
+                idempotency_key=idem_key,
+                payload=patch_payload,
+                status="pending",
+                attempts=0,
+                max_attempts=5,
+                source_module="call_pins_fields",
+                source_ref_id=pin.id,
+                created_at=now,
+                updated_at=now,
+            )
+            .on_conflict_do_nothing(index_elements=["idempotency_key"])
+            .returning(CrmOutbox.id)
+        )
+    ).scalar_one_or_none()
+
+    outbox: Optional[CrmOutbox] = None
+    should_notify = False
+    if inserted_id is not None:
+        outbox = (
+            await session.execute(select(CrmOutbox).where(CrmOutbox.id == inserted_id))
+        ).scalar_one()
+        should_notify = True
+    else:
+        existing = (
+            await session.execute(
+                select(CrmOutbox)
+                .where(CrmOutbox.idempotency_key == idem_key)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if existing:
+            if existing.status == "failed" and not is_manual:
+                existing.status = "pending"
+                existing.attempts = 0
+                existing.next_retry_at = None
+                existing.last_error = None
+                existing.processing_started_at = None
+                existing.payload = patch_payload
+                existing.updated_at = now
+                should_notify = True
+            outbox = existing
+
+    if outbox is None:
+        data = {
+            "status": "failed",
+            "error": "outbox_enqueue_failed",
+            "is_manual": is_manual,
+            "force_overwrite": force_overwrite,
+            "items": result_items,
+            "updated_at": now_iso,
+        }
+        pin.fields_update_data = data
+        flag_modified(pin, "fields_update_data")
+        pin.updated_at = now
+        return None, data
+
+    pin.fields_outbox_id = outbox.id
+    if should_notify:
+        await session.execute(
+            text("SELECT pg_notify('crm_outbox_new', :p)"),
+            {"p": json.dumps({"outbox_id": outbox.id, "account_id": account.id})},
+        )
+
+    outbox_top_status = "pending"
+    if outbox.status == "sent":
+        outbox_top_status = "sent"
+        for idx in queued_indices:
+            result_items[idx]["status"] = "sent"
+    elif outbox.status in ("failed", "ambiguous"):
+        outbox_top_status = "failed"
+        for idx in queued_indices:
+            result_items[idx]["status"] = "error"
+
+    data = {
+        "status": outbox_top_status,
+        "error": outbox.last_error[:500] if (outbox_top_status == "failed" and outbox.last_error) else None,
+        "is_manual": is_manual,
+        "force_overwrite": force_overwrite,
+        "items": result_items,
+        "updated_at": now_iso,
+    }
+    pin.fields_update_data = data
+    flag_modified(pin, "fields_update_data")
+    pin.updated_at = now
+    return outbox, data
+
+
+async def push_pin_fields_to_crm(
+    session: AsyncSession,
+    account: Account,
+    pin: CallPin,
+    *,
+    force_overwrite: bool = False,
+) -> Dict[str, Any]:
+    """Manually enqueues lead field updates from an existing CallPin without re-calling LLM."""
+    if not isinstance(pin.pin_data, dict):
+        raise HTTPException(status_code=400, detail="Call pin has no extracted data")
+
+    outbox, fields_update_data = await _apply_lead_fields_and_enqueue(
+        session,
+        account,
+        pin,
+        lead_id=pin.lead_id,
+        is_meaningful=bool(pin.is_meaningful),
+        is_manual=True,
+        force_overwrite=force_overwrite,
+    )
+    await session.commit()
+    return {
+        "ok": True,
+        "pinId": pin.id,
+        "outboxId": outbox.id if outbox else None,
+        "outboxStatus": outbox.status if outbox else None,
+        "fieldsUpdateData": fields_update_data,
+    }
+
+
 async def serialize_pins_batch(session: AsyncSession, pins: List[CallPin]) -> List[Dict[str, Any]]:
     if not pins:
         return []
 
     lead_ids = {p.lead_id for p in pins if p.lead_id}
-    outbox_ids = {p.outbox_id for p in pins if p.outbox_id}
+    outbox_ids = {p.outbox_id for p in pins if p.outbox_id} | {
+        p.fields_outbox_id for p in pins if p.fields_outbox_id
+    }
     call_ids = {p.call_id for p in pins if p.call_id}
 
     lead_map: Dict[int, Optional[str]] = {}
@@ -829,6 +1764,10 @@ async def serialize_pins_batch(session: AsyncSession, pins: List[CallPin]) -> Li
         elif pin.external_note_id:
             outbox_status = "sent"
 
+        fields_outbox_status = None
+        if pin.fields_outbox_id and pin.fields_outbox_id in outbox_map:
+            fields_outbox_status = outbox_map[pin.fields_outbox_id][0]
+
         call_dir = None
         call_dur = None
         call_date_str = None
@@ -860,6 +1799,9 @@ async def serialize_pins_batch(session: AsyncSession, pins: List[CallPin]) -> Li
                 "outboxId": pin.outbox_id,
                 "outboxStatus": outbox_status,
                 "externalNoteId": pin.external_note_id or outbox_result_id,
+                "fieldsOutboxId": pin.fields_outbox_id,
+                "fieldsOutboxStatus": fields_outbox_status,
+                "fieldsUpdateData": pin.fields_update_data,
                 "status": pin.status,
                 "skipReason": pin.skip_reason,
                 "sourceMode": pin.source_mode,
@@ -1113,11 +2055,28 @@ async def generate_pin_for_call(
     )
     output_language = normalize_output_language(cfg.get("output_language"))
     template_fields = _get_template_fields(cfg)
+    lead_fields_cfg = get_lead_fields_config(cfg)
+    active_lead_field_rules = _get_active_lead_field_rules(
+        lead_fields_cfg,
+        lead.pipeline_id if lead else call.pipeline_id,
+    )
+    prompt_custom_fields_map: Dict[int, CustomFieldDefinition] = {}
+    if active_lead_field_rules:
+        rule_fids = [
+            int(r["field_id"])
+            for r in active_lead_field_rules
+            if r.get("target_type") == "custom" and r.get("field_id") is not None
+        ]
+        prompt_custom_fields_map = await _load_fresh_custom_fields_by_ext_id(
+            session, account.id, rule_fids
+        )
     system_prompt = _build_pin_prompt(
         template_fields=template_fields,
         output_language=output_language,
         custom_prompt=cfg.get("system_prompt"),
         company_context=account.ai_company_context,
+        lead_field_rules=active_lead_field_rules,
+        custom_fields_map=prompt_custom_fields_map,
     )
 
     try:
@@ -1161,9 +2120,11 @@ async def generate_pin_for_call(
             pin.source_mode = "audio"
             pin.transcript_id = None
 
-        # Normalize persisted language field
+        # Normalize persisted language field & lead_fields container
         resolved_lang = _resolve_note_language(parsed, output_language)
         parsed["language"] = resolved_lang
+        if "lead_fields" in parsed and not isinstance(parsed.get("lead_fields"), dict):
+            parsed["lead_fields"] = {}
 
         is_meaningful = bool(parsed.get("is_meaningful", True))
         pin.ai_model = model_name
@@ -1178,6 +2139,26 @@ async def generate_pin_for_call(
             pin.status = "skipped"
             pin.skip_reason = str(parsed.get("skip_reason") or "not_meaningful").strip()[:200]
             pin.formatted_note = None
+            try:
+                await _apply_lead_fields_and_enqueue(
+                    session,
+                    account,
+                    pin,
+                    lead_id=lead.id if lead else pin.lead_id,
+                    is_meaningful=False,
+                    is_manual=False,
+                )
+            except Exception as lf_err:
+                logger.warning(f"Lead fields apply error for skipped pin #{pin.id}: {lf_err}")
+                pin.fields_update_data = {
+                    "status": "failed",
+                    "error": str(lf_err)[:500],
+                    "is_manual": False,
+                    "force_overwrite": False,
+                    "items": [],
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+                flag_modified(pin, "fields_update_data")
             await session.commit()
             return pin, None
 
@@ -1213,6 +2194,28 @@ async def generate_pin_for_call(
         pin.status = "completed"
         pin.skip_reason = None
         pin.error_message = None
+
+        # Enqueue update_lead_fields BEFORE add_lead_note so deal card updates first
+        try:
+            await _apply_lead_fields_and_enqueue(
+                session,
+                account,
+                pin,
+                lead_id=lead.id if lead else pin.lead_id,
+                is_meaningful=True,
+                is_manual=False,
+            )
+        except Exception as lf_err:
+            logger.warning(f"Lead fields apply error for pin #{pin.id}: {lf_err}")
+            pin.fields_update_data = {
+                "status": "failed",
+                "error": str(lf_err)[:500],
+                "is_manual": False,
+                "force_overwrite": False,
+                "items": [],
+                "updated_at": datetime.now(timezone.utc).isoformat(),
+            }
+            flag_modified(pin, "fields_update_data")
 
         auto_post = bool(cfg.get("auto_post_to_crm", True)) if auto_post_override is None else bool(auto_post_override)
         outbox = None
@@ -1678,8 +2681,56 @@ async def _reconcile_pin_external_notes() -> int:
                   )
             """)
         )
+
+        # Reconcile fields_outbox_id status into fields_update_data JSONB
+        fields_reconciled = 0
+        f_rows = (
+            await session.execute(
+                select(CallPin, CrmOutbox.status, CrmOutbox.last_error)
+                .join(CrmOutbox, CallPin.fields_outbox_id == CrmOutbox.id)
+                .where(
+                    CallPin.fields_outbox_id.is_not(None),
+                    CrmOutbox.status.in_(("sent", "failed", "ambiguous")),
+                )
+            )
+        ).all()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        for cp, o_status, o_err in f_rows:
+            cur_data = dict(cp.fields_update_data) if isinstance(cp.fields_update_data, dict) else {}
+            cur_status = cur_data.get("status")
+            if o_status == "sent":
+                target_top = "sent"
+                target_err = None
+                target_item_status = "sent"
+            else:
+                target_top = "failed"
+                target_err = str(o_err or "")[:500]
+                target_item_status = "error"
+
+            cur_items = cur_data.get("items") if isinstance(cur_data.get("items"), list) else []
+            items_changed = False
+            new_items = []
+            for it in cur_items:
+                if isinstance(it, dict) and it.get("status") == "queued":
+                    new_it = dict(it)
+                    new_it["status"] = target_item_status
+                    new_items.append(new_it)
+                    items_changed = True
+                else:
+                    new_items.append(it)
+
+            if cur_status != target_top or cur_data.get("error") != target_err or items_changed:
+                cur_data["status"] = target_top
+                cur_data["error"] = target_err
+                cur_data["items"] = new_items
+                cur_data["updated_at"] = now_iso
+                cp.fields_update_data = cur_data
+                flag_modified(cp, "fields_update_data")
+                cp.updated_at = datetime.now(timezone.utc)
+                fields_reconciled += 1
+
         await session.commit()
-        return int(res_sent.rowcount or 0) + int(res_err.rowcount or 0)
+        return int(res_sent.rowcount or 0) + int(res_err.rowcount or 0) + fields_reconciled
 
 
 async def call_pins_background_worker() -> None:

@@ -21,6 +21,7 @@ import {
   Search,
   Send,
   SkipForward,
+  Wand2,
   X,
 } from 'lucide-react';
 import { useLanguage } from '../../../i18n/LanguageContext';
@@ -43,6 +44,58 @@ const DEFAULT_FIELD_LABELS: Record<string, { ru: string; uz: string }> = {
   next_step: { ru: 'Следующий шаг', uz: 'Keyingi qadam' },
   next_step_date: { ru: 'Дата / срок', uz: 'Sana / muddat' },
 };
+
+const FIELD_REASON_LABELS: Record<string, { ru: string; uz: string }> = {
+  already_filled_in_crm: {
+    ru: 'уже заполнено в CRM',
+    uz: "CRMda allaqachon to'ldirilgan",
+  },
+  not_mentioned_in_call: {
+    ru: 'не упомянуто в звонке',
+    uz: "qo'ng'iroqda aytilmagan",
+  },
+  already_contains_value: {
+    ru: 'уже содержится',
+    uz: 'allaqachon mavjud',
+  },
+  field_archived_or_unsupported: {
+    ru: 'поле архивировано',
+    uz: 'maydon arxivlangan',
+  },
+  invalid_enum_value: {
+    ru: 'нет совпадения в списке',
+    uz: "ro'yxatda mos qiymat yo'q",
+  },
+  invalid_url: {
+    ru: 'некорректный URL',
+    uz: "noto'g'ri URL",
+  },
+  not_meaningful: {
+    ru: 'незначащий звонок',
+    uz: "mazmunsiz qo'ng'iroq",
+  },
+};
+
+function hasFieldValue(val: unknown): boolean {
+  if (val === null || val === undefined) return false;
+  if (typeof val === 'string') return val.trim().length > 0;
+  if (Array.isArray(val)) return val.length > 0;
+  return true;
+}
+
+function formatFieldValue(val: unknown, isUz: boolean): string {
+  if (!hasFieldValue(val)) return '—';
+  if (Array.isArray(val)) return val.map((x) => String(x)).join(', ');
+  if (typeof val === 'boolean') return val ? (isUz ? 'Ha' : 'Да') : (isUz ? "Yo'q" : 'Нет');
+  if (typeof val === 'object') {
+    try {
+      return JSON.stringify(val);
+    } catch {
+      return String(val);
+    }
+  }
+  return String(val);
+}
 
 function formatDuration(sec?: number | null): string {
   const s = Math.max(0, Math.round(sec || 0));
@@ -151,7 +204,9 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
           item.status === 'pending' ||
           item.status === 'processing' ||
           item.outboxStatus === 'pending' ||
-          item.outboxStatus === 'processing'
+          item.outboxStatus === 'processing' ||
+          item.fieldsOutboxStatus === 'pending' ||
+          item.fieldsOutboxStatus === 'processing'
       );
       return hasActive ? 5000 : false;
     },
@@ -226,6 +281,39 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
       );
     },
   });
+
+  const pushFieldsMut = useMutation({
+    mutationFn: ({ pinId, forceOverwrite }: { pinId: number; forceOverwrite: boolean }) =>
+      callPinsApi.pushPinFields(accountId, pinId, { forceOverwrite }),
+    onSuccess: (_res, vars) => {
+      qc.invalidateQueries({ queryKey: ['call-pins-list', accountId] });
+      showFeedback(
+        'ok',
+        vars.forceOverwrite
+          ? isUz
+            ? "Maydonlarni qayta yozish CRM navbatiga yuborildi"
+            : 'Перезапись полей поставлена в очередь AmoCRM'
+          : isUz
+            ? "Maydonlarni qo'llash CRM navbatiga yuborildi"
+            : 'Применение полей поставлено в очередь AmoCRM',
+        3500
+      );
+    },
+    onError: (e: any) => {
+      showFeedback(
+        'err',
+        e?.message || (isUz ? "Maydonlarni qo'llashda xatolik" : 'Ошибка применения полей')
+      );
+    },
+  });
+
+  const handleForceOverwriteFields = (pinId: number) => {
+    const msg = isUz
+      ? "CRMda allaqachon to'ldirilgan maydonlar qo'ng'iroqdan olingan qiymatlar bilan qayta yoziladi. Davom etilsinmi?"
+      : 'Поля, уже заполненные в CRM, будут перезаписаны значениями из звонка. Продолжить?';
+    if (!window.confirm(msg)) return;
+    pushFieldsMut.mutate({ pinId, forceOverwrite: true });
+  };
 
   const handleCopyNote = async (pin: CallPinItem) => {
     if (!pin.formattedNote) return;
@@ -308,6 +396,68 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
       <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border tabular-nums ${cls}`}>
         <Send size={10} />
         <span>{label}</span>
+      </span>
+    );
+  };
+
+  const fieldsOverallBadge = (status?: string | null) => {
+    if (!status || status === 'not_applicable') return null;
+    const map: Record<string, { cls: string; label: string }> = {
+      sent: {
+        cls: 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/70',
+        label: isUz ? 'Yuborildi' : 'Записано',
+      },
+      pending: {
+        cls: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/70',
+        label: isUz ? 'Navbatda' : 'В очереди',
+      },
+      processing: {
+        cls: 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 border-indigo-200/80 dark:border-indigo-800/70',
+        label: isUz ? 'Ishlanmoqda' : 'В обработке',
+      },
+      skipped: {
+        cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700',
+        label: isUz ? "O'tkazildi" : 'Пропущено',
+      },
+      failed: {
+        cls: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/70',
+        label: isUz ? 'Xatolik' : 'Ошибка',
+      },
+    };
+    const spec = map[status] || {
+      cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700',
+      label: status,
+    };
+    return (
+      <span className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-medium border ${spec.cls}`}>
+        {spec.label}
+      </span>
+    );
+  };
+
+  const fieldItemStatusBadge = (status: string) => {
+    const map: Record<string, { cls: string; label: string }> = {
+      sent: {
+        cls: 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-800/70',
+        label: isUz ? 'yozildi' : 'записано',
+      },
+      queued: {
+        cls: 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border-amber-200/80 dark:border-amber-800/70',
+        label: isUz ? 'navbatda' : 'в очереди',
+      },
+      skipped: {
+        cls: 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200/80 dark:border-slate-700',
+        label: isUz ? "o'tkazildi" : 'пропущено',
+      },
+      error: {
+        cls: 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border-rose-200/80 dark:border-rose-800/70',
+        label: isUz ? 'xatolik' : 'ошибка',
+      },
+    };
+    const spec = map[status] || map.skipped;
+    return (
+      <span className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium border shrink-0 ${spec.cls}`}>
+        {spec.label}
       </span>
     );
   };
@@ -596,6 +746,143 @@ export default function CallPinsListTab({ accountId, templateFields }: CallPinsL
                     ))}
                   </dl>
                 )}
+
+                {/* Deal card auto-fill fields section */}
+                {(() => {
+                  const fieldItems = pin.fieldsUpdateData?.items || [];
+                  const rawLeadFields =
+                    pin.pinData?.lead_fields && typeof pin.pinData.lead_fields === 'object'
+                      ? Object.entries(pin.pinData.lead_fields)
+                      : [];
+                  if (fieldItems.length === 0 && rawLeadFields.length === 0) return null;
+
+                  const overallStatus = pin.fieldsOutboxStatus || pin.fieldsUpdateData?.status;
+                  const hasAlreadyFilledSkip = fieldItems.some(
+                    (it) => it.status === 'skipped' && it.reason === 'already_filled_in_crm'
+                  );
+                  const isBusy = pushFieldsMut.isPending && pushFieldsMut.variables?.pinId === pin.id;
+
+                  return (
+                    <div className="p-3 rounded-xl bg-slate-50/70 dark:bg-slate-800/35 border border-slate-200/80 dark:border-slate-700/70 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Wand2 size={13} className="text-indigo-600 dark:text-indigo-400" />
+                          <span className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                            {isUz ? 'Bitim maydonlari' : 'Поля сделки'}
+                          </span>
+                          {fieldsOverallBadge(overallStatus)}
+                        </div>
+
+                        {isAdmin && pin.leadId && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={pushFieldsMut.isPending}
+                              onClick={() => pushFieldsMut.mutate({ pinId: pin.id, forceOverwrite: false })}
+                              className="h-7 px-2.5 rounded-lg text-[11px] font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            >
+                              {isBusy && !pushFieldsMut.variables?.forceOverwrite ? (
+                                <Loader2 size={11} className="animate-spin" />
+                              ) : (
+                                <Send size={11} />
+                              )}
+                              <span>{isUz ? "Maydonlarni qo'llash" : 'Применить поля'}</span>
+                            </button>
+
+                            {hasAlreadyFilledSkip && (
+                              <button
+                                type="button"
+                                disabled={pushFieldsMut.isPending}
+                                onClick={() => handleForceOverwriteFields(pin.id)}
+                                className="h-7 px-2.5 rounded-lg text-[11px] font-medium border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-950/60 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                              >
+                                {isBusy && pushFieldsMut.variables?.forceOverwrite && (
+                                  <Loader2 size={11} className="animate-spin" />
+                                )}
+                                <span>{isUz ? 'Qayta yozish' : 'Перезаписать'}</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {pin.fieldsUpdateData?.error && (
+                        <div className="px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50 text-[11px] text-rose-700 dark:text-rose-300">
+                          {pin.fieldsUpdateData.error}
+                        </div>
+                      )}
+
+                      {fieldItems.length > 0 ? (
+                        <div className="divide-y divide-slate-200/60 dark:divide-slate-700/60">
+                          {fieldItems.map((it, idx) => {
+                            const reasonLabel = it.reason
+                              ? FIELD_REASON_LABELS[it.reason]?.[isUz ? 'uz' : 'ru'] || it.reason
+                              : null;
+                            const showPrev = hasFieldValue(it.previous_value);
+                            const showWritten = hasFieldValue(it.written_value);
+                            return (
+                              <div
+                                key={`${it.rule_id || it.field_name}-${idx}`}
+                                className="py-1.5 first:pt-0 last:pb-0 flex flex-col gap-0.5 text-xs"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-medium text-slate-800 dark:text-slate-100">
+                                    {it.field_name}
+                                  </span>
+                                  {fieldItemStatusBadge(it.status)}
+                                  {reasonLabel && (
+                                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                      ({reasonLabel})
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                                  <span>
+                                    <span className="text-slate-400 dark:text-slate-500">
+                                      {isUz ? 'Ajratilgan:' : 'Извлечено:'}{' '}
+                                    </span>
+                                    <span className="font-medium">
+                                      {formatFieldValue(it.extracted_value, isUz)}
+                                    </span>
+                                  </span>
+                                  {showPrev && (
+                                    <span>
+                                      <span className="text-slate-400 dark:text-slate-500">
+                                        {isUz ? 'Avval (CRM):' : 'Было (CRM):'}{' '}
+                                      </span>
+                                      <span>{formatFieldValue(it.previous_value, isUz)}</span>
+                                    </span>
+                                  )}
+                                  {showWritten && (
+                                    <span>
+                                      <span className="text-slate-400 dark:text-slate-500">
+                                        {isUz ? 'Yozildi:' : 'Записано:'}{' '}
+                                      </span>
+                                      <span className="text-emerald-700 dark:text-emerald-300 font-medium">
+                                        {formatFieldValue(it.written_value, isUz)}
+                                      </span>
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-xs">
+                          {rawLeadFields.map(([k, v]) => (
+                            <div key={k}>
+                              <span className="text-slate-400 dark:text-slate-500">{k}: </span>
+                              <span className="text-slate-800 dark:text-slate-200 font-medium">
+                                {formatFieldValue(v, isUz)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 {/* Light/dark-aware collapsible AmoCRM note preview */}
                 {pin.formattedNote && (

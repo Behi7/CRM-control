@@ -25,8 +25,17 @@ import CallPinsSettingsSection, {
 import {
   callPinsApi,
   type CallPinInputSource,
+  type CallPinLeadFieldsConfig,
   type CallPinOutputLanguage,
 } from '../modules/call_pins/api/callPins.api';
+
+const DEFAULT_CALL_PINS_LEAD_FIELDS_CONFIG: CallPinLeadFieldsConfig = {
+  enabled: false,
+  autoApply: true,
+  onlyMeaningful: true,
+  disabledPipelineIds: [],
+  rules: [],
+};
 import type { AiProvider } from './ai_settings/AiProviderToggle';
 import AiSettingsSidebar from './ai_settings/AiSettingsSidebar';
 import AnomaliesSettingsTab from './ai_settings/AnomaliesSettingsTab';
@@ -109,6 +118,9 @@ export default function AiSettingsModal({
   const [callPinsAiModel, setCallPinsAiModel] = useState('');
   const [callPinsTemplateFields, setCallPinsTemplateFields] = useState<CallPinEditableField[]>([]);
   const [callPinsSystemPrompt, setCallPinsSystemPrompt] = useState('');
+  const [callPinsLeadFieldsConfig, setCallPinsLeadFieldsConfig] = useState<CallPinLeadFieldsConfig>(
+    DEFAULT_CALL_PINS_LEAD_FIELDS_CONFIG
+  );
   const callPinsHydratedForAccountRef = useRef<number | null>(null);
 
   // 3-Level Visibility settings (1: Hidden, 2: Teaser, 3: Active)
@@ -201,6 +213,16 @@ export default function AiSettingsModal({
       )
     );
     setCallPinsSystemPrompt(data.systemPrompt || '');
+    const rawLeadFields = data.leadFieldsConfig;
+    setCallPinsLeadFieldsConfig({
+      enabled: Boolean(rawLeadFields?.enabled),
+      autoApply: rawLeadFields?.autoApply ?? true,
+      onlyMeaningful: rawLeadFields?.onlyMeaningful ?? true,
+      disabledPipelineIds: Array.isArray(rawLeadFields?.disabledPipelineIds)
+        ? rawLeadFields.disabledPipelineIds
+        : [],
+      rules: Array.isArray(rawLeadFields?.rules) ? rawLeadFields.rules : [],
+    });
     callPinsHydratedForAccountRef.current = accountId;
   }, [callPinsSettingsQuery.data, accountId, lang]);
 
@@ -501,9 +523,29 @@ export default function AiSettingsModal({
         payload.callPinsAiModel = callPinsAiModel.trim();
         payload.callPinsTemplateFields = sanitizedEditableFields.map(({ _uid, ...rest }) => rest);
         payload.callPinsSystemPrompt = callPinsSystemPrompt.trim();
+        const sanitizedLeadFieldsConfig: CallPinLeadFieldsConfig = {
+          enabled: Boolean(callPinsLeadFieldsConfig.enabled),
+          autoApply: Boolean(callPinsLeadFieldsConfig.autoApply),
+          onlyMeaningful: Boolean(callPinsLeadFieldsConfig.onlyMeaningful),
+          disabledPipelineIds: Array.isArray(callPinsLeadFieldsConfig.disabledPipelineIds)
+            ? callPinsLeadFieldsConfig.disabledPipelineIds
+            : [],
+          rules: (callPinsLeadFieldsConfig.rules || []).map((rule) => {
+            const ft = (rule.fieldType || '').toLowerCase();
+            const canAppend = ft === 'text' || ft === 'textarea';
+            return {
+              ...rule,
+              instruction: (rule.instruction || '').trim().slice(0, 400),
+              policy: rule.policy === 'append' && !canAppend ? 'fill_if_empty' : rule.policy,
+              appendSeparator: rule.appendSeparator || '\n',
+            };
+          }),
+        };
+        payload.callPinsLeadFieldsConfig = sanitizedLeadFieldsConfig;
 
         setCallPinsMinDurationSec(sanitizedMinDuration);
         setCallPinsTemplateFields(sanitizedEditableFields);
+        setCallPinsLeadFieldsConfig(sanitizedLeadFieldsConfig);
       } else if (settingsQuery.data?.callPinsInputSource !== undefined) {
         payload.callPinsInputSource = callPinsInputSource;
       }
@@ -816,6 +858,10 @@ export default function AiSettingsModal({
                         onSystemPromptChange={setCallPinsSystemPrompt}
                         effectiveAiModel={callPinsSettingsQuery.data?.effectiveAiModel || model || 'gemini-2.5-flash'}
                         presets={callPinsSettingsQuery.data?.presets || []}
+                        leadFieldsConfig={callPinsLeadFieldsConfig}
+                        onLeadFieldsConfigChange={setCallPinsLeadFieldsConfig}
+                        availableLeadFields={callPinsSettingsQuery.data?.availableLeadFields || []}
+                        pipelines={pipelines}
                         isLoading={callPinsSettingsQuery.isLoading}
                         isError={callPinsSettingsQuery.isError}
                       />

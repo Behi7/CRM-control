@@ -677,6 +677,8 @@ class CallPin(Base):
     lead_external_id = Column(Text, nullable=True)
     outbox_id = Column(Integer, ForeignKey("crm_outbox.id", ondelete="SET NULL"), nullable=True)
     external_note_id = Column(Text, nullable=True)
+    fields_outbox_id = Column(Integer, ForeignKey("crm_outbox.id", ondelete="SET NULL"), nullable=True)
+    fields_update_data = Column(JSONB, nullable=True)
     status = Column(Text, nullable=False, default="pending")  # pending | processing | completed | skipped | error
     skip_reason = Column(Text, nullable=True)
     source_mode = Column(Text, nullable=True)  # transcript | audio

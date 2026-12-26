@@ -18,6 +18,49 @@ class CallPinPresetDto(BaseModel):
     fields: List[CallPinPresetFieldDto] = Field(default_factory=list)
 
 
+class CallPinLeadFieldRuleDto(BaseModel):
+    id: str
+    enabled: bool = True
+    targetType: str  # "system" | "custom"
+    systemField: Optional[str] = None  # "name" | "price"
+    fieldId: Optional[int] = None
+    fieldName: str = ""
+    fieldType: str = "text"
+    instruction: str = ""
+    policy: str = "fill_if_empty"  # "fill_if_empty" | "overwrite" | "append"
+    appendSeparator: str = "\n"
+
+
+class CallPinLeadFieldsConfigDto(BaseModel):
+    enabled: bool = False
+    autoApply: bool = True
+    onlyMeaningful: bool = True
+    disabledPipelineIds: List[int] = Field(default_factory=list)
+    rules: List[CallPinLeadFieldRuleDto] = Field(default_factory=list)
+
+
+class CallPinFieldOptionDto(BaseModel):
+    targetType: str
+    systemField: Optional[str] = None
+    fieldId: Optional[int] = None
+    name: str
+    code: Optional[str] = None
+    fieldType: str
+    enums: Optional[List[Dict[str, Any]]] = None
+
+
+class PushPinFieldsRequestDto(BaseModel):
+    forceOverwrite: bool = False
+
+
+class PushPinFieldsResponseDto(BaseModel):
+    ok: bool
+    pinId: int
+    outboxId: Optional[int] = None
+    outboxStatus: Optional[str] = None
+    fieldsUpdateData: Optional[Dict[str, Any]] = None
+
+
 class CallPinsSettingsDto(BaseModel):
     accountId: int
     isEnabled: bool = False
@@ -32,6 +75,8 @@ class CallPinsSettingsDto(BaseModel):
     disabledPipelineIds: List[int] = Field(default_factory=list)
     templateFields: List[Dict[str, str]] = Field(default_factory=list)
     presets: List[CallPinPresetDto] = Field(default_factory=list)
+    leadFieldsConfig: CallPinLeadFieldsConfigDto = Field(default_factory=CallPinLeadFieldsConfigDto)
+    availableLeadFields: List[CallPinFieldOptionDto] = Field(default_factory=list)
     systemPrompt: Optional[str] = None
     startedAt: Optional[str] = None
     webhookUrl: Optional[str] = None
@@ -49,6 +94,7 @@ class UpdateCallPinsSettingsDto(BaseModel):
     minDurationSec: Optional[int] = None
     disabledPipelineIds: Optional[List[int]] = None
     templateFields: Optional[List[Dict[str, Any]]] = None
+    leadFieldsConfig: Optional[CallPinLeadFieldsConfigDto] = None
     systemPrompt: Optional[str] = None
     regenerateSecret: Optional[bool] = None
 
@@ -64,6 +110,9 @@ class CallPinItemDto(BaseModel):
     outboxId: Optional[int] = None
     outboxStatus: Optional[str] = None
     externalNoteId: Optional[str] = None
+    fieldsOutboxId: Optional[int] = None
+    fieldsOutboxStatus: Optional[str] = None
+    fieldsUpdateData: Optional[Dict[str, Any]] = None
     status: str
     skipReason: Optional[str] = None
     sourceMode: Optional[str] = None

@@ -45,6 +45,8 @@ SCALE_MIGRATION_STATEMENTS: tuple[str, ...] = (
     "ALTER TABLE call_pins ADD COLUMN IF NOT EXISTS processing_started_at TIMESTAMPTZ NULL",
     "ALTER TABLE call_pins ADD COLUMN IF NOT EXISTS next_retry_at TIMESTAMPTZ NULL",
     "ALTER TABLE call_pins ADD COLUMN IF NOT EXISTS transcript_id INT NULL REFERENCES call_transcripts(id) ON DELETE SET NULL",
+    "ALTER TABLE call_pins ADD COLUMN IF NOT EXISTS fields_outbox_id INTEGER NULL REFERENCES crm_outbox(id) ON DELETE SET NULL",
+    "ALTER TABLE call_pins ADD COLUMN IF NOT EXISTS fields_update_data JSONB NULL",
     "ALTER TABLE call_pins ALTER COLUMN call_id DROP NOT NULL",
     """DO $$
 DECLARE

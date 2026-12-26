@@ -63,6 +63,7 @@ class UpdateAiSettingsDto(BaseModel):
     callPinsAiProvider: Optional[str] = None
     callPinsDisabledPipelineIds: Optional[list[int]] = None
     callPinsTemplateFields: Optional[list[dict[str, Any]]] = None
+    callPinsLeadFieldsConfig: Optional[dict[str, Any]] = None
     callPinsSystemPrompt: Optional[str] = None
     transcriptionEnabled: Optional[bool] = None
     transcriptionVisibility: Optional[int] = None

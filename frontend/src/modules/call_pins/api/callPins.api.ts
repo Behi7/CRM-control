@@ -6,6 +6,61 @@ import type {
 
 export type CallPinOutputLanguage = 'auto' | 'ru' | 'uz';
 export type CallPinInputSource = 'audio' | 'transcript';
+export type CallPinLeadFieldPolicy = 'fill_if_empty' | 'overwrite' | 'append';
+export type CallPinLeadFieldTargetType = 'system' | 'custom';
+
+export interface CallPinLeadFieldRule {
+  id: string;
+  enabled: boolean;
+  targetType: CallPinLeadFieldTargetType;
+  systemField?: 'name' | 'price' | null;
+  fieldId?: number | null;
+  fieldName: string;
+  fieldType: string;
+  instruction: string;
+  policy: CallPinLeadFieldPolicy;
+  appendSeparator: string;
+}
+
+export interface CallPinLeadFieldsConfig {
+  enabled: boolean;
+  autoApply: boolean;
+  onlyMeaningful: boolean;
+  disabledPipelineIds: number[];
+  rules: CallPinLeadFieldRule[];
+}
+
+export interface CallPinAvailableLeadField {
+  targetType: CallPinLeadFieldTargetType;
+  systemField?: 'name' | 'price' | null;
+  fieldId?: number | null;
+  name: string;
+  code?: string | null;
+  fieldType: string;
+  enums?: Array<{ id: number; value: string; sort?: number }> | null;
+}
+
+export interface CallPinFieldUpdateItem {
+  rule_id: string;
+  target_type: CallPinLeadFieldTargetType;
+  system_field?: string | null;
+  field_id?: number | null;
+  field_name: string;
+  field_type: string;
+  policy: CallPinLeadFieldPolicy | string;
+  extracted_value: unknown;
+  previous_value: unknown;
+  written_value: unknown;
+  status: 'queued' | 'sent' | 'skipped' | 'error' | string;
+  reason?: string | null;
+}
+
+export interface CallPinFieldsUpdateData {
+  status: 'not_applicable' | 'skipped' | 'pending' | 'sent' | 'failed' | string;
+  error?: string | null;
+  updated_at?: string | null;
+  items: CallPinFieldUpdateItem[];
+}
 
 export interface CallPinTemplateField {
   key: string;
@@ -47,6 +102,8 @@ export interface CallPinsSettings {
   startedAt?: string | null;
   webhookUrl?: string | null;
   hasWebhookSecret: boolean;
+  leadFieldsConfig?: CallPinLeadFieldsConfig;
+  availableLeadFields?: CallPinAvailableLeadField[];
 }
 
 export interface UpdateCallPinsSettingsPayload {
@@ -62,6 +119,7 @@ export interface UpdateCallPinsSettingsPayload {
   templateFields?: CallPinTemplateField[];
   systemPrompt?: string;
   regenerateSecret?: boolean;
+  leadFieldsConfig?: CallPinLeadFieldsConfig;
 }
 
 export interface CallPinItem {
@@ -75,6 +133,9 @@ export interface CallPinItem {
   outboxId?: number | null;
   outboxStatus?: string | null;
   externalNoteId?: string | null;
+  fieldsOutboxId?: number | null;
+  fieldsOutboxStatus?: string | null;
+  fieldsUpdateData?: CallPinFieldsUpdateData | null;
   status: 'pending' | 'processing' | 'completed' | 'skipped' | 'error' | string;
   skipReason?: string | null;
   sourceMode?: string | null;
@@ -90,6 +151,7 @@ export interface CallPinItem {
     summary?: string;
     fields?: Record<string, string | null>;
     custom_extracted?: Array<{ label: string; value: string }>;
+    lead_fields?: Record<string, unknown>;
   } | null;
   formattedNote?: string | null;
   aiModel?: string | null;
@@ -153,6 +215,22 @@ export const callPinsApi = {
       `/accounts/${accountId}/call-pins/${pinId}/push`,
       { method: 'POST' }
     ),
+
+  pushPinFields: (
+    accountId: number,
+    pinId: number,
+    body: { forceOverwrite?: boolean } = {}
+  ) =>
+    baseApi<{
+      ok: boolean;
+      pinId: number;
+      outboxId?: number | null;
+      outboxStatus?: string | null;
+      fieldsUpdateData?: CallPinFieldsUpdateData | null;
+    }>(`/accounts/${accountId}/call-pins/${pinId}/push-fields`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   getSemanticTree: (
     accountId: number,
