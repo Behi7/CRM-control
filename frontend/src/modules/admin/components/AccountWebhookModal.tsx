@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, AlertTriangle, Check, Copy, Loader2, RefreshCw, Webhook, X } from 'lucide-react';
 import { adminApi } from '@/api/client';
+import type { RegisterAccountWebhookResponse } from '../api/admin.api';
 import { useLanguage } from '@/i18n/LanguageContext';
 import ModalPortal from '@/shared/components/ModalPortal';
 
@@ -26,6 +27,7 @@ export default function AccountWebhookModal({ account, onClose }: AccountWebhook
   const [copied, setCopied] = useState(false);
   const [confirmRegenerate, setConfirmRegenerate] = useState(false);
   const [actionErr, setActionErr] = useState('');
+  const [registerResult, setRegisterResult] = useState<RegisterAccountWebhookResponse | null>(null);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -45,12 +47,30 @@ export default function AccountWebhookModal({ account, onClose }: AccountWebhook
     onSuccess: (updated) => {
       setActionErr('');
       setConfirmRegenerate(false);
+      setRegisterResult(null);
       qc.setQueryData(['account-webhook', account.id], updated);
       qc.invalidateQueries({ queryKey: ['accounts'] });
     },
     onError: (e: any) => {
       setActionErr(
         e?.message || (isUz ? 'Maxfiy kalitni yangilashda xatolik' : 'Ошибка смены секрета webhook')
+      );
+    },
+  });
+
+  const registerMut = useMutation({
+    mutationFn: () => adminApi.registerWebhook(account.id),
+    onSuccess: (res) => {
+      setActionErr('');
+      setRegisterResult(res);
+    },
+    onError: (e: any) => {
+      setRegisterResult(null);
+      setActionErr(
+        e?.message ||
+          (isUz
+            ? "Webhookni AmoCRM'da ro'yxatdan o'tkazib bo'lmadi"
+            : 'Ошибка регистрации вебхука в AmoCRM')
       );
     },
   });
@@ -139,6 +159,51 @@ export default function AccountWebhookModal({ account, onClose }: AccountWebhook
                 </div>
               )}
 
+              {registerResult && (
+                <div
+                  className={
+                    registerResult.status === 'already_registered'
+                      ? 'p-3 bg-cyan-50 dark:bg-cyan-950/50 border border-cyan-200 dark:border-cyan-800 text-cyan-800 dark:text-cyan-200 text-xs rounded-xl flex items-start gap-2'
+                      : 'p-3 bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200 text-xs rounded-xl flex items-start gap-2'
+                  }
+                >
+                  <Check size={15} className="shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <div className="font-semibold">
+                      {registerResult.status === 'created'
+                        ? isUz
+                          ? 'Webhook AmoCRM’da muvaffaqiyatli ro‘yxatdan o‘tkazildi'
+                          : 'Вебхук успешно зарегистрирован в AmoCRM'
+                        : registerResult.status === 'updated'
+                          ? isUz
+                            ? 'Webhook AmoCRM’da yangilandi'
+                            : 'Вебхук обновлён в AmoCRM'
+                          : isUz
+                            ? 'Webhook barcha hodisalar bilan AmoCRM’da allaqachon faol'
+                            : 'Вебхук уже активен в AmoCRM со всеми событиями'}
+                    </div>
+                    <div className="text-[11px] opacity-90">
+                      {registerResult.webhookId !== null && (
+                        <span>ID: {registerResult.webhookId} · </span>
+                      )}
+                      <span>
+                        {isUz
+                          ? `Hodisalar: ${registerResult.events.length}`
+                          : `Событий: ${registerResult.events.length}`}
+                      </span>
+                      {registerResult.status === 'updated' && registerResult.removedCount > 0 && (
+                        <span>
+                          {' · '}
+                          {isUz
+                            ? `eski o‘chirildi: ${registerResult.removedCount}`
+                            : `удалено старых: ${registerResult.removedCount}`}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -146,7 +211,7 @@ export default function AccountWebhookModal({ account, onClose }: AccountWebhook
                   </label>
                   <button
                     type="button"
-                    disabled={regenerateMut.isPending}
+                    disabled={regenerateMut.isPending || registerMut.isPending}
                     onClick={() => setConfirmRegenerate((v) => !v)}
                     className="px-2.5 py-1 rounded-lg text-[11px] font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
                   >
@@ -225,7 +290,24 @@ export default function AccountWebhookModal({ account, onClose }: AccountWebhook
             </>
           )}
 
-          <div className="flex justify-end pt-2 border-t border-slate-200 dark:border-slate-800">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={registerMut.isPending || regenerateMut.isPending || !webhookUrl}
+              onClick={() => registerMut.mutate()}
+              className="px-4 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white inline-flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {registerMut.isPending ? (
+                <Loader2 size={14} className="animate-spin" />
+              ) : (
+                <Webhook size={14} />
+              )}
+              <span>
+                {isUz
+                  ? "AmoCRM'ga ro'yxatdan o'tkazish / yangilash"
+                  : 'Зарегистрировать / Обновить в AmoCRM'}
+              </span>
+            </button>
             <button
               type="button"
               onClick={onClose}

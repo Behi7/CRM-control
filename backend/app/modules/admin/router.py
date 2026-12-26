@@ -1,9 +1,11 @@
 import asyncio
 import json
+import logging
 import re
 import secrets
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
+from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,6 +45,25 @@ from app.modules.admin.schemas import (
 )
 
 router = APIRouter(prefix="/admin", tags=["Admin"], dependencies=[Depends(require_admin)])
+logger = logging.getLogger(__name__)
+
+REQUIRED_AMO_WEBHOOK_EVENTS = [
+    "add_lead",
+    "update_lead",
+    "status_lead",
+    "note_lead",
+    "add_task",
+    "update_task",
+    "delete_task",
+]
+
+
+def _extract_webhook_events(raw_settings: Any) -> set[str]:
+    if isinstance(raw_settings, dict):
+        return {str(k) for k, v in raw_settings.items() if v}
+    if isinstance(raw_settings, list):
+        return {str(x) for x in raw_settings if x}
+    return set()
 
 def _default_disabled_module_settings() -> dict:
     """Начальное состояние дополнительного модуля при создании аккаунта: выключен и скрыт."""
@@ -533,6 +554,206 @@ async def regenerate_account_webhook(account_id: int, request: Request, db: Asyn
         "webhookUrl": _build_webhook_url(request, acc.id, secret),
         "hasWebhookSecret": bool(secret),
     }
+
+
+@router.post("/accounts/{account_id}/webhook/register")
+async def register_account_webhook(account_id: int, request: Request, db: AsyncSession = Depends(get_db)):
+    stmt = select(Account).where(Account.id == account_id)
+    acc = (await db.execute(stmt)).scalar_one_or_none()
+    if not acc:
+        raise HTTPException(status_code=404, detail="Account not found")
+
+    if not acc.encrypted_token:
+        raise HTTPException(
+            status_code=400,
+            detail="AmoCRM token is not configured for this account",
+        )
+    try:
+        token = decrypt_token(acc.encrypted_token).strip()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Failed to decrypt AmoCRM token: {exc}",
+        )
+    if not token:
+        raise HTTPException(
+            status_code=400,
+            detail="AmoCRM token is not configured for this account",
+        )
+
+    secret = str(acc.webhook_secret or "").strip()
+    if not secret:
+        candidate = secrets.token_urlsafe(24)
+        await db.execute(
+            text("""
+                UPDATE accounts
+                SET webhook_secret = :secret
+                WHERE id = :account_id
+                  AND (webhook_secret IS NULL OR btrim(webhook_secret) = '')
+            """),
+            {"secret": candidate, "account_id": acc.id},
+        )
+        await db.commit()
+        secret = str(
+            (await db.execute(select(Account.webhook_secret).where(Account.id == acc.id))).scalar_one_or_none()
+            or ""
+        ).strip()
+
+    webhook_url = _build_webhook_url(request, acc.id, secret)
+    our_path_prefix = f"/webhooks/amocrm/{acc.id}/"
+    base_url = f"https://{acc.subdomain}.{acc.base_domain}"
+    webhooks_endpoint = f"{base_url}/api/v4/webhooks"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+    }
+    required_events_set = set(REQUIRED_AMO_WEBHOOK_EVENTS)
+
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.get(webhooks_endpoint, headers=headers)
+            if r.status_code == 401:
+                raise HTTPException(
+                    status_code=400,
+                    detail="AmoCRM token expired or unauthorized (401)",
+                )
+            if r.status_code == 204 or not (r.text or "").strip():
+                existing_webhooks = []
+            elif r.status_code != 200:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"AmoCRM GET webhooks failed ({r.status_code}): {r.text[:300]}",
+                )
+            else:
+                try:
+                    payload = r.json() if r.content else {}
+                except ValueError:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"AmoCRM GET webhooks returned invalid JSON: {r.text[:300]}",
+                    )
+                existing_webhooks = (
+                    payload.get("_embedded", {}).get("webhooks") or []
+                    if isinstance(payload, dict)
+                    else []
+                )
+
+            our_webhooks: list[tuple[dict[str, Any], str]] = []
+            for w in existing_webhooks:
+                if not isinstance(w, dict):
+                    continue
+                dest = str(w.get("destination") or "").strip()
+                if dest and urlparse(dest).path.startswith(our_path_prefix):
+                    our_webhooks.append((w, dest))
+
+            exact_match: tuple[dict[str, Any], str] | None = None
+            stale_destinations: list[str] = []
+            for w, dest in our_webhooks:
+                events = _extract_webhook_events(w.get("settings"))
+                is_exact_active = (
+                    dest == webhook_url
+                    and not bool(w.get("disabled"))
+                    and required_events_set.issubset(events)
+                )
+                if is_exact_active and exact_match is None:
+                    exact_match = (w, dest)
+                else:
+                    stale_destinations.append(dest)
+
+            # AmoCRM DELETE matches by destination URL; if a duplicate/disabled entry shares
+            # exact_match's URL, delete and recreate cleanly to avoid removing the kept hook.
+            if exact_match is not None and exact_match[1] in stale_destinations:
+                exact_match = None
+
+            if exact_match is not None and not stale_destinations:
+                return {
+                    "ok": True,
+                    "accountId": acc.id,
+                    "webhookUrl": webhook_url,
+                    "status": "already_registered",
+                    "webhookId": exact_match[0].get("id"),
+                    "events": REQUIRED_AMO_WEBHOOK_EVENTS,
+                    "removedCount": 0,
+                }
+
+            removed_count = 0
+            seen_stale: set[str] = set()
+            for old_dest in stale_destinations:
+                if old_dest in seen_stale:
+                    continue
+                seen_stale.add(old_dest)
+                del_resp = await client.request(
+                    "DELETE",
+                    webhooks_endpoint,
+                    headers=headers,
+                    json={"destination": old_dest},
+                )
+                if del_resp.status_code in (200, 204):
+                    removed_count += 1
+                elif del_resp.status_code == 404:
+                    continue
+                elif del_resp.status_code in (401, 403) or del_resp.status_code >= 500:
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"AmoCRM DELETE webhook failed ({del_resp.status_code}): {del_resp.text[:300]}",
+                    )
+                else:
+                    logger.warning(
+                        "AmoCRM DELETE webhook returned %s for account_id=%s dest=%s: %s",
+                        del_resp.status_code,
+                        acc.id,
+                        old_dest,
+                        del_resp.text[:300],
+                    )
+
+            if exact_match is not None:
+                return {
+                    "ok": True,
+                    "accountId": acc.id,
+                    "webhookUrl": webhook_url,
+                    "status": "updated",
+                    "webhookId": exact_match[0].get("id"),
+                    "events": REQUIRED_AMO_WEBHOOK_EVENTS,
+                    "removedCount": removed_count,
+                }
+
+            create_resp = await client.post(
+                webhooks_endpoint,
+                headers=headers,
+                json={
+                    "destination": webhook_url,
+                    "settings": REQUIRED_AMO_WEBHOOK_EVENTS,
+                },
+            )
+            if create_resp.status_code not in (200, 201):
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"AmoCRM POST webhook failed ({create_resp.status_code}): {create_resp.text[:300]}",
+                )
+            try:
+                created = create_resp.json() if create_resp.content else {}
+            except ValueError:
+                created = {}
+
+            webhook_id = None
+            if isinstance(created, dict):
+                webhook_id = created.get("id")
+                if webhook_id is None:
+                    embedded_hooks = created.get("_embedded", {}).get("webhooks")
+                    if isinstance(embedded_hooks, list) and embedded_hooks and isinstance(embedded_hooks[0], dict):
+                        webhook_id = embedded_hooks[0].get("id")
+
+            return {
+                "ok": True,
+                "accountId": acc.id,
+                "webhookUrl": webhook_url,
+                "status": "updated" if removed_count > 0 else "created",
+                "webhookId": webhook_id,
+                "events": REQUIRED_AMO_WEBHOOK_EVENTS,
+                "removedCount": removed_count,
+            }
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=502, detail=f"AmoCRM connection error: {exc}")
 
 
 @router.get("/accounts/{account_id}/ai-settings")

@@ -143,6 +143,16 @@ export interface AccountWebhookResponse {
   hasWebhookSecret: boolean;
 }
 
+export interface RegisterAccountWebhookResponse {
+  ok: boolean;
+  accountId: number;
+  webhookUrl: string;
+  status: 'created' | 'updated' | 'already_registered';
+  webhookId: number | null;
+  events: string[];
+  removedCount: number;
+}
+
 export const adminApi = {
   listAccounts: () => baseApi<any[]>('/admin/accounts'),
   createAccount: (data: any) => baseApi('/admin/accounts', { method: 'POST', body: JSON.stringify(data) }),
@@ -154,6 +164,8 @@ export const adminApi = {
   getWebhook: (id: number) => baseApi<AccountWebhookResponse>(`/admin/accounts/${id}/webhook`),
   regenerateWebhook: (id: number) =>
     baseApi<AccountWebhookResponse>(`/admin/accounts/${id}/webhook/regenerate`, { method: 'POST' }),
+  registerWebhook: (id: number) =>
+    baseApi<RegisterAccountWebhookResponse>(`/admin/accounts/${id}/webhook/register`, { method: 'POST' }),
   listNotifications: (unreadOnly = false) => baseApi<any[]>(`/admin/notifications?unreadOnly=${unreadOnly}`),
   readNotification: (id: number) => baseApi(`/admin/notifications/${id}/read`, { method: 'POST' }),
   getAiSettings: (id: number) => baseApi<AiSettingsResponse>(`/admin/accounts/${id}/ai-settings`),
