@@ -10,7 +10,6 @@ import {
 import CallPinsSettingsSection, {
   createCallPinFieldUid,
   remapCallPinFieldLabels,
-  resolveCallPinTargetLang,
   type CallPinEditableField,
 } from './CallPinsSettingsSection';
 
@@ -90,7 +89,6 @@ export default function CallPinsUserSettingsTab({
   isUz,
 }: CallPinsUserSettingsTabProps) {
   const qc = useQueryClient();
-  const uiLang = isUz ? 'uz' : 'ru';
   const hydratedAccountRef = useRef<number | null>(null);
   const feedbackTimerRef = useRef<number | null>(null);
 
@@ -147,11 +145,10 @@ export default function CallPinsUserSettingsTab({
       label: f.label,
       instruction: f.instruction || '',
     }));
-    const remappedFields = remapCallPinFieldLabels(
-      hydratedFields,
-      data.presets || [],
-      resolveCallPinTargetLang(loadedLang, uiLang)
-    );
+    const remappedFields =
+      loadedLang === 'ru' || loadedLang === 'uz'
+        ? remapCallPinFieldLabels(hydratedFields, data.presets || [], loadedLang)
+        : hydratedFields;
     const loadedPrompt = data.systemPrompt || '';
     const rawLf = data.leadFieldsConfig;
     const loadedLeadFields: CallPinLeadFieldsConfig = {
@@ -181,7 +178,7 @@ export default function CallPinsUserSettingsTab({
     });
     setSavedSnapshot(JSON.stringify(payload));
     hydratedAccountRef.current = accountId;
-  }, [settingsQuery.data, accountId, uiLang]);
+  }, [settingsQuery.data, accountId]);
 
   const currentPayloadData = useMemo(
     () =>

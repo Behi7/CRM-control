@@ -56,7 +56,7 @@ export function remapCallPinFieldLabels(
   presets: CallPinPreset[],
   targetLang: 'ru' | 'uz'
 ): CallPinEditableField[] {
-  if (!fields.length || !presets.length) return fields;
+  if (!fields.length) return fields;
   const labelMap = new Map<string, { ru: string; uz: string }>();
   for (const preset of presets) {
     for (const f of preset.fields) {
@@ -66,6 +66,13 @@ export function remapCallPinFieldLabels(
       if (!labelMap.has(ruKey)) labelMap.set(ruKey, pair);
       if (!labelMap.has(uzKey)) labelMap.set(uzKey, pair);
     }
+  }
+  for (const item of CANONICAL_NOTE_ITEMS) {
+    const pair = { ru: item.labelRu, uz: item.labelUz };
+    const ruKey = `${item.key}::${item.labelRu.trim().toLowerCase()}`;
+    const uzKey = `${item.key}::${item.labelUz.trim().toLowerCase()}`;
+    if (!labelMap.has(ruKey)) labelMap.set(ruKey, pair);
+    if (!labelMap.has(uzKey)) labelMap.set(uzKey, pair);
   }
 
   let changed = false;
@@ -154,6 +161,7 @@ export default function CallPinsSettingsSection({
 }: CallPinsSettingsSectionProps) {
   const { lang } = useLanguage();
   const isUz = lang === 'uz';
+  const noteLang = resolveCallPinTargetLang(outputLanguage, lang);
   const [subTab, setSubTab] = useState<'note' | 'fields'>('note');
   const [customModeUids, setCustomModeUids] = useState<string[]>([]);
   const showAdminControls = mode === 'admin' || mode === 'all';
@@ -230,12 +238,18 @@ export default function CallPinsSettingsSection({
         .map((item) => (item.label || '').trim().toLowerCase())
     );
 
+    const currentPickerValue = resolveNotePickerValue(currentField);
     const options: PickerOption[] = [];
 
     for (const item of CANONICAL_NOTE_ITEMS) {
-      const label = isUz ? item.labelUz : item.labelRu;
+      const optValue = `canon:${item.key}`;
+      const defaultLabel = noteLang === 'uz' ? item.labelUz : item.labelRu;
+      const label =
+        outputLanguage === 'auto' && optValue === currentPickerValue
+          ? currentField.label || defaultLabel
+          : defaultLabel;
       options.push({
-        value: `canon:${item.key}`,
+        value: optValue,
         label,
         group: popularGroup,
         description: isUz ? item.instructionUz : item.instructionRu,
@@ -284,10 +298,11 @@ export default function CallPinsSettingsSection({
 
   const handleOutputLanguageSelect = (nextLang: CallPinOutputLanguage) => {
     onOutputLanguageChange?.(nextLang);
-    const targetLang = resolveCallPinTargetLang(nextLang, lang);
-    const remapped = remapCallPinFieldLabels(templateFields, presets, targetLang);
-    if (remapped !== templateFields) {
-      onTemplateFieldsChange?.(remapped);
+    if (nextLang === 'ru' || nextLang === 'uz') {
+      const remapped = remapCallPinFieldLabels(templateFields, presets, nextLang);
+      if (remapped !== templateFields) {
+        onTemplateFieldsChange?.(remapped);
+      }
     }
   };
 
@@ -328,16 +343,17 @@ export default function CallPinsSettingsSection({
         {
           _uid: uid,
           key: nextCanonical.key,
-          label: isUz ? nextCanonical.labelUz : nextCanonical.labelRu,
-          instruction: isUz ? nextCanonical.instructionUz : nextCanonical.instructionRu,
+          label: noteLang === 'uz' ? nextCanonical.labelUz : nextCanonical.labelRu,
+          instruction: noteLang === 'uz' ? nextCanonical.instructionUz : nextCanonical.instructionRu,
         },
       ]);
       return;
     }
 
-    const fallbackLabel = isUz
-      ? `Yangi band ${templateFields.length + 1}`
-      : `Новый пункт ${templateFields.length + 1}`;
+    const fallbackLabel =
+      noteLang === 'uz'
+        ? `Yangi band ${templateFields.length + 1}`
+        : `Новый пункт ${templateFields.length + 1}`;
     const generatedKey = generateTemplateKey(fallbackLabel, usedKeys);
     enterCustomMode(uid);
     onTemplateFieldsChange?.([
@@ -363,8 +379,8 @@ export default function CallPinsSettingsSection({
       exitCustomMode(field._uid);
       handleUpdateField(field._uid, {
         key: canonical.key,
-        label: isUz ? canonical.labelUz : canonical.labelRu,
-        instruction: isUz ? canonical.instructionUz : canonical.instructionRu,
+        label: noteLang === 'uz' ? canonical.labelUz : canonical.labelRu,
+        instruction: noteLang === 'uz' ? canonical.instructionUz : canonical.instructionRu,
       });
       return;
     }
@@ -376,9 +392,10 @@ export default function CallPinsSettingsSection({
       handleUpdateField(field._uid, {
         key: generatedKey,
         label: amoField.name,
-        instruction: isUz
-          ? `Qo'ng'iroqda aytilgan «${amoField.name}» qiymati`
-          : `Значение поля «${amoField.name}», озвученное в звонке`,
+        instruction:
+          noteLang === 'uz'
+            ? `Qo'ng'iroqda aytilgan «${amoField.name}» qiymati`
+            : `Значение поля «${amoField.name}», озвученное в звонке`,
       });
     }
   };
@@ -685,6 +702,13 @@ export default function CallPinsSettingsSection({
                   </button>
                 ))}
               </div>
+              {mode === 'user' && (
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isUz
+                    ? 'AmoCRM izohidagi matn va sarlavhalar tilini belgilaydi (interfeys tilidan mustaqil).'
+                    : 'Определяет язык текста и заголовков в примечании AmoCRM (независимо от языка интерфейса).'}
+                </p>
+              )}
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {isUz
                   ? "Auto rejimida til (rus yoki o'zbek lotin) avtomatik aniqlanadi."

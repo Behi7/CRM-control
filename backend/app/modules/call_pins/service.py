@@ -206,6 +206,22 @@ for _preset in NICHE_PRESETS:
         _PRESET_LABEL_PAIRS.setdefault((_f["key"], _f["label"].strip().lower()), _pair)
         _PRESET_LABEL_PAIRS.setdefault((_f["key"], _f["labelUz"].strip().lower()), _pair)
 
+_CANONICAL_LABEL_PAIRS: List[Tuple[str, str, str]] = [
+    ("request", "Запрос клиента", "Mijoz so'rovi"),
+    ("budget", "Бюджет", "Byudjet"),
+    ("objections", "Возражения", "E'tirozlar"),
+    ("timeline", "Сроки / дедлайн", "Muddatlar"),
+    ("next_step", "Следующий шаг", "Keyingi qadam"),
+    ("agreements", "Договорённости", "Kelishuvlar"),
+    ("decision_maker", "ЛПР", "Qaror qabul qiluvchi"),
+    ("competitors", "Конкуренты", "Raqobatchilar"),
+    ("pain_points", "Боли и задачи", "Muammolar va vazifalar"),
+]
+for _key, _label_ru, _label_uz in _CANONICAL_LABEL_PAIRS:
+    _pair = {"ru": _label_ru, "uz": _label_uz}
+    _PRESET_LABEL_PAIRS.setdefault((_key, _label_ru.strip().lower()), _pair)
+    _PRESET_LABEL_PAIRS.setdefault((_key, _label_uz.strip().lower()), _pair)
+
 _FIELD_SYMBOLS: Dict[str, str] = {
     "request": "▸",
     "budget_terms": "▸",
