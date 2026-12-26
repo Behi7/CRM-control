@@ -518,6 +518,7 @@ async def update_call_pins_settings(
             or dto.inputSource is not None
             or dto.aiProvider is not None
             or dto.aiModel is not None
+            or dto.minDurationSec is not None
             or bool(dto.regenerateSecret)
         ):
             raise HTTPException(

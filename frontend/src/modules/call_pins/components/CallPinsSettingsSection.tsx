@@ -455,8 +455,31 @@ export default function CallPinsSettingsSection({
           </div>
         )}
 
-        {onAiProviderChange && (
+        {inputSource === 'audio' && onMinDurationSecChange && (
           <div className={onInputSourceChange ? 'border-t border-slate-200/80 dark:border-slate-800 pt-4' : ''}>
+            <div className="max-w-xs space-y-1.5">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                {isUz ? 'Minimal davomiylik (soniya)' : 'Мин. длительность звонка (сек)'}
+              </label>
+              <input
+                type="number"
+                min={5}
+                max={3600}
+                value={minDurationSec}
+                onChange={(e) => onMinDurationSecChange(Number(e.target.value))}
+                className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none tabular-nums"
+              />
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isUz
+                  ? "Qisqa qo'ng'iroqlar o'tkazib yuboriladi."
+                  : 'Более короткие звонки не обрабатываются.'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {onAiProviderChange && (
+          <div className={onInputSourceChange || (inputSource === 'audio' && onMinDurationSecChange) ? 'border-t border-slate-200/80 dark:border-slate-800 pt-4' : ''}>
             <AiProviderToggle
               value={aiProvider}
               onChange={onAiProviderChange}
@@ -531,8 +554,8 @@ export default function CallPinsSettingsSection({
             <Info size={15} className="text-indigo-600 dark:text-indigo-400 shrink-0 mt-0.5" />
             <span>
               {isUz
-                ? "Ishchi sozlamalar (voronkalar, eslatma shabloni, til, minimal davomiylik va bitim maydonlari) «Qo'ng'iroq xulosalari → Sozlamalar» bo'limida boshqariladi."
-                : 'Рабочие настройки (воронки, шаблон примечания, язык, мин. длительность и автозаполнение полей сделки) настраиваются в разделе «Итоги звонков → Настройки».'}
+                ? "Ishchi sozlamalar (voronkalar, eslatma shabloni, til va bitim maydonlari) «Qo'ng'iroq xulosalari → Sozlamalar» bo'limida boshqariladi."
+                : 'Рабочие настройки (воронки, шаблон примечания, язык и автозаполнение полей сделки) настраиваются в разделе «Итоги звонков → Настройки».'}
             </span>
           </div>
           {onOpenModuleSettings && (
@@ -635,61 +658,38 @@ export default function CallPinsSettingsSection({
               />
             </div>
 
-            <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-[13px] font-medium text-slate-800 dark:text-slate-200">
-                  <Globe size={14} className="text-indigo-600 dark:text-indigo-400" />
-                  <span>{isUz ? 'Xulosa tili' : 'Язык готового итога'}</span>
-                </div>
-                <div className="inline-flex flex-wrap items-center gap-0.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg border border-slate-200/70 dark:border-slate-700/70">
-                  {(
-                    [
-                      { id: 'auto', label: 'Auto (RU / UZ)' },
-                      { id: 'ru', label: 'Русский' },
-                      { id: 'uz', label: "O'zbekcha" },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleOutputLanguageSelect(opt.id)}
-                      className={`h-8 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                        outputLanguage === opt.id
-                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  {isUz
-                    ? "Auto rejimida til (rus yoki o'zbek lotin) avtomatik aniqlanadi."
-                    : 'В режиме Auto язык диалога (RU или UZ латиницей) выбирается автоматически.'}
-                </p>
+            <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 space-y-2">
+              <div className="flex items-center gap-1.5 text-[13px] font-medium text-slate-800 dark:text-slate-200">
+                <Globe size={14} className="text-indigo-600 dark:text-indigo-400" />
+                <span>{isUz ? 'Xulosa tili' : 'Язык готового итога'}</span>
               </div>
-
-              {onMinDurationSecChange && (
-                <div className="space-y-2 md:max-w-xs">
-                  <label className="block text-[13px] font-medium text-slate-800 dark:text-slate-200">
-                    {isUz ? 'Minimal davomiylik (soniya)' : 'Мин. длительность звонка (сек)'}
-                  </label>
-                  <input
-                    type="number"
-                    min={5}
-                    max={600}
-                    value={minDurationSec}
-                    onChange={(e) => onMinDurationSecChange(Number(e.target.value))}
-                    className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none tabular-nums"
-                  />
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {isUz
-                      ? "Qisqa qo'ng'iroqlar o'tkazib yuboriladi."
-                      : 'Более короткие звонки не обрабатываются.'}
-                  </p>
-                </div>
-              )}
+              <div className="inline-flex flex-wrap items-center gap-0.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg border border-slate-200/70 dark:border-slate-700/70">
+                {(
+                  [
+                    { id: 'auto', label: 'Auto (RU / UZ)' },
+                    { id: 'ru', label: 'Русский' },
+                    { id: 'uz', label: "O'zbekcha" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleOutputLanguageSelect(opt.id)}
+                    className={`h-8 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                      outputLanguage === opt.id
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {isUz
+                  ? "Auto rejimida til (rus yoki o'zbek lotin) avtomatik aniqlanadi."
+                  : 'В режиме Auto язык диалога (RU или UZ латиницей) выбирается автоматически.'}
+              </p>
             </div>
           </div>
 

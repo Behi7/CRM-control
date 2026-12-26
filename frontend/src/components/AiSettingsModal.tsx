@@ -98,6 +98,7 @@ export default function AiSettingsModal({
   // Call Pins system settings (working settings live in CallPinsPage → Settings)
   const [callPinsEnabled, setCallPinsEnabled] = useState(false);
   const [callPinsInputSource, setCallPinsInputSource] = useState<CallPinInputSource>('audio');
+  const [callPinsMinDurationSec, setCallPinsMinDurationSec] = useState(30);
   const [callPinsAiProvider, setCallPinsAiProvider] = useState<AiProvider>('gemini');
   const [callPinsAiModel, setCallPinsAiModel] = useState('');
   const callPinsHydratedForAccountRef = useRef<number | null>(null);
@@ -173,6 +174,7 @@ export default function AiSettingsModal({
     if (callPinsHydratedForAccountRef.current === accountId) return;
 
     setCallPinsInputSource(data.inputSource === 'transcript' ? 'transcript' : 'audio');
+    setCallPinsMinDurationSec(data.minDurationSec ?? 30);
     setCallPinsAiModel(data.aiModel || '');
     callPinsHydratedForAccountRef.current = accountId;
   }, [callPinsSettingsQuery.data, accountId]);
@@ -458,6 +460,7 @@ export default function AiSettingsModal({
       };
       if (callPinsHydratedForAccountRef.current === accountId) {
         payload.callPinsInputSource = callPinsInputSource;
+        payload.callPinsMinDurationSec = Math.max(5, Math.min(3600, Number(callPinsMinDurationSec) || 30));
         payload.callPinsAiModel = callPinsAiModel.trim();
       } else if (settingsQuery.data?.callPinsInputSource !== undefined) {
         payload.callPinsInputSource = callPinsInputSource;
@@ -754,6 +757,8 @@ export default function AiSettingsModal({
                         mode="admin"
                         inputSource={callPinsInputSource}
                         onInputSourceChange={handleCallPinsInputSourceChange}
+                        minDurationSec={callPinsMinDurationSec}
+                        onMinDurationSecChange={setCallPinsMinDurationSec}
                         transcriptionEnabled={transcriptionEnabled}
                         aiModel={callPinsAiModel}
                         onAiModelChange={setCallPinsAiModel}

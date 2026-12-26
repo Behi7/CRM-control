@@ -31,18 +31,15 @@ const DEFAULT_LEAD_FIELDS_CONFIG: CallPinLeadFieldsConfig = {
 function sanitizeUserPayload(params: {
   autoPostToCrm: boolean;
   outputLanguage: CallPinOutputLanguage;
-  minDurationSec: number;
   disabledPipelineIds: number[];
   templateFields: CallPinEditableField[];
   systemPrompt: string;
   leadFieldsConfig: CallPinLeadFieldsConfig;
 }): {
   payload: UpdateCallPinsSettingsPayload;
-  sanitizedMinDuration: number;
   sanitizedEditableFields: CallPinEditableField[];
   sanitizedLeadFields: CallPinLeadFieldsConfig;
 } {
-  const sanitizedMinDuration = Math.min(600, Math.max(5, Number(params.minDurationSec) || 30));
   const sanitizedEditableFields = params.templateFields
     .map((f) => ({
       ...f,
@@ -74,7 +71,6 @@ function sanitizeUserPayload(params: {
   const payload: UpdateCallPinsSettingsPayload = {
     autoPostToCrm: params.autoPostToCrm,
     outputLanguage: params.outputLanguage,
-    minDurationSec: sanitizedMinDuration,
     disabledPipelineIds: [...params.disabledPipelineIds].sort((a, b) => a - b),
     templateFields: sanitizedEditableFields.map(({ _uid, ...rest }) => rest),
     systemPrompt: params.systemPrompt.trim(),
@@ -83,7 +79,6 @@ function sanitizeUserPayload(params: {
 
   return {
     payload,
-    sanitizedMinDuration,
     sanitizedEditableFields,
     sanitizedLeadFields,
   };
@@ -101,7 +96,6 @@ export default function CallPinsUserSettingsTab({
 
   const [autoPostToCrm, setAutoPostToCrm] = useState(true);
   const [outputLanguage, setOutputLanguage] = useState<CallPinOutputLanguage>('auto');
-  const [minDurationSec, setMinDurationSec] = useState(30);
   const [disabledPipelineIds, setDisabledPipelineIds] = useState<number[]>([]);
   const [templateFields, setTemplateFields] = useState<CallPinEditableField[]>([]);
   const [systemPrompt, setSystemPrompt] = useState('');
@@ -144,7 +138,6 @@ export default function CallPinsUserSettingsTab({
 
     const loadedLang: CallPinOutputLanguage = data.outputLanguage || 'auto';
     const loadedAutoPost = Boolean(data.autoPostToCrm);
-    const loadedMinDur = data.minDurationSec || 30;
     const loadedDisabledPipes = Array.isArray(data.disabledPipelineIds)
       ? [...data.disabledPipelineIds].sort((a, b) => a - b)
       : [];
@@ -173,7 +166,6 @@ export default function CallPinsUserSettingsTab({
 
     setAutoPostToCrm(loadedAutoPost);
     setOutputLanguage(loadedLang);
-    setMinDurationSec(loadedMinDur);
     setDisabledPipelineIds(loadedDisabledPipes);
     setTemplateFields(remappedFields);
     setSystemPrompt(loadedPrompt);
@@ -182,7 +174,6 @@ export default function CallPinsUserSettingsTab({
     const { payload } = sanitizeUserPayload({
       autoPostToCrm: loadedAutoPost,
       outputLanguage: loadedLang,
-      minDurationSec: loadedMinDur,
       disabledPipelineIds: loadedDisabledPipes,
       templateFields: remappedFields,
       systemPrompt: loadedPrompt,
@@ -197,7 +188,6 @@ export default function CallPinsUserSettingsTab({
       sanitizeUserPayload({
         autoPostToCrm,
         outputLanguage,
-        minDurationSec,
         disabledPipelineIds,
         templateFields,
         systemPrompt,
@@ -206,7 +196,6 @@ export default function CallPinsUserSettingsTab({
     [
       autoPostToCrm,
       outputLanguage,
-      minDurationSec,
       disabledPipelineIds,
       templateFields,
       systemPrompt,
@@ -239,7 +228,6 @@ export default function CallPinsUserSettingsTab({
           }
         : currentPayloadData.sanitizedLeadFields;
 
-      setMinDurationSec(currentPayloadData.sanitizedMinDuration);
       setDisabledPipelineIds(nextDisabledPipes);
       setTemplateFields(currentPayloadData.sanitizedEditableFields);
       setLeadFieldsConfig(nextLeadFields);
@@ -247,7 +235,6 @@ export default function CallPinsUserSettingsTab({
       const { payload } = sanitizeUserPayload({
         autoPostToCrm,
         outputLanguage,
-        minDurationSec: currentPayloadData.sanitizedMinDuration,
         disabledPipelineIds: nextDisabledPipes,
         templateFields: currentPayloadData.sanitizedEditableFields,
         systemPrompt,
@@ -324,8 +311,6 @@ export default function CallPinsUserSettingsTab({
         onAutoPostToCrmChange={setAutoPostToCrm}
         outputLanguage={outputLanguage}
         onOutputLanguageChange={setOutputLanguage}
-        minDurationSec={minDurationSec}
-        onMinDurationSecChange={setMinDurationSec}
         disabledPipelineIds={disabledPipelineIds}
         onDisabledPipelineIdsChange={setDisabledPipelineIds}
         templateFields={templateFields}
