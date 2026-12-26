@@ -1046,9 +1046,9 @@ def _build_pin_prompt(
                     continue
 
             if ftype == "date":
-                extra_type_hint = " Return ISO date YYYY-MM-DD, or null."
+                extra_type_hint = " Return ISO date YYYY-MM-DD anchored to the CALL CONTEXT date and timezone, or null."
             elif ftype == "date_time":
-                extra_type_hint = " Return ISO datetime YYYY-MM-DD HH:MM, or null."
+                extra_type_hint = " Return ISO datetime YYYY-MM-DD HH:MM anchored to the CALL CONTEXT date and timezone, or null."
             elif ftype == "checkbox":
                 extra_type_hint = " Return boolean true or false, or null if not discussed."
             elif ftype == "numeric":
@@ -1086,6 +1086,7 @@ STRICT ACCURACY & ANTI-HALLUCINATION RULES:
 3. If a field was not discussed in the call, set its value to null.
 4. Keep every field crisp, factual, and scannable (no fluff, no markdown like **bold**, ###, or bullet asterisks).
 5. Use "custom_extracted" ONLY for critical concrete facts that do not fit any configured field (max 3 items, otherwise []).
+6. For date/date_time (and any date-like field such as next_step_date), ALWAYS resolve relative expressions ("tomorrow", "on Sunday", "in 2 days") and dates without a year ("29 December", "6 February") using the CALL CONTEXT call date/time and timezone; when no year is spoken, choose the nearest upcoming date on or after the call date (unless clearly referring to a past event).
 
 MEANINGFULNESS CHECK ("is_meaningful"):
 - Set false ONLY for voicemail, robocall, wrong number, silence, dropped call, or pure "busy, call back later" with zero substantive info.
@@ -1105,6 +1106,40 @@ RETURN STRICT JSON ONLY matching this exact schema:
     {{"label": "Optional extra fact label", "value": "Exact value"}}
   ]{lead_fields_schema_part}
 }}"""
+
+
+def _build_call_context_block(
+    call: QcCallEvaluation,
+    account_tz_name: Optional[str],
+) -> str:
+    raw_tz = str(account_tz_name or "").strip()
+    tz_label = "UTC"
+    tz: Any = timezone.utc
+    if raw_tz:
+        try:
+            tz = ZoneInfo(raw_tz)
+            tz_label = raw_tz
+        except Exception:
+            tz = timezone.utc
+            tz_label = "UTC"
+
+    base_dt = call.call_date
+    if base_dt is None:
+        base_dt = datetime.now(timezone.utc)
+    elif base_dt.tzinfo is None:
+        base_dt = base_dt.replace(tzinfo=timezone.utc)
+
+    local_dt = base_dt.astimezone(tz)
+    dt_str = local_dt.strftime("%Y-%m-%d %H:%M")
+    weekday = local_dt.strftime("%A")
+    direction = str(call.call_direction or "").strip() or "unknown"
+    duration_sec = int(call.duration_seconds or 0)
+
+    return (
+        'CALL CONTEXT (anchor all relative dates like "tomorrow", "Sunday", or day+month without a year to this timestamp):\n'
+        f"- Call date/time: {dt_str} ({weekday}), timezone: {tz_label}\n"
+        f"- Direction: {direction} | Duration: {duration_sec}s"
+    )
 
 
 def _format_transcript_for_llm(
@@ -1191,10 +1226,16 @@ async def _call_gemini_audio(
     system_prompt: str,
     audio_bytes: bytes,
     mime_type: str = "audio/mp3",
+    call_context: str = "",
     max_retries: int = 3,
 ) -> Dict[str, Any]:
     gemini_mime = "audio/mp4" if mime_type == "audio/m4a" else mime_type
     b64 = base64.b64encode(audio_bytes).decode("utf-8")
+    ctx_block = f"{call_context.strip()}\n\n" if call_context and call_context.strip() else ""
+    user_text = (
+        f"{ctx_block}"
+        "Listen to this call recording and extract the structured AI Call Pin JSON strictly following the system instructions."
+    )
 
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
@@ -1203,7 +1244,7 @@ async def _call_gemini_audio(
                 "role": "user",
                 "parts": [
                     {"inlineData": {"mimeType": gemini_mime, "data": b64}},
-                    {"text": "Listen to this call recording and extract the structured AI Call Pin JSON strictly following the system instructions."},
+                    {"text": user_text},
                 ],
             }
         ],
@@ -1241,12 +1282,15 @@ async def _call_gemini_transcript(
     model_name: str,
     system_prompt: str,
     transcript_text: str,
+    call_context: str = "",
     max_retries: int = 3,
 ) -> Dict[str, Any]:
     transcript_system_prompt = _build_transcript_system_prompt(system_prompt)
+    ctx_block = f"{call_context.strip()}\n\n" if call_context and call_context.strip() else ""
     user_text = (
         "Read this call transcript carefully and extract the structured "
         "AI Call Pin JSON strictly following the system instructions.\n\n"
+        f"{ctx_block}"
         f"TRANSCRIPT:\n{transcript_text}"
     )
 
@@ -1278,12 +1322,15 @@ async def _call_openai_transcript(
     model_name: str,
     system_prompt: str,
     transcript_text: str,
+    call_context: str = "",
     max_retries: int = 3,
 ) -> Dict[str, Any]:
     transcript_system_prompt = _build_transcript_system_prompt(system_prompt)
+    ctx_block = f"{call_context.strip()}\n\n" if call_context and call_context.strip() else ""
     user_text = (
         "Read this call transcript carefully and extract the structured "
         "AI Call Pin JSON strictly following the system instructions.\n\n"
+        f"{ctx_block}"
         f"TRANSCRIPT:\n{transcript_text}"
     )
 
@@ -1387,6 +1434,7 @@ async def _apply_lead_fields_and_enqueue(
     is_meaningful: bool,
     is_manual: bool = False,
     force_overwrite: bool = False,
+    manual_suffix: Optional[str] = None,
 ) -> Tuple[Optional[CrmOutbox], Optional[Dict[str, Any]]]:
     """Evaluates extracted lead_fields against fresh DB Lead/CustomFieldDefinition and enqueues PATCH outbox."""
     now = datetime.now(timezone.utc)
@@ -1597,7 +1645,9 @@ async def _apply_lead_fields_and_enqueue(
         return None, data
 
     idem_key = f"call_pin_fields:{account.id}:{pin.external_call_id}"
-    if is_manual:
+    if manual_suffix:
+        idem_key = f"{idem_key}:{manual_suffix}"
+    elif is_manual:
         idem_key = f"{idem_key}:manual:{int(time.time() * 1000)}"
 
     inserted_id = (
@@ -2094,6 +2144,7 @@ async def generate_pin_for_call(
         lead_field_rules=active_lead_field_rules,
         custom_fields_map=prompt_custom_fields_map,
     )
+    call_context = _build_call_context_block(call, account.timezone)
 
     try:
         if input_source == "transcript":
@@ -2103,6 +2154,7 @@ async def generate_pin_for_call(
                     model_name=model_name,
                     system_prompt=system_prompt,
                     transcript_text=transcript_text or "",
+                    call_context=call_context,
                 )
             else:
                 parsed = await _call_gemini_transcript(
@@ -2110,6 +2162,7 @@ async def generate_pin_for_call(
                     model_name=model_name,
                     system_prompt=system_prompt,
                     transcript_text=transcript_text or "",
+                    call_context=call_context,
                 )
             pin.source_mode = "transcript"
             pin.transcript_id = transcript_id
@@ -2132,6 +2185,7 @@ async def generate_pin_for_call(
                 system_prompt=system_prompt,
                 audio_bytes=audio_bytes,
                 mime_type=mime_type,
+                call_context=call_context,
             )
             pin.source_mode = "audio"
             pin.transcript_id = None
@@ -2155,26 +2209,33 @@ async def generate_pin_for_call(
             pin.status = "skipped"
             pin.skip_reason = str(parsed.get("skip_reason") or "not_meaningful").strip()[:200]
             pin.formatted_note = None
-            try:
-                await _apply_lead_fields_and_enqueue(
-                    session,
-                    account,
-                    pin,
-                    lead_id=lead.id if lead else pin.lead_id,
-                    is_meaningful=False,
-                    is_manual=False,
+            if auto_post_override is not False:
+                fields_manual_suffix = (
+                    f"force:{int(time.time() * 1000)}:{uuid.uuid4().hex[:6]}"
+                    if (force and pin.fields_outbox_id)
+                    else None
                 )
-            except Exception as lf_err:
-                logger.warning(f"Lead fields apply error for skipped pin #{pin.id}: {lf_err}")
-                pin.fields_update_data = {
-                    "status": "failed",
-                    "error": str(lf_err)[:500],
-                    "is_manual": False,
-                    "force_overwrite": False,
-                    "items": [],
-                    "updated_at": datetime.now(timezone.utc).isoformat(),
-                }
-                flag_modified(pin, "fields_update_data")
+                try:
+                    await _apply_lead_fields_and_enqueue(
+                        session,
+                        account,
+                        pin,
+                        lead_id=lead.id if lead else pin.lead_id,
+                        is_meaningful=False,
+                        is_manual=False,
+                        manual_suffix=fields_manual_suffix,
+                    )
+                except Exception as lf_err:
+                    logger.warning(f"Lead fields apply error for skipped pin #{pin.id}: {lf_err}")
+                    pin.fields_update_data = {
+                        "status": "failed",
+                        "error": str(lf_err)[:500],
+                        "is_manual": False,
+                        "force_overwrite": False,
+                        "items": [],
+                        "updated_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                    flag_modified(pin, "fields_update_data")
             await session.commit()
             return pin, None
 
@@ -2212,26 +2273,33 @@ async def generate_pin_for_call(
         pin.error_message = None
 
         # Enqueue update_lead_fields BEFORE add_lead_note so deal card updates first
-        try:
-            await _apply_lead_fields_and_enqueue(
-                session,
-                account,
-                pin,
-                lead_id=lead.id if lead else pin.lead_id,
-                is_meaningful=True,
-                is_manual=False,
+        if auto_post_override is not False:
+            fields_manual_suffix = (
+                f"force:{int(time.time() * 1000)}:{uuid.uuid4().hex[:6]}"
+                if (force and pin.fields_outbox_id)
+                else None
             )
-        except Exception as lf_err:
-            logger.warning(f"Lead fields apply error for pin #{pin.id}: {lf_err}")
-            pin.fields_update_data = {
-                "status": "failed",
-                "error": str(lf_err)[:500],
-                "is_manual": False,
-                "force_overwrite": False,
-                "items": [],
-                "updated_at": datetime.now(timezone.utc).isoformat(),
-            }
-            flag_modified(pin, "fields_update_data")
+            try:
+                await _apply_lead_fields_and_enqueue(
+                    session,
+                    account,
+                    pin,
+                    lead_id=lead.id if lead else pin.lead_id,
+                    is_meaningful=True,
+                    is_manual=False,
+                    manual_suffix=fields_manual_suffix,
+                )
+            except Exception as lf_err:
+                logger.warning(f"Lead fields apply error for pin #{pin.id}: {lf_err}")
+                pin.fields_update_data = {
+                    "status": "failed",
+                    "error": str(lf_err)[:500],
+                    "is_manual": False,
+                    "force_overwrite": False,
+                    "items": [],
+                    "updated_at": datetime.now(timezone.utc).isoformat(),
+                }
+                flag_modified(pin, "fields_update_data")
 
         auto_post = bool(cfg.get("auto_post_to_crm", True)) if auto_post_override is None else bool(auto_post_override)
         outbox = None
