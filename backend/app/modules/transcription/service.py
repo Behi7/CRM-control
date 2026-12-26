@@ -1,7 +1,9 @@
 import asyncio
 import json
 import logging
+import os
 import re
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -45,7 +47,7 @@ logger = logging.getLogger("TranscriptionService")
 
 MAX_ATTEMPTS = 3
 STALE_PROCESSING_MINUTES = 5
-WORKER_CONCURRENCY = 2
+WORKER_CONCURRENCY = max(1, int(os.getenv("TRANSCRIPTION_WORKER_CONCURRENCY", "5")))
 _RETRYABLE_STATUS_RE = re.compile(r"\b(?:429|500|502|503|504)\b")
 _RETRYABLE_KEYWORDS = (
     "timeout",
@@ -385,6 +387,7 @@ async def process_transcript(
     ).scalar_one_or_none()
     if not tr:
         raise HTTPException(status_code=404, detail="Transcript not found")
+    t0 = time.monotonic()
 
     if force:
         now_utc = datetime.now(timezone.utc)
@@ -414,6 +417,7 @@ async def process_transcript(
         tr.error_message = "Account not found"
         tr.processing_started_at = None
         tr.next_retry_at = None
+        tr.updated_at = datetime.now(timezone.utc)
         await _emit_transcript_ready(session, tr)
         await session.commit()
         return tr
@@ -451,6 +455,7 @@ async def process_transcript(
         tr.skip_reason = "Missing recording URL"
         tr.processing_started_at = None
         tr.next_retry_at = None
+        tr.updated_at = datetime.now(timezone.utc)
         await _emit_transcript_ready(session, tr)
         await session.commit()
         return tr
@@ -460,6 +465,7 @@ async def process_transcript(
         tr.error_message = "AI token is not configured for account"
         tr.processing_started_at = None
         tr.next_retry_at = None
+        tr.updated_at = datetime.now(timezone.utc)
         await _emit_transcript_ready(session, tr)
         await session.commit()
         return tr
@@ -487,6 +493,7 @@ async def process_transcript(
             )
             tr.processing_started_at = None
             tr.next_retry_at = None
+            tr.updated_at = datetime.now(timezone.utc)
             await _emit_transcript_ready(session, tr)
             await session.commit()
             return tr
@@ -577,6 +584,7 @@ async def process_transcript(
             tr.error_message = None
             tr.processing_started_at = None
             tr.next_retry_at = None
+            tr.updated_at = datetime.now(timezone.utc)
             await _emit_transcript_ready(session, tr)
             await session.commit()
             return tr
@@ -592,6 +600,7 @@ async def process_transcript(
         tr.error_message = None
         tr.processing_started_at = None
         tr.next_retry_at = None
+        tr.updated_at = datetime.now(timezone.utc)
         try:
             async with session.begin_nested():
                 await sync_transcript_tags(session, tr.account_id, tr.id, segments, raw_text)
@@ -599,6 +608,11 @@ async def process_transcript(
             logger.warning(f"Dictionary tagging failed for transcript #{tr.id}: {tag_exc}")
         await _emit_transcript_ready(session, tr)
         await session.commit()
+        elapsed_sec = time.monotonic() - t0
+        logger.info(
+            f"Transcript #{tr.id} completed: acc={tr.account_id} call={tr.external_call_id} "
+            f"model={model_used} dur={eff_dur:.1f}s elapsed={elapsed_sec:.2f}s"
+        )
         return tr
     except Exception as exc:
         logger.warning(f"Transcription #{transcript_id} failed: {exc}")
@@ -616,12 +630,14 @@ async def process_transcript(
             err_tr.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
             err_tr.error_message = err_msg
             err_tr.processing_started_at = None
+            err_tr.updated_at = datetime.now(timezone.utc)
             await session.commit()
             return err_tr
         err_tr.status = "failed"
         err_tr.error_message = err_msg
         err_tr.processing_started_at = None
         err_tr.next_retry_at = None
+        err_tr.updated_at = datetime.now(timezone.utc)
         await _emit_transcript_ready(session, err_tr)
         await session.commit()
         return err_tr
@@ -671,7 +687,7 @@ async def transcription_background_worker() -> None:
     wakeup = asyncio.Event()
     listener_task = asyncio.create_task(_listen_loop(wakeup), name="transcription_listen")
     sem = asyncio.Semaphore(WORKER_CONCURRENCY)
-    logger.info("Transcription Background Worker started.")
+    logger.info(f"Transcription Background Worker started (concurrency={WORKER_CONCURRENCY}).")
     try:
         while True:
             wakeup.clear()

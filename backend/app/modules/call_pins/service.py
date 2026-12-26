@@ -3,6 +3,7 @@ import base64
 import json
 import logging
 import math
+import os
 import re
 import secrets
 import time
@@ -46,6 +47,7 @@ logger = logging.getLogger("CallPinsService")
 MAX_AUDIO_BYTES = 15 * 1024 * 1024  # 15 MB limit for Gemini inlineData
 MAX_ATTEMPTS = 3
 STALE_PROCESSING_MINUTES = 10
+CALL_PINS_WORKER_CONCURRENCY = max(1, int(os.getenv("CALL_PINS_WORKER_CONCURRENCY", "4")))
 
 _RETRYABLE_STATUS_RE = re.compile(r"\b(?:429|500|502|503|504)\b")
 _RETRYABLE_KEYWORDS = (
@@ -2821,8 +2823,10 @@ async def call_pins_background_worker() -> None:
     """Independent background worker generating AI Call Pins from raw call recordings."""
     wakeup = asyncio.Event()
     listener_task = asyncio.create_task(_listen_call_pins_loop(wakeup), name="call_pins_listen")
-    sem = asyncio.Semaphore(2)
-    logger.info("CallPins Background Worker started in Backend.")
+    sem = asyncio.Semaphore(CALL_PINS_WORKER_CONCURRENCY)
+    logger.info(
+        f"CallPins Background Worker started in Backend (concurrency={CALL_PINS_WORKER_CONCURRENCY})."
+    )
     try:
         while True:
             wakeup.clear()
@@ -2844,7 +2848,7 @@ async def call_pins_background_worker() -> None:
                 logger.warning(f"CallPins external_note_id reconcile error: {e}")
 
             try:
-                cand_ids = await _find_candidate_call_ids(limit=6)
+                cand_ids = await _find_candidate_call_ids(limit=max(6, CALL_PINS_WORKER_CONCURRENCY))
                 if cand_ids:
                     results = await asyncio.gather(
                         *(_process_one_candidate(cid, sem) for cid in cand_ids),
