@@ -15,6 +15,12 @@ import type {
   CallPinLeadFieldRule,
   CallPinLeadFieldsConfig,
 } from '../api/callPins.api';
+import {
+  formatFieldTypeLabel,
+  getSystemFieldLabel,
+  isTechnicalField,
+} from '../lib/fieldHelpers';
+import FieldOptionPicker, { type PickerOption } from './FieldOptionPicker';
 
 interface CallPinsLeadFieldsSectionProps {
   config: CallPinLeadFieldsConfig;
@@ -50,26 +56,6 @@ const SEPARATOR_OPTIONS = [
   { value: ' | ', labelRu: 'Вертикальная черта ( | )', labelUz: 'Ajratuvchi ( | )' },
 ];
 
-const FIELD_TYPE_LABELS: Record<string, { ru: string; uz: string }> = {
-  text: { ru: 'Текст', uz: 'Matn' },
-  textarea: { ru: 'Многострочный текст', uz: "Ko'p qatorli matn" },
-  numeric: { ru: 'Число', uz: 'Raqam' },
-  price: { ru: 'Сумма', uz: 'Summa' },
-  select: { ru: 'Список', uz: "Ro'yxat" },
-  multiselect: { ru: 'Множ. выбор', uz: "Ko'p tanlov" },
-  checkbox: { ru: 'Флажок', uz: 'Belgi' },
-  date: { ru: 'Дата', uz: 'Sana' },
-  date_time: { ru: 'Дата и время', uz: 'Sana va vaqt' },
-  url: { ru: 'Ссылка', uz: 'Havola' },
-};
-
-function formatFieldTypeLabel(fieldType: string, isUz: boolean): string {
-  const key = (fieldType || '').toLowerCase();
-  const entry = FIELD_TYPE_LABELS[key];
-  if (entry) return isUz ? entry.uz : entry.ru;
-  return fieldType;
-}
-
 function getFieldKey(field: {
   targetType: 'system' | 'custom';
   systemField?: 'name' | 'price' | null;
@@ -89,16 +75,6 @@ function createRuleId(): string {
   return `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function getSystemFieldLabel(
-  systemField: 'name' | 'price' | null | undefined,
-  fallbackName: string,
-  isUz: boolean
-): string {
-  if (systemField === 'name') return isUz ? 'Bitim nomi' : 'Название сделки';
-  if (systemField === 'price') return isUz ? 'Byudjet' : 'Бюджет';
-  return fallbackName;
-}
-
 export default function CallPinsLeadFieldsSection({
   config,
   onChange,
@@ -113,13 +89,17 @@ export default function CallPinsLeadFieldsSection({
     const sys = availableFields.filter((f) => f.targetType === 'system');
     const custom = availableFields.filter((f) => f.targetType === 'custom');
     const systemFields = sys.length > 0 ? sys : FALLBACK_SYSTEM_FIELDS;
+    const businessCustomFields = custom.filter((f) => !isTechnicalField(f.name, f.code));
+    const technicalCustomFields = custom.filter((f) => isTechnicalField(f.name, f.code));
+    const allFields = [...systemFields, ...businessCustomFields, ...technicalCustomFields];
+
     return {
       systemFields,
+      businessCustomFields,
+      technicalCustomFields,
       customFields: custom,
-      allFields: [...systemFields, ...custom],
-      byKey: new Map(
-        [...systemFields, ...custom].map((f) => [getFieldKey(f), f])
-      ),
+      allFields,
+      byKey: new Map(allFields.map((f) => [getFieldKey(f), f])),
     };
   }, [availableFields]);
 
@@ -204,9 +184,52 @@ export default function CallPinsLeadFieldsSection({
     patchConfig({ rules: config.rules.filter((r) => r.id !== ruleId) });
   };
 
+  const buildFieldOptions = (currentKey: string): PickerOption[] => {
+    const sysGroup = isUz ? 'Asosiy maydonlar' : 'Системные поля';
+    const businessGroup = isUz ? 'Bitim maydonlari' : 'Поля сделки';
+    const techGroup = isUz ? 'Texnik maydonlar' : 'Технические поля';
+
+    const options: PickerOption[] = [];
+
+    for (const f of normalizedFields.systemFields) {
+      const key = getFieldKey(f);
+      options.push({
+        value: key,
+        label: getSystemFieldLabel(f.systemField, f.name, isUz),
+        group: sysGroup,
+        meta: formatFieldTypeLabel(f.fieldType, isUz),
+        disabled: key !== currentKey && usedKeys.has(key),
+      });
+    }
+
+    for (const f of normalizedFields.businessCustomFields) {
+      const key = getFieldKey(f);
+      options.push({
+        value: key,
+        label: f.name,
+        group: businessGroup,
+        meta: formatFieldTypeLabel(f.fieldType, isUz),
+        disabled: key !== currentKey && usedKeys.has(key),
+      });
+    }
+
+    for (const f of normalizedFields.technicalCustomFields) {
+      const key = getFieldKey(f);
+      options.push({
+        value: key,
+        label: f.name,
+        group: techGroup,
+        meta: formatFieldTypeLabel(f.fieldType, isUz),
+        disabled: key !== currentKey && usedKeys.has(key),
+      });
+    }
+
+    return options;
+  };
+
   return (
     <div className="space-y-5">
-      {/* Main toggles card */}
+      {/* Card 1: Core toggles */}
       <div className="ui-card p-5 space-y-4">
         <div className="flex items-center justify-between gap-4">
           <div className="min-w-0">
@@ -293,7 +316,7 @@ export default function CallPinsLeadFieldsSection({
         </div>
       </div>
 
-      {/* Active pipelines chips (unified with CallPinsSettingsSection) */}
+      {/* Card 2: Active pipelines chips */}
       {pipelines.length > 0 && (
         <div className="ui-card p-5 space-y-3">
           <div>
@@ -329,8 +352,8 @@ export default function CallPinsLeadFieldsSection({
         </div>
       )}
 
-      {/* Rules list (flat divide-y inside one card) */}
-      <div className="ui-card overflow-hidden">
+      {/* Card 3: Rules list (unified flat divide-y inside one card) */}
+      <div className="ui-card">
         <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h4 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
@@ -383,6 +406,7 @@ export default function CallPinsLeadFieldsSection({
                 Array.isArray(matchedField?.enums)
                   ? matchedField!.enums!
                   : [];
+              const pickerOptions = buildFieldOptions(currentKey);
 
               return (
                 <div
@@ -391,7 +415,7 @@ export default function CallPinsLeadFieldsSection({
                     rule.enabled ? '' : 'opacity-65'
                   }`}
                 >
-                  {/* Top row: toggle + field selector + subtle type + policy + delete */}
+                  {/* Top row: toggle + searchable field picker + policy + optional separator + delete */}
                   <div className="flex flex-wrap items-center gap-2.5">
                     <ToggleSwitch
                       checked={rule.enabled}
@@ -399,44 +423,17 @@ export default function CallPinsLeadFieldsSection({
                       label={rule.fieldName}
                     />
 
-                    <div className="flex-1 min-w-[200px] flex items-center gap-2">
-                      <select
+                    <div className="flex-1 min-w-[220px]">
+                      <FieldOptionPicker
                         value={currentKey}
-                        onChange={(e) => handleSelectField(rule, e.target.value)}
-                        className="ui-control flex-1 min-w-0 px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
-                      >
-                        {!matchedField && (
-                          <option value={currentKey}>{rule.fieldName}</option>
-                        )}
-                        <optgroup label={isUz ? 'Asosiy maydonlar' : 'Системные поля'}>
-                          {normalizedFields.systemFields.map((f) => {
-                            const key = getFieldKey(f);
-                            const disabled = key !== currentKey && usedKeys.has(key);
-                            return (
-                              <option key={key} value={key} disabled={disabled}>
-                                {getSystemFieldLabel(f.systemField, f.name, isUz)}
-                              </option>
-                            );
-                          })}
-                        </optgroup>
-                        {normalizedFields.customFields.length > 0 && (
-                          <optgroup label={isUz ? "Qo'shimcha maydonlar" : 'Пользовательские поля'}>
-                            {normalizedFields.customFields.map((f) => {
-                              const key = getFieldKey(f);
-                              const disabled = key !== currentKey && usedKeys.has(key);
-                              return (
-                                <option key={key} value={key} disabled={disabled}>
-                                  {f.name}
-                                </option>
-                              );
-                            })}
-                          </optgroup>
-                        )}
-                      </select>
-
-                      <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
-                        {formatFieldTypeLabel(fieldType, isUz)}
-                      </span>
+                        onChange={(opt) => handleSelectField(rule, opt.value)}
+                        options={pickerOptions}
+                        fallbackLabel={rule.fieldName}
+                        placeholder={isUz ? 'Maydonni tanlang...' : 'Выберите поле...'}
+                        searchPlaceholder={isUz ? 'Maydon qidirish...' : 'Поиск поля...'}
+                        emptyText={isUz ? 'Maydon topilmadi' : 'Поля не найдены'}
+                        ariaLabel={isUz ? 'Bitim maydoni' : 'Поле сделки'}
+                      />
                     </div>
 
                     <select
@@ -446,6 +443,7 @@ export default function CallPinsLeadFieldsSection({
                           policy: e.target.value as CallPinLeadFieldPolicy,
                         })
                       }
+                      aria-label={isUz ? 'Yozish tartibi' : 'Режим записи'}
                       className="ui-control px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                     >
                       <option value="fill_if_empty">
@@ -468,6 +466,7 @@ export default function CallPinsLeadFieldsSection({
                           handleUpdateRule(rule.id, { appendSeparator: e.target.value })
                         }
                         title={isUz ? 'Ajratuvchi' : 'Разделитель'}
+                        aria-label={isUz ? 'Ajratuvchi' : 'Разделитель'}
                         className="ui-control px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none cursor-pointer"
                       >
                         {SEPARATOR_OPTIONS.map((opt) => (
@@ -489,20 +488,10 @@ export default function CallPinsLeadFieldsSection({
                     </button>
                   </div>
 
-                  {/* Instruction textarea */}
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <label className="text-xs font-medium text-slate-600 dark:text-slate-400">
-                        {isUz
-                          ? "Nima yozish / AI uchun ko'rsatma"
-                          : 'Что писать / инструкция для ИИ'}
-                      </label>
-                      <span className="text-xs text-slate-400 tabular-nums">
-                        {(rule.instruction || '').length}/400
-                      </span>
-                    </div>
-                    <textarea
-                      rows={2}
+                  {/* Second row: matching compact instruction input */}
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
                       maxLength={400}
                       value={rule.instruction || ''}
                       onChange={(e) =>
@@ -512,10 +501,15 @@ export default function CallPinsLeadFieldsSection({
                       }
                       placeholder={
                         isUz
-                          ? "Masalan: mijoz aytgan qulay yetkazib berish manzilini yozish..."
-                          : 'Например: запиши согласованный адрес доставки или бюджет, озвученный клиентом...'
+                          ? "Nima yozish: masalan, mijoz aytgan yetkazib berish manzili yoki byudjet..."
+                          : 'Что извлечь и записать: например, адрес доставки или бюджет, озвученный клиентом...'
                       }
-                      className="w-full p-2.5 rounded-lg text-[13px] border border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none resize-y"
+                      aria-label={
+                        isUz
+                          ? "Nima yozish / AI uchun ko'rsatma"
+                          : 'Что писать / инструкция для ИИ'
+                      }
+                      className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
                     />
                   </div>
 

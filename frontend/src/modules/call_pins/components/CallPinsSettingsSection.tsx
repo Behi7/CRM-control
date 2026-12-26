@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
@@ -6,6 +6,7 @@ import {
   FileText,
   Globe,
   Info,
+  List,
   Loader2,
   Plus,
   Sparkles,
@@ -24,6 +25,13 @@ import type {
   CallPinPreset,
   CallPinTemplateField,
 } from '../api/callPins.api';
+import {
+  CANONICAL_NOTE_ITEMS,
+  formatFieldTypeLabel,
+  generateTemplateKey,
+  isTechnicalField,
+} from '../lib/fieldHelpers';
+import FieldOptionPicker, { type PickerOption } from './FieldOptionPicker';
 import CallPinsLeadFieldsSection from './CallPinsLeadFieldsSection';
 
 export interface CallPinEditableField extends CallPinTemplateField {
@@ -147,9 +155,125 @@ export default function CallPinsSettingsSection({
   const { lang } = useLanguage();
   const isUz = lang === 'uz';
   const [subTab, setSubTab] = useState<'note' | 'fields'>('note');
+  const [customModeUids, setCustomModeUids] = useState<string[]>([]);
   const showAdminControls = mode === 'admin' || mode === 'all';
   const showUserControls = mode === 'user' || mode === 'all';
   const hasLeadFields = Boolean(showUserControls && leadFieldsConfig && onLeadFieldsConfigChange);
+
+  const canonicalByKey = useMemo(
+    () => new Map(CANONICAL_NOTE_ITEMS.map((item) => [item.key, item])),
+    []
+  );
+
+  const customLeadFields = useMemo(() => {
+    const custom = availableLeadFields.filter((f) => f.targetType === 'custom');
+    const business = custom.filter((f) => !isTechnicalField(f.name, f.code));
+    const technical = custom.filter((f) => isTechnicalField(f.name, f.code));
+    return {
+      business,
+      technical,
+      byPickerValue: new Map(
+        custom.map((f) => [`amo:${f.fieldId ?? f.name}`, f])
+      ),
+    };
+  }, [availableLeadFields]);
+
+  const enterCustomMode = (uid: string) => {
+    setCustomModeUids((prev) => (prev.includes(uid) ? prev : [...prev, uid]));
+  };
+
+  const exitCustomMode = (uid: string) => {
+    setCustomModeUids((prev) => prev.filter((id) => id !== uid));
+  };
+
+  const resolveNotePickerValue = (field: CallPinTemplateField): string => {
+    const canonical = canonicalByKey.get(field.key);
+    if (canonical) return `canon:${canonical.key}`;
+
+    const labelNorm = (field.label || '').trim().toLowerCase();
+    for (const [pickerVal, f] of customLeadFields.byPickerValue.entries()) {
+      if ((f.name || '').trim().toLowerCase() === labelNorm) {
+        return pickerVal;
+      }
+    }
+    return `custom:${field.key}`;
+  };
+
+  const getNoteItemSourceLabel = (
+    field: CallPinTemplateField,
+    isCustomMode: boolean
+  ): string => {
+    if (isCustomMode) return isUz ? "O'z bandi" : 'Свой пункт';
+    const pickerVal = resolveNotePickerValue(field);
+    if (pickerVal.startsWith('canon:')) {
+      return isUz ? 'Ommabop band' : 'Популярный пункт';
+    }
+    if (pickerVal.startsWith('amo:')) {
+      return isUz ? 'AmoCRM maydoni' : 'Поле AmoCRM';
+    }
+    return isUz ? "O'z bandi" : 'Свой пункт';
+  };
+
+  const buildNotePickerOptions = (currentField: CallPinEditableField): PickerOption[] => {
+    const popularGroup = isUz ? 'Ommabop bandlar' : 'Популярные пункты';
+    const amoGroup = isUz ? 'AmoCRM bitim maydonlari' : 'Поля сделки из AmoCRM';
+    const techGroup = isUz ? 'Texnik maydonlar' : 'Технические поля';
+
+    const otherKeys = new Set(
+      templateFields
+        .filter((item) => item._uid !== currentField._uid)
+        .map((item) => (item.key || '').trim().toLowerCase())
+    );
+    const otherLabels = new Set(
+      templateFields
+        .filter((item) => item._uid !== currentField._uid)
+        .map((item) => (item.label || '').trim().toLowerCase())
+    );
+
+    const options: PickerOption[] = [];
+
+    for (const item of CANONICAL_NOTE_ITEMS) {
+      const label = isUz ? item.labelUz : item.labelRu;
+      options.push({
+        value: `canon:${item.key}`,
+        label,
+        group: popularGroup,
+        description: isUz ? item.instructionUz : item.instructionRu,
+        disabled:
+          item.key !== currentField.key && otherKeys.has(item.key.toLowerCase()),
+      });
+    }
+
+    for (const f of customLeadFields.business) {
+      const pickerVal = `amo:${f.fieldId ?? f.name}`;
+      const labelNorm = (f.name || '').trim().toLowerCase();
+      options.push({
+        value: pickerVal,
+        label: f.name,
+        group: amoGroup,
+        meta: formatFieldTypeLabel(f.fieldType, isUz),
+        disabled:
+          labelNorm !== (currentField.label || '').trim().toLowerCase() &&
+          otherLabels.has(labelNorm),
+      });
+    }
+
+    for (const f of customLeadFields.technical) {
+      const pickerVal = `amo:${f.fieldId ?? f.name}`;
+      const labelNorm = (f.name || '').trim().toLowerCase();
+      options.push({
+        value: pickerVal,
+        label: f.name,
+        group: techGroup,
+        meta: formatFieldTypeLabel(f.fieldType, isUz),
+        disabled:
+          labelNorm !== (currentField.label || '').trim().toLowerCase() &&
+          otherLabels.has(labelNorm),
+      });
+    }
+
+    return options;
+  };
 
   const handleInputSourceChange = (next: CallPinInputSource) => {
     onInputSourceChange?.(next);
@@ -178,6 +302,7 @@ export default function CallPinsSettingsSection({
 
   const handleApplyPreset = (preset: CallPinPreset) => {
     const targetLang = resolveCallPinTargetLang(outputLanguage, lang);
+    setCustomModeUids([]);
     onTemplateFieldsChange?.(
       preset.fields.map((f) => ({
         _uid: createCallPinFieldUid(),
@@ -189,16 +314,89 @@ export default function CallPinsSettingsSection({
   };
 
   const handleAddField = () => {
-    const idx = templateFields.length + 1;
+    const usedKeys = new Set(
+      templateFields.map((item) => (item.key || '').trim().toLowerCase())
+    );
+    const nextCanonical = CANONICAL_NOTE_ITEMS.find(
+      (item) => !usedKeys.has(item.key.toLowerCase())
+    );
+    const uid = createCallPinFieldUid();
+
+    if (nextCanonical) {
+      onTemplateFieldsChange?.([
+        ...templateFields,
+        {
+          _uid: uid,
+          key: nextCanonical.key,
+          label: isUz ? nextCanonical.labelUz : nextCanonical.labelRu,
+          instruction: isUz ? nextCanonical.instructionUz : nextCanonical.instructionRu,
+        },
+      ]);
+      return;
+    }
+
+    const fallbackLabel = isUz
+      ? `Yangi band ${templateFields.length + 1}`
+      : `Новый пункт ${templateFields.length + 1}`;
+    const generatedKey = generateTemplateKey(fallbackLabel, usedKeys);
+    enterCustomMode(uid);
     onTemplateFieldsChange?.([
       ...templateFields,
       {
-        _uid: createCallPinFieldUid(),
-        key: `field_${idx}`,
-        label: isUz ? `Maydon ${idx}` : `Поле ${idx}`,
+        _uid: uid,
+        key: generatedKey,
+        label: fallbackLabel,
         instruction: '',
       },
     ]);
+  };
+
+  const handleSelectNoteOption = (field: CallPinEditableField, option: PickerOption) => {
+    const otherKeys = templateFields
+      .filter((item) => item._uid !== field._uid)
+      .map((item) => item.key);
+
+    if (option.value.startsWith('canon:')) {
+      const key = option.value.slice('canon:'.length);
+      const canonical = canonicalByKey.get(key);
+      if (!canonical) return;
+      exitCustomMode(field._uid);
+      handleUpdateField(field._uid, {
+        key: canonical.key,
+        label: isUz ? canonical.labelUz : canonical.labelRu,
+        instruction: isUz ? canonical.instructionUz : canonical.instructionRu,
+      });
+      return;
+    }
+
+    const amoField = customLeadFields.byPickerValue.get(option.value);
+    if (amoField) {
+      exitCustomMode(field._uid);
+      const generatedKey = generateTemplateKey(amoField.name, otherKeys);
+      handleUpdateField(field._uid, {
+        key: generatedKey,
+        label: amoField.name,
+        instruction: isUz
+          ? `Qo'ng'iroqda aytilgan «${amoField.name}» qiymati`
+          : `Значение поля «${amoField.name}», озвученное в звонке`,
+      });
+    }
+  };
+
+  const handleCustomLabelChange = (field: CallPinEditableField, nextLabel: string) => {
+    const otherKeys = templateFields
+      .filter((item) => item._uid !== field._uid)
+      .map((item) => item.key);
+    const shouldKeepExistingKey =
+      !nextLabel.trim() || canonicalByKey.has(field.key);
+    const nextKey = shouldKeepExistingKey
+      ? field.key
+      : generateTemplateKey(nextLabel, otherKeys);
+
+    handleUpdateField(field._uid, {
+      key: nextKey,
+      label: nextLabel,
+    });
   };
 
   const handleUpdateField = (uid: string, patch: Partial<CallPinTemplateField>) => {
@@ -208,6 +406,7 @@ export default function CallPinsSettingsSection({
   };
 
   const handleRemoveField = (uid: string) => {
+    exitCustomMode(uid);
     onTemplateFieldsChange?.(templateFields.filter((item) => item._uid !== uid));
   };
 
@@ -379,7 +578,12 @@ export default function CallPinsSettingsSection({
             }`}
           >
             <FileText size={14} />
-            <span>{isUz ? 'Eslatma' : 'Примечание'}</span>
+            <span>{isUz ? 'Izoh (xulosa)' : 'Примечание (итог)'}</span>
+            {templateFields.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md text-xs font-medium leading-none tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                {templateFields.length}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -411,7 +615,85 @@ export default function CallPinsSettingsSection({
         />
       ) : (
         <>
-          {/* Active pipelines card */}
+          {/* Card 1: Core user parameters */}
+          <div className="ui-card p-5 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+                  {isUz ? 'AmoCRMga avtoyozish' : 'Автоматическая запись в AmoCRM'}
+                </div>
+                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  {isUz
+                    ? "Tayyor qo'ng'iroq xulosasini darhol bitim kartasiga eslatma qilib yozish"
+                    : 'Сразу добавлять готовый итог звонка примечанием в карточку сделки'}
+                </div>
+              </div>
+              <ToggleSwitch
+                checked={autoPostToCrm}
+                onChange={(v) => onAutoPostToCrmChange?.(v)}
+                label={isUz ? 'AmoCRMga avtoyozish' : 'Автоматическая запись в AmoCRM'}
+              />
+            </div>
+
+            <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+              <div className="space-y-2">
+                <div className="flex items-center gap-1.5 text-[13px] font-medium text-slate-800 dark:text-slate-200">
+                  <Globe size={14} className="text-indigo-600 dark:text-indigo-400" />
+                  <span>{isUz ? 'Xulosa tili' : 'Язык готового итога'}</span>
+                </div>
+                <div className="inline-flex flex-wrap items-center gap-0.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg border border-slate-200/70 dark:border-slate-700/70">
+                  {(
+                    [
+                      { id: 'auto', label: 'Auto (RU / UZ)' },
+                      { id: 'ru', label: 'Русский' },
+                      { id: 'uz', label: "O'zbekcha" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleOutputLanguageSelect(opt.id)}
+                      className={`h-8 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                        outputLanguage === opt.id
+                          ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                          : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  {isUz
+                    ? "Auto rejimida til (rus yoki o'zbek lotin) avtomatik aniqlanadi."
+                    : 'В режиме Auto язык диалога (RU или UZ латиницей) выбирается автоматически.'}
+                </p>
+              </div>
+
+              {onMinDurationSecChange && (
+                <div className="space-y-2 md:max-w-xs">
+                  <label className="block text-[13px] font-medium text-slate-800 dark:text-slate-200">
+                    {isUz ? 'Minimal davomiylik (soniya)' : 'Мин. длительность звонка (сек)'}
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={600}
+                    value={minDurationSec}
+                    onChange={(e) => onMinDurationSecChange(Number(e.target.value))}
+                    className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none tabular-nums"
+                  />
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {isUz
+                      ? "Qisqa qo'ng'iroqlar o'tkazib yuboriladi."
+                      : 'Более короткие звонки не обрабатываются.'}
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Card 2: Active pipelines */}
           {onDisabledPipelineIdsChange && pipelines.length > 0 && (
             <div className="ui-card p-5 space-y-3">
               <div>
@@ -449,83 +731,12 @@ export default function CallPinsSettingsSection({
             </div>
           )}
 
-          {/* Core user parameters card */}
-          <div className="ui-card p-5 space-y-5">
-            <div className="flex items-center justify-between gap-4">
-              <div className="min-w-0">
-                <div className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                  {isUz ? 'AmoCRMga avtoyozish' : 'Автоматическая запись в AmoCRM'}
-                </div>
-                <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  {isUz
-                    ? "Tayyor qo'ng'iroq xulosasini darhol bitim kartasiga eslatma qilib yozish"
-                    : 'Сразу добавлять готовый итог звонка примечанием в карточку сделки'}
-                </div>
-              </div>
-              <ToggleSwitch
-                checked={autoPostToCrm}
-                onChange={(v) => onAutoPostToCrmChange?.(v)}
-                label={isUz ? 'AmoCRMga avtoyozish' : 'Автоматическая запись в AmoCRM'}
-              />
-            </div>
-
-            <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 space-y-2">
-              <div className="flex items-center gap-1.5 text-[13px] font-medium text-slate-800 dark:text-slate-200">
-                <Globe size={14} className="text-indigo-600 dark:text-indigo-400" />
-                <span>{isUz ? 'Xulosa tili' : 'Язык готового итога'}</span>
-              </div>
-              <div className="inline-flex flex-wrap items-center gap-0.5 p-1 bg-slate-100 dark:bg-slate-800/80 rounded-lg border border-slate-200/70 dark:border-slate-700/70">
-                {(
-                  [
-                    { id: 'auto', label: 'Auto (RU / UZ)' },
-                    { id: 'ru', label: 'Русский' },
-                    { id: 'uz', label: "O'zbekcha (lotin)" },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => handleOutputLanguageSelect(opt.id)}
-                    className={`h-8 px-3 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                      outputLanguage === opt.id
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {isUz
-                  ? "Auto rejimida AI suhbat tilini (rus yoki o'zbek lotin) avtomatik aniqlaydi."
-                  : 'В режиме Auto система сама выбирает основной язык диалога (RU или узбекский латиницей).'}
-              </p>
-            </div>
-
-            {onMinDurationSecChange && (
-              <div className="border-t border-slate-200/80 dark:border-slate-800 pt-4 max-w-xs">
-                <label className="block text-[13px] font-medium text-slate-800 dark:text-slate-200 mb-1.5">
-                  {isUz ? 'Minimal davomiylik (soniya)' : 'Мин. длительность звонка (сек)'}
-                </label>
-                <input
-                  type="number"
-                  min={5}
-                  max={600}
-                  value={minDurationSec}
-                  onChange={(e) => onMinDurationSecChange(Number(e.target.value))}
-                  className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none tabular-nums"
-                />
-              </div>
-            )}
-          </div>
-
-          {/* Niche presets */}
+          {/* Card 3: Niche presets */}
           {presets.length > 0 && (
             <div className="ui-card p-5 space-y-3">
               <div className="flex items-center gap-1.5 text-[13px] font-semibold text-slate-900 dark:text-slate-100">
                 <Sparkles size={15} className="text-indigo-600 dark:text-indigo-400" />
-                <span>{isUz ? 'Soha shablonlari (1 bosishda)' : 'Готовые шаблоны (в 1 клик)'}</span>
+                <span>{isUz ? 'Tayyor shablonlar (1 bosishda)' : 'Готовые шаблоны (в 1 клик)'}</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {presets.map((preset) => (
@@ -540,7 +751,7 @@ export default function CallPinsSettingsSection({
                         {isUz ? preset.nameUz : preset.nameRu}
                       </span>
                       <span className="text-xs font-medium text-indigo-600 dark:text-indigo-400 tabular-nums shrink-0">
-                        {preset.fields.length} {isUz ? 'maydon' : 'полей'}
+                        {preset.fields.length} {isUz ? 'band' : 'пунктов'}
                       </span>
                     </div>
                     <div className="text-xs text-slate-500 dark:text-slate-400 line-clamp-2 leading-relaxed">
@@ -552,80 +763,124 @@ export default function CallPinsSettingsSection({
             </div>
           )}
 
-          {/* Template fields & extra prompt */}
-          <div className="ui-card p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                {isUz ? 'Xulosa maydonlari' : 'Поля шаблона итога'}
-              </h4>
+          {/* Card 4: Note structure (unified flat divide-y inside one card) */}
+          <div className="ui-card">
+            <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h4 className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
+                  {isUz ? 'Izoh tuzilmasi' : 'Структура примечания'}
+                </h4>
+                <span className="px-2 py-0.5 rounded-full text-xs font-medium tabular-nums bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                  {templateFields.length}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={handleAddField}
                 className="h-8 px-3 rounded-lg text-xs font-medium bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800/70 hover:bg-indigo-100 dark:hover:bg-indigo-500/25 inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Plus size={13} />
-                <span>{isUz ? "Maydon qo'shish" : 'Добавить поле'}</span>
+                <span>{isUz ? "Band qo'shish" : 'Добавить пункт'}</span>
               </button>
             </div>
 
-            {templateFields.length > 0 && (
-              <div className="rounded-xl border border-slate-200/80 dark:border-slate-700/70 overflow-hidden">
-                <div className="hidden md:grid md:grid-cols-12 gap-3 px-3.5 py-2 bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200/80 dark:border-slate-700/70 text-xs font-medium text-slate-500 dark:text-slate-400">
-                  <span className="md:col-span-2">{isUz ? 'Kalit' : 'Ключ'}</span>
-                  <span className="md:col-span-3">{isUz ? 'Nomi' : 'Название'}</span>
-                  <span className="md:col-span-6">{isUz ? "AI uchun yo'riqnoma" : 'Что извлечь из звонка'}</span>
-                  <span className="md:col-span-1" />
-                </div>
-                <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {templateFields.map((field) => (
-                    <div
-                      key={field._uid}
-                      className="grid grid-cols-1 md:grid-cols-12 gap-2.5 px-3.5 py-3 items-center bg-white dark:bg-slate-900"
-                    >
-                      <input
-                        type="text"
-                        value={field.key}
-                        onChange={(e) => handleUpdateField(field._uid, { key: e.target.value })}
-                        placeholder="key"
-                        aria-label={isUz ? 'Kalit' : 'Ключ'}
-                        className="ui-control md:col-span-2 px-3 font-mono text-xs focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={field.label}
-                        onChange={(e) => handleUpdateField(field._uid, { label: e.target.value })}
-                        placeholder={isUz ? 'Nomi' : 'Название'}
-                        aria-label={isUz ? 'Nomi' : 'Название'}
-                        className="ui-control md:col-span-3 px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-                      />
-                      <input
-                        type="text"
-                        value={field.instruction || ''}
-                        onChange={(e) => handleUpdateField(field._uid, { instruction: e.target.value })}
-                        placeholder={isUz ? "AI uchun qisqa yo'riqnoma..." : 'Подсказка для AI (что извлечь)...'}
-                        aria-label={isUz ? "AI uchun yo'riqnoma" : 'Подсказка для AI'}
-                        className="ui-control md:col-span-6 px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
-                      />
-                      <div className="md:col-span-1 flex justify-end">
+            {templateFields.length === 0 ? (
+              <div className="py-10 px-5 text-center space-y-2">
+                <FileText size={24} className="mx-auto text-slate-300 dark:text-slate-600" />
+                <p className="text-[13px] text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                  {isUz
+                    ? "Hozircha izoh tuzilmasi bo'sh — band qo'shing yoki tayyor shablonni tanlang."
+                    : 'Пока нет пунктов в примечании — добавьте пункт или выберите готовый шаблон.'}
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+                {templateFields.map((field) => {
+                  const isCustomMode = customModeUids.includes(field._uid);
+                  const pickerValue = resolveNotePickerValue(field);
+                  const sourceLabel = getNoteItemSourceLabel(field, isCustomMode);
+                  const pickerOptions = buildNotePickerOptions(field);
+
+                  return (
+                    <div key={field._uid} className="px-5 py-4 space-y-3">
+                      {/* Top row: searchable picker (or custom title input) + subtle source label + delete */}
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {isCustomMode ? (
+                          <div className="flex-1 min-w-[220px] flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={field.label}
+                              onChange={(e) => handleCustomLabelChange(field, e.target.value)}
+                              placeholder={isUz ? 'Band nomi...' : 'Название пункта...'}
+                              aria-label={isUz ? 'Band nomi' : 'Название пункта'}
+                              className="ui-control flex-1 min-w-0 px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => exitCustomMode(field._uid)}
+                              className="h-9 px-2.5 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700/80 hover:bg-slate-50 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors"
+                            >
+                              <List size={13} />
+                              <span>{isUz ? "Ro'yxatdan" : 'Из списка'}</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex-1 min-w-[220px]">
+                            <FieldOptionPicker
+                              value={pickerValue}
+                              onChange={(opt) => handleSelectNoteOption(field, opt)}
+                              options={pickerOptions}
+                              fallbackLabel={field.label}
+                              placeholder={isUz ? 'Bandni tanlang...' : 'Выберите пункт...'}
+                              searchPlaceholder={isUz ? 'Band qidirish...' : 'Поиск пункта...'}
+                              emptyText={isUz ? 'Band topilmadi' : 'Пункты не найдены'}
+                              footerAction={{
+                                label: isUz ? "+ O'z bandingiz" : '+ Свой пункт',
+                                onClick: () => enterCustomMode(field._uid),
+                              }}
+                              ariaLabel={isUz ? 'Izoh bandi' : 'Пункт примечания'}
+                            />
+                          </div>
+                        )}
+
+                        <span className="text-xs text-slate-500 dark:text-slate-400 shrink-0">
+                          {sourceLabel}
+                        </span>
+
                         <button
                           type="button"
                           onClick={() => handleRemoveField(field._uid)}
                           title={isUz ? "O'chirish" : 'Удалить'}
                           aria-label={isUz ? "O'chirish" : 'Удалить'}
-                          className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer transition-colors"
+                          className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0 transition-colors"
                         >
                           <Trash2 size={14} />
                         </button>
                       </div>
+
+                      {/* Second row: matching compact instruction input */}
+                      <input
+                        type="text"
+                        value={field.instruction || ''}
+                        onChange={(e) => handleUpdateField(field._uid, { instruction: e.target.value })}
+                        placeholder={
+                          isUz
+                            ? "Qo'ng'iroqdan nimani ajratib olish kerak..."
+                            : 'Что извлечь из звонка...'
+                        }
+                        aria-label={isUz ? "Qo'ng'iroqdan nimani ajratib olish kerak" : 'Что извлечь из звонка'}
+                        className="ui-control w-full px-3 focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 outline-none"
+                      />
                     </div>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
             )}
 
-            <div className="pt-1">
-              <label className="block text-[13px] font-medium text-slate-800 dark:text-slate-200 mb-1.5">
-                {isUz ? "Qo'shimcha ko'rsatmalar (RU/UZ/EN)" : 'Дополнительные правила для AI (RU/UZ/EN)'}
+            {/* Extra AI rules section inside the same card */}
+            <div className="border-t border-slate-200/80 dark:border-slate-800 px-5 py-4 space-y-1.5">
+              <label className="block text-[13px] font-medium text-slate-800 dark:text-slate-200">
+                {isUz ? "AI uchun qo'shimcha qoidalar (RU/UZ/EN)" : 'Дополнительные правила для AI (RU/UZ/EN)'}
               </label>
               <textarea
                 rows={3}
